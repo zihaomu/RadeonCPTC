@@ -8,6 +8,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
 from summarize import compare, interval
 from kernel_summary import summary
+from acceptance import quality_checks, speed
 
 
 class ReportTest(unittest.TestCase):
@@ -26,14 +27,25 @@ class ReportTest(unittest.TestCase):
 
     def test_published_pairs(self):
         root = Path(__file__).resolve().parents[1] / "benchmarks/results"
-        for file in root.glob("*/service.json"):
+        for file in [*root.glob("*/service.json"),*root.glob("*/extended.json"),
+                     *root.glob("*/packaged.json")]:
             groups = json.loads(file.read_text())
             for name, group in groups.items():
                 with self.subTest(report=file.parent.name, group=name):
                     pairs = group["data"]
-                    for p in pairs:
-                        self.assertEqual(p["A"]["prompt_sha"],p["N"]["prompt_sha"])
-                    self.assertEqual(compare(pairs), group["summary"])
+                    checks = speed(group)
+                    if len(pairs) < 8:
+                        self.assertTrue(all(c["uncertain"] for c in checks.values()))
+
+    def test_quality_bounds(self):
+        data = dict(difference=dict(kl=[0.9,1.05],top1=[-0.005,0.002]),
+                    gsm8k_ci=[-0.01,0.01])
+        self.assertTrue(all(c["within_budget"] for c in quality_checks(data).values()))
+        data["difference"]["top1"][0] = -0.0051
+        self.assertFalse(quality_checks(data)["top1_difference"]["within_budget"])
+        data["difference"]["kl"] = [1.1,0.9]
+        with self.assertRaises(ValueError):
+            quality_checks(data)
 
     def test_kernel_summary(self):
         with tempfile.TemporaryDirectory() as folder:

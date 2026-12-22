@@ -61,3 +61,14 @@ The following diagnostics require external research inputs. The first reads QSL1
 OMP_NUM_THREADS=16 python3 benchmarks/kv.py "$PREFIX/bin/rcptc" "$TRACES"/*.kvq
 python3 benchmarks/rank_replay.py "$SAMPLES" "$PREFIX/lib/librcptc_hip.so"
 ```
+
+## Check the numerical release criteria
+
+To compare an installed engine, pass its prefix as `--native` to `serve.py`. Use the same stock build and fixed model files in both suites. Keep runs from different executables in separate directories. To audit one complete pair of suites, pass its combined JSON and the quality record for the same checkpoint.
+
+```bash
+run=benchmarks/results/20261222-runtime
+python3 benchmarks/acceptance.py "$run/service.json" "$run/quality.json"
+```
+
+The auditor recomputes the paired summaries, checks the three medians at each length and flags missing or inconclusive speed intervals. It tests the upper bound of the KL ratio and the lower bounds of the top-1 and GSM8K differences. Differences use fractions of one. Add `--require` for a nonzero exit if any median misses the target, a speed interval is inconclusive or a quality bound misses its budget. The numerical check does not cover reproducibility of calibration, MTP rollback, model provenance or sustained operation. Review those separately against the [release plan](../docs/plans/v1.0-production.md).
