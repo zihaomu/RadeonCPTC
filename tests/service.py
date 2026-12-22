@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
+import re
 import socket
 import subprocess
 import time
@@ -63,6 +64,7 @@ def exercise(url,args):
         except urllib.error.HTTPError as e:
             invalid[case] = e.code
     print(json.dumps(dict(stage="errors",statuses=invalid)),flush=True)
+    assert invalid == dict(unknown=404,negative=400,overflow=400,zero=400,oversize=400)
     with request(url,path,dict(body,stream=True,ignore_eos=True,max_tokens=512)) as f:
         assert f.readline().startswith(b"data:")
     deadline = time.monotonic()+10
@@ -79,7 +81,13 @@ def exercise(url,args):
         duration = time.monotonic()-start
     texts = [r["choices"][0]["text"].strip() for r in batch]
     expected = ["Paris","Tokyo","北京","Rome"]
-    assert all(expected[i%4] in t[:24] for i,t in enumerate(texts)), texts
+    # Raw completions can restate the question before the answer. Require
+    # the correct city to be the first of these four names in each reply.
+    names = re.compile("|".join(map(re.escape,expected)))
+    def city(text):
+        match = names.search(text)
+        return match.group() if match else None
+    assert all(city(t)==expected[i%4] for i,t in enumerate(texts)), texts
     after = api(url,path,body)
     text = first["choices"][0]["text"]
     result = dict(stage="batch",tp=args.tp,seqs=args.batch,depth=args.mtp,kv=args.kv,
@@ -87,10 +95,49 @@ def exercise(url,args):
                   replay=text==after["choices"][0]["text"],
                   digest=hashlib.sha256(text.encode()).hexdigest(),timings=after["timings"])
     print(json.dumps(result),flush=True)
-    assert result["replay"] and all(400<=s<500 for s in invalid.values())
+    assert result["replay"]
+    if args.rounds:
+        # Change the mix across and within bursts. Each result must still
+        # belong to its own prompt. Finish with a fresh deterministic replay.
+        def mixed(i):
+            index = (i+i//args.batch)%4
+            limit = (24,32,48,64)[(i+2*(i//args.batch))%4]
+            response = api(url,path,dict(body,prompt=prompts[index],max_tokens=limit))
+            choice = response["choices"][0]
+            assert city(choice["text"]) == expected[index], (i,choice)
+            count = response["usage"]["completion_tokens"]
+            assert 0 < count <= limit
+            assert choice["finish_reason"] in ("length","stop")
+            return count
+        start = time.monotonic()
+        total = args.rounds*args.batch
+        with ThreadPoolExecutor(max_workers=args.batch) as pool:
+            counts = list(pool.map(mixed,range(total)))
+        elapsed = time.monotonic()-start
+        assert api(url,path,body)["choices"][0]["text"] == text
+        print(json.dumps(dict(stage="mix",requests=total,seconds=elapsed,
+                              tokens=sum(counts),replay=True)),flush=True)
 
 
 def main(args):
+    if not __debug__:
+        raise RuntimeError("run with Python assertions enabled")
+    if args.rounds < 0 or args.batch < 1:
+        raise ValueError("invalid rounds or batch")
+    report = json.loads(subprocess.check_output([args.cli,"doctor","--model",args.model]))
+    devices = report["devices"]
+    if len(devices) < args.tp:
+        raise ValueError("too few visible devices for the requested TP")
+    if args.tp == 2 and not (1 in devices[0]["peers"] and 0 in devices[1]["peers"]):
+        raise ValueError("TP2 qualification requires bidirectional P2P")
+    manifest = report["manifest"]
+    assert {"rc-engine","rc-convert","rc-doctor","radeoncptc"} <= manifest["sha256"].keys()
+    for name,digest in manifest["sha256"].items():
+        with (args.cli.resolve().parent/name).open("rb") as stream:
+            if hashlib.file_digest(stream,"sha256").hexdigest() != digest:
+                raise ValueError(f"installation digest mismatch for {name}")
+    print(json.dumps(dict(stage="installation",revision=manifest["revision"],
+                          version=report["version"],tp=args.tp)),flush=True)
     with socket.socket() as s:
         s.bind(("127.0.0.1",0))
         port = s.getsockname()[1]
@@ -136,4 +183,6 @@ if __name__ == "__main__":
     p.add_argument("--context",type=int,default=8192)
     p.add_argument("--mtp",type=int,default=0)
     p.add_argument("--kv",default="i4r")
+    p.add_argument("--rounds",type=int,default=0,
+                   help="also run this many requests per client with mixed output limits")
     main(p.parse_args())

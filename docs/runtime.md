@@ -93,7 +93,25 @@ bash runtime/package.sh "$PREFIX" out/radeoncptc-linux-gfx1201.tar.gz
 (cd out && sha256sum -c radeoncptc-linux-gfx1201.tar.gz.sha256)
 ```
 
-前三条命令分别需要可见的 gfx1201、ROCm PyTorch、可用权重和新日志路径。容器构建以安装前缀为上下文，使用已有的 ROCm 运行环境镜像作为基础。基础镜像需与构建环境 ABI 匹配，并提供 PyYAML、Python 及系统依赖。以下例子不会推送镜像。
+前三条命令分别需要可见的 gfx1201、ROCm PyTorch、可用权重和新日志路径。GitHub 托管任务验证 CPU、模拟安装包和已发布的配对统计，任务摘要注明未运行的硬件测试。真实权重留在本地。
+
+### 在已分配设备上复测安装包
+
+先核对来源可信的归档摘要，解压到独立空目录，再对实际安装文件执行测试。下面的命令假设可用的 HIP 序号为 0 和 1，使用 8K 上下文。使用新日志目录以保留每次运行的记录。只验证单卡时执行第一条测试即可。
+
+```bash
+mkdir out/qualification
+HIP_VISIBLE_DEVICES=0 python3 tests/service.py "$PREFIX/bin/radeoncptc" "$MODEL" \
+  out/qualification/tp1.log --tp 1 --batch 4 --rounds 32
+HIP_VISIBLE_DEVICES=0,1 python3 tests/service.py "$PREFIX/bin/radeoncptc" "$MODEL" \
+  out/qualification/tp2.log --tp 2 --mtp 3 --batch 4 --rounds 32
+```
+
+测试先检查二进制摘要、设备和双向 P2P，再启动服务。每轮覆盖流式和非流式输出、中文聊天、请求错误、断开连接后的回收及并发响应归属。加上 `--rounds 32` 后，四个客户端还会合计执行 128 个请求，输出上限在 24、32、48、64 之间变化。最终检查同一请求能否重放。标准输出为分阶段的 JSON 记录，服务日志写入指定路径。断言失败或进程异常均返回非零状态。此过程只验证短时行为。
+
+### 构建本地镜像
+
+容器构建以安装前缀为上下文，使用已有的 ROCm 运行环境镜像作为基础。基础镜像需与构建环境 ABI 匹配，并提供 PyYAML、Python 及系统依赖。以下例子不会推送镜像。
 
 ```bash
 : "${BASE:?local ROCm base image}"
