@@ -23,3 +23,17 @@ build/rcptc decode sample.rcptc reconstructed.f32
 ```
 
 Use fresh output paths. Input and decoded matrices are little-endian FP32. The [v1 format](docs/format.md) supports 2, 3 and 4 bits. The CPU encoder prioritizes verification over throughput.
+
+## Radeon quick start
+
+Use a ROCm environment with a gfx1201-capable HIP compiler, CMake and a visible R9700. The portable tests run on GitHub Actions. The GPU test runs locally on a real card.
+
+```bash
+cmake -S . -B build-hip -DCMAKE_BUILD_TYPE=Release -DRCPTC_HIP=ON \
+  -DCMAKE_HIP_COMPILER=/opt/rocm/llvm/bin/clang++ \
+  -DCMAKE_HIP_COMPILER_ROCM_ROOT=/opt/rocm
+cmake --build build-hip --parallel
+ctest --test-dir build-hip --output-on-failure
+```
+
+[HIP C API](include/radeoncptc/hip.h) · [Layout and numerical contract](docs/hip.md)
