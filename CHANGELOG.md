@@ -11,3 +11,7 @@ Added a 2/3/4-bit circular encoder, decoder, device layout conversion and file C
 ## 2026-12-22 · RDNA4 native library
 
 Added a gfx1201 HIP C ABI with reusable routing plans, fused CPTC4 decode, dot4 and WMMA. Verified HIP graph capture and replay on Radeon AI PRO R9700. All 8,982,528 BF16 outputs matched the exact-scale scalar fixtures across 22 batch lengths from 1 to 2048.
+
+## 2026-12-22 · Standalone inference CLI
+
+Extracted both TP2 shards of Qwen4 block 0 expert 0 from the calibrated CPTC model. With synthetic activations at M=1,2,17,33,257 the native BF16 output had 0.165–0.228% relative L2 error against FP64 multiplication of the same quantized operands. This measures kernel arithmetic and output rounding only. It does not measure model quality against BF16 weights.

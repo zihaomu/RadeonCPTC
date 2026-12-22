@@ -37,3 +37,28 @@ ctest --test-dir build-hip --output-on-failure
 ```
 
 [HIP C API](include/radeoncptc/hip.h) · [Layout and numerical contract](docs/hip.md)
+
+### Run one layer without a model server
+
+Use the HIP build above. The command accepts a CPTC4 matrix and one or more contiguous FP32 rows of 256 columns. It writes 2048 BF16 values per row. It performs dynamic symmetric A8 quantization per 128 inputs on the CPU and evaluates the projection on the GPU.
+
+```bash
+python3 - <<'PY'
+from array import array
+import random
+random.seed(11)
+for name, rows in [("w", 2048), ("x", 3)]:
+    with open(name + ".f32", "xb") as f:
+        array("f", (random.gauss(0, .02) for _ in range(rows * 256))).tofile(f)
+PY
+OMP_NUM_THREADS=8 build-hip/rcptc encode 2048 256 4 w.f32 layer.rcptc
+build-hip/rcptc-linear layer.rcptc x.f32 y.bf16
+```
+
+For an existing **CPTC16Q5** Qwen4 checkpoint, extract a rank-local expert without requantizing. The stored expert is in the rotated basis. Pass `--fwht128` with its corresponding rank's unrotated activation slice. Each rank produces a partial sum. Protected BF16 experts and stock IQR weights are rejected.
+
+```bash
+python3 integrations/radiance/export_expert.py "$CPTC_MODEL" down.rcptc --layer 0 --expert 0 --rank 0
+build-hip/rcptc-linear down.rcptc x.f32 rank0.bf16 --fwht128
+python3 tests/linear.py build-hip down.rcptc  # requires NumPy
+```
