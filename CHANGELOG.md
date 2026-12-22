@@ -19,3 +19,7 @@ Extracted both TP2 shards of Qwen4 block 0 expert 0 from the calibrated CPTC mod
 ## 2026-12-22 · Pinned Qwen4 adapter
 
 Added isolated stock/native builds, compact encoding validation, layout conversion, shared kernel dispatch and TP2 serving configuration. The calibrated recipe passed the 22,149-weight plan. Three actual BF16 expert re-encodes matched the archived candidate's code and scale bytes. The full evaluation uses that existing checkpoint.
+
+## 2026-12-22 · Device-side routing
+
+Added a device prefix sum API for changing MoE assignments during HIP graph replay. Static and dynamic launches agreed on all fixtures. Replaying after moving all rows to expert zero also passed, with 17,965,056 BF16 values checked against the CPU oracle in total. Installation and relative library loading passed in a clean prefix.

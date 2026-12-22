@@ -28,6 +28,33 @@ __global__ __launch_bounds__(256) __attribute__((amdgpu_waves_per_eu(Tiles==8?6:
 void grouped(Launch g) {
     run<Tiles,8,false,Map>(g);
 }
+
+// One lane per expert. Emit a compact list in expert order on the caller's
+// stream so a graph replay can see completely different routing decisions.
+__global__ void route(const int32_t* offsets, unsigned experts, unsigned tiles,
+                      uint32_t* map) {
+    __shared__ unsigned prefix[256];
+    unsigned i=threadIdx.x;
+    unsigned begin=i<experts ? offsets[i] : 0;
+    unsigned end=i<experts ? offsets[i+1] : 0;
+    unsigned step=16*tiles;
+    unsigned count=(end-begin+step-1)/step;
+    prefix[i]=count;
+    __syncthreads();
+    for (unsigned delta=1;delta<256;delta*=2) {
+        unsigned add=i<delta ? 0 : prefix[i-delta];
+        __syncthreads();
+        prefix[i]+=add;
+        __syncthreads();
+    }
+    if (i==255) map[0]=prefix[255];
+    unsigned slot=prefix[i]-count;
+    for (unsigned at=begin;at<end;at+=step,++slot) {
+        unsigned m=min(step,end-at);
+        map[2*slot+1]=i | (tiles==8 ? m<<16 : 0);
+        map[2*slot+2]=at;
+    }
+}
 } // namespace rcptc_device
 
 struct rcptc_plan {
@@ -39,6 +66,9 @@ struct rcptc_plan {
 };
 
 namespace {
+unsigned tile_count(unsigned rows,unsigned experts) {
+    return rows<=32 ? 1 : rows>=32*experts ? 8 : 4;
+}
 template<class T> bool aligned(const T* p, uintptr_t align) {
     return p && !(reinterpret_cast<uintptr_t>(p) % align);
 }
@@ -49,12 +79,12 @@ extern "C" int rcptc_create(rcptc_plan** out,uint32_t n,uint32_t k,uint32_t expe
                             const int32_t* offsets,const uint32_t* w,const float* s) try {
     if (!out) return hipErrorInvalidValue;
     *out=nullptr;
-    if (n!=2048 || k!=256 || !experts || experts>256 || !offsets || offsets[0]!=0 ||
+    if (n!=2048 || k!=256 || !experts || experts>256 || (offsets && offsets[0]!=0) ||
         !aligned(w,16) || !aligned(s,4)) return hipErrorInvalidValue;
     for (unsigned i=0;i<experts;++i)
-        if (offsets[i]>offsets[i+1]) return hipErrorInvalidValue;
-    const unsigned rows=offsets[experts];
-    if (!rows || rows>1048576) return hipErrorInvalidValue;
+        if (offsets && offsets[i]>offsets[i+1]) return hipErrorInvalidValue;
+    const unsigned rows=offsets ? offsets[experts] : 0;
+    if ((offsets && !rows) || rows>1048576) return hipErrorInvalidValue;
     auto plan=std::make_unique<rcptc_plan>();
     RC_TRY(hipGetDevice(&plan->device));
     hipDeviceProp_t props{};
@@ -66,7 +96,7 @@ extern "C" int rcptc_create(rcptc_plan** out,uint32_t n,uint32_t k,uint32_t expe
     // build no map: blocks find the owner in parallel from the prefix sum.
     auto& g=plan->args;
     g.T=rows; g.n_expert=experts; g.x_ld=k; g.xs_ld=k/128; g.y_ld=n;
-    plan->tiles=rows<=32 ? 1 : rows>=32*experts ? 8 : 4;
+    plan->tiles=tile_count(rows,experts);
     std::vector<uint32_t> map{0};
     if (plan->tiles!=1) {
         const unsigned step=16*plan->tiles;
@@ -92,7 +122,7 @@ extern "C" int rcptc_create(rcptc_plan** out,uint32_t n,uint32_t k,uint32_t expe
     const size_t tp=ptr.size()*sizeof(void*), op=(experts+1)*sizeof(int32_t);
     std::vector<uint8_t> tmp(tp+op+map.size()*sizeof(uint32_t));
     std::memcpy(tmp.data(),ptr.data(),tp);
-    std::memcpy(tmp.data()+tp,offsets,op);
+    if (offsets) std::memcpy(tmp.data()+tp,offsets,op);
     std::memcpy(tmp.data()+tp+op,map.data(),map.size()*4);
     RC_TRY(hipMalloc(&plan->metadata,tmp.size()));
     auto data=static_cast<uint8_t*>(plan->metadata);
@@ -107,8 +137,13 @@ extern "C" int rcptc_create(rcptc_plan** out,uint32_t n,uint32_t k,uint32_t expe
     return hipErrorOutOfMemory;
 }
 
-extern "C" int rcptc_run(const rcptc_plan* plan,const int8_t* x,const float* xs,uint16_t* y,
-                         void* stream) {
+namespace {
+unsigned max_spans(unsigned rows,unsigned experts,unsigned tiles) {
+    // sum ceil(rows_i/step) <= ceil(rows/step) + experts - 1.
+    return (rows-1)/(16*tiles)+experts;
+}
+int enqueue(const rcptc_plan* plan,const int8_t* x,const float* xs,uint16_t* y,
+            void* stream,unsigned rows=0,const int32_t* offsets=nullptr,void* scratch=nullptr) {
     if (!plan || !aligned(x,8) || !aligned(xs,4) || !aligned(y,16)) return hipErrorInvalidValue;
     int device;
     RC_TRY(hipGetDevice(&device));
@@ -116,12 +151,49 @@ extern "C" int rcptc_run(const rcptc_plan* plan,const int8_t* x,const float* xs,
     auto g=plan->args;
     g.x=x; g.xs=xs; g.y=y;
     const auto q=static_cast<hipStream_t>(stream);
-    const dim3 grid(16,plan->spans);
+    unsigned tiles=plan->tiles, spans=plan->spans;
+    if (offsets) {
+        g.T=rows;
+        g.off=offsets;
+        tiles=tile_count(rows,g.n_expert);
+        spans=rows;
+        if (tiles!=1) {
+            spans=max_spans(rows,g.n_expert,tiles);
+            auto* map=static_cast<uint32_t*>(scratch);
+            rcptc_device::route<<<1,256,0,q>>>(offsets,g.n_expert,tiles,map);
+            RC_TRY(hipGetLastError());
+            g.map=map;
+        }
+    }
+    const dim3 grid(16,spans);
     using rcptc_device::grouped;
-    if (plan->tiles==1) grouped<1,false><<<grid,256,0,q>>>(g);
-    else if (plan->tiles==4) grouped<4,true><<<grid,256,0,q>>>(g);
+    if (tiles==1) grouped<1,false><<<grid,256,0,q>>>(g);
+    else if (tiles==4) grouped<4,true><<<grid,256,0,q>>>(g);
     else grouped<8,true><<<grid,256,0,q>>>(g);
     return hipGetLastError();
+}
+
+} // namespace
+
+extern "C" int rcptc_run(const rcptc_plan* plan,const int8_t* x,const float* xs,uint16_t* y,
+                         void* stream) {
+    if (!plan || !plan->args.T) return hipErrorInvalidValue;
+    return enqueue(plan,x,xs,y,stream);
+}
+extern "C" size_t rcptc_workspace_size(const rcptc_plan* plan,uint32_t rows) {
+    if (!plan || !rows || rows>1048576) return SIZE_MAX;
+    unsigned experts=plan->args.n_expert;
+    unsigned tiles=tile_count(rows,experts);
+    if (tiles==1) return 0;
+    return sizeof(uint32_t)*(1+2*max_spans(rows,experts,tiles));
+}
+extern "C" int rcptc_run_routed(const rcptc_plan* plan,uint32_t rows,const int32_t* offsets,
+                                const int8_t* x,const float* xs,uint16_t* y,
+                                void* scratch,size_t bytes,void* stream) {
+    size_t need=rcptc_workspace_size(plan,rows);
+    if (need==SIZE_MAX || bytes<need || (need && !aligned(scratch,4)) || !aligned(offsets,4))
+        return hipErrorInvalidValue;
+    return enqueue(plan,x,xs,y,stream,rows,offsets,scratch);
 }
 
 extern "C" int rcptc_destroy(rcptc_plan* plan) {

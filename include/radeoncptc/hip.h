@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include <stdint.h>
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -10,6 +11,7 @@ typedef struct rcptc_plan rcptc_plan;
 
 // Return hipError_t as int. Currently N=2048, K=256 and 1..256 experts.
 // offsets is a host prefix sum with experts+1 elements starting at 0.
+// Pass NULL for a weights-only plan used exclusively by rcptc_run_routed.
 // Device weights and scales are contiguous [experts, N*K/8] and
 // [experts, N+K/128]. They must outlive all launches. Plans bind the current
 // device and hold immutable metadata for a fixed expert routing histogram.
@@ -20,6 +22,16 @@ int rcptc_create(rcptc_plan** out, uint32_t n, uint32_t k, uint32_t experts,
 // order. Use distinct device buffers. stream is a hipStream_t or NULL.
 int rcptc_run(const rcptc_plan* plan, const int8_t* x, const float* xs,
               uint16_t* y, void* stream);
+// Dynamic routing uses a trusted device prefix sum [experts+1] with
+// offsets[0]=0, offsets[experts]=rows, sorted in nondecreasing order.
+// rows must be 1..1048576. The size query returns SIZE_MAX for invalid
+// dimensions. Scratch is 4-byte aligned device memory, distinct for each
+// concurrent invocation. No scratch is needed for rows <= 32.
+// Both calls below also accept a plan created with a host prefix sum.
+size_t rcptc_workspace_size(const rcptc_plan* plan, uint32_t rows);
+int rcptc_run_routed(const rcptc_plan* plan, uint32_t rows, const int32_t* offsets,
+                     const int8_t* x, const float* xs, uint16_t* y,
+                     void* scratch, size_t bytes, void* stream);
 // Caller synchronizes all uses before destruction on the original device.
 int rcptc_destroy(rcptc_plan* plan);
 const char* rcptc_error(int status);

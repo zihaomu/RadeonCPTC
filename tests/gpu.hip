@@ -83,23 +83,59 @@ int main() try {
         check(hipGraphExecDestroy(exec));
         check(hipGraphDestroy(graph));
         check(rcptc_destroy(p));
-        for(int e=0;e<experts;++e) for(int i=offsets[e];i<offsets[e+1];++i)
-            for(int j=0;j<N;++j) {
-                float v=0;
-                for(int h=0;h<2;++h) {
-                    int d=0;
-                    for(int k=h*128;k<(h+1)*128;++k)
-                        d+=int(x[i*K+k])*int(levels[(e*N+j)*K+k]);
-                    v+=d*xs[2*i+h]*scales[e*(N+2)+N+h];
+        // Keep weights and graph fixed while the prefix sum changes in memory.
+        check(rcptc_create(&p,N,K,experts,nullptr,W.p,S.p));
+        const size_t need=rcptc_workspace_size(p,m);
+        if (need==SIZE_MAX || rcptc_workspace_size(p,0)!=SIZE_MAX ||
+            rcptc_run(p,X.p,XS.p,Y.p,stream)==0) throw std::runtime_error("bad plan state");
+        Device<int32_t> prefix(experts+1);
+        Device<uint8_t> scratch(need ? need : 1);
+        auto launch=[&](size_t bytes) {
+            return rcptc_run_routed(p,m,prefix.p,X.p,XS.p,Y.p,
+                                    need ? scratch.p : nullptr,bytes,stream);
+        };
+        if (need && !launch(need-1)) throw std::runtime_error("accepted short workspace");
+        check(hipStreamBeginCapture(stream,hipStreamCaptureModeGlobal));
+        check(launch(need));
+        check(hipStreamEndCapture(stream,&graph));
+        check(hipGraphInstantiate(&exec,graph,nullptr,nullptr,0));
+        std::vector<uint16_t> replay(m*N);
+        auto run=[&](const int32_t* off) {
+            check(hipMemcpy(prefix.p,off,(experts+1)*4,hipMemcpyHostToDevice));
+            check(hipMemsetAsync(Y.p,0xff,m*N*2,stream));
+            check(hipGraphLaunch(exec,stream));
+            check(hipStreamSynchronize(stream));
+            check(hipMemcpy(replay.data(),Y.p,m*N*2,hipMemcpyDeviceToHost));
+        };
+        run(offsets);
+        if(replay!=y) throw std::runtime_error("routed output differs from static plan");
+        std::vector<int32_t> skew(experts+1,m);
+        skew[0]=0;
+        run(skew.data());
+        check(hipGraphExecDestroy(exec));
+        check(hipGraphDestroy(graph));
+        check(rcptc_destroy(p));
+        auto compare=[&](const auto& actual,const int32_t* offsets) {
+            for(int e=0;e<experts;++e) for(int i=offsets[e];i<offsets[e+1];++i)
+                for(int j=0;j<N;++j) {
+                    float v=0;
+                    for(int h=0;h<2;++h) {
+                        int d=0;
+                        for(int k=h*128;k<(h+1)*128;++k)
+                            d+=int(x[i*K+k])*int(levels[(e*N+j)*K+k]);
+                        v+=d*xs[2*i+h]*scales[e*(N+2)+N+h];
+                    }
+                    auto ref=bf16(v*scales[e*(N+2)+j]);
+                    if(actual[i*N+j]!=ref) {
+                        std::cerr<<"M="<<m<<" e="<<e<<" i="<<i<<" j="<<j<<" got "
+                                 <<actual[i*N+j]<<" expected "<<ref<<"\n";
+                        throw std::runtime_error("scalar comparison failed");
+                    }
+                    ++checked;
                 }
-                auto ref=bf16(v*scales[e*(N+2)+j]);
-                if(y[i*N+j]!=ref) {
-                    std::cerr<<"M="<<m<<" e="<<e<<" i="<<i<<" j="<<j<<" got "
-                             <<y[i*N+j]<<" expected "<<ref<<"\n";
-                    return 1;
-                }
-                ++checked;
-            }
+        };
+        compare(y,offsets);
+        compare(replay,skew.data());
     }
     check(hipStreamDestroy(stream));
     std::cout<<checked<<" BF16 elements match the scalar reference, HIP graph replay passed\n";

@@ -8,3 +8,11 @@ The initial operator implements one rank of Qwen4 MoE Down on gfx1201. It also w
 4. Synchronize all uses, destroy graph instances, destroy the plan and free the buffers. An application with dynamic routing can use the shared wave code with a device-side routing map, as in the host adapter.
 
 Each output is the dot product with the decoded INT8 levels in each K group, weighted by group and activation scales, then multiplied by the row scale. Small batches use wave32 dot4 for runs of one or two and WMMA for longer runs. Mapped prefill runs share the decoded weights across up to eight tiles. The fast path uses a biased integer accumulator and FP32 correction consistent with Radiance. Rounding can differ from a scalar floating-point reference for arbitrary scales. The graph test uses exactly representable products to catch every misplaced element. Rotation, routing, reduction between GPUs and token generation belong to the caller.
+
+## Dynamic expert routing
+
+A plan created with a null host prefix sum holds only the weight descriptors. It is reusable across tokens, batches and graphs. Generate the sorted device prefix sum on the application's stream. Call `rcptc_workspace_size(plan, rows)` once per batch shape. The query returns bytes, zero for a direct decode or SIZE_MAX on invalid input. Allocate distinct 4-byte aligned scratch per concurrent launch if needed. Call `rcptc_run_routed` with that device prefix sum, the sorted inputs and the scratch.
+
+The prefix sum is trusted device data. Supply exactly E+1 int32 values in nondecreasing order with first value 0 and last value M. The library cannot scan arbitrary device data on the CPU during capture. The caller is responsible for those invariants. M is the total routed row count including all experts.
+
+For M ≤ 32 the kernel finds the owner from the device prefix directly. For larger batches a 256-thread scan emits spans on the same stream before the matrix kernel. The launch uses a worst-case grid and guards its inactive slots. The bound follows from summing the per-expert row counts rounded up to 64 or 128. Capture with fixed addresses and M, then change the prefix values and inputs in stream order before replay. No routing copy to the CPU or plan rebuild is needed.
