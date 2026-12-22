@@ -63,6 +63,31 @@ class ReportTest(unittest.TestCase):
                     if len(pairs) < 8:
                         self.assertTrue(all(c["uncertain"] for c in checks.values()))
 
+    def test_full_checkpoint_evidence(self):
+        root = Path(__file__).resolve().parents[1] / "benchmarks/results/20261222-full"
+        def read(name):
+            return json.loads((root/(name+".json")).read_text())
+        gsm, holdout, quality = read("gsm"), read("holdout"), read("quality")
+        self.assertEqual(quality["difference"],holdout["intervals"]["iqr"])
+        self.assertEqual(quality["gsm8k_ci"],gsm["paired"]["iqr"]["ci"])
+        for key, issues in gsm["issue_ids"].items():
+            for field, ids in issues.items():
+                self.assertEqual(gsm["arms"][key][field],len(set(ids)))
+                self.assertTrue(all(0 <= i < 1319 for i in ids))
+        for arm, comparison in gsm["paired"].items():
+            self.assertEqual(comparison["pairs"],1319)
+            self.assertTrue(set(comparison["regressed"]).isdisjoint(comparison["gained"]))
+            self.assertEqual(gsm["arms"][arm]["correct"]+len(comparison["gained"])
+                             -len(comparison["regressed"]),gsm["arms"]["candidate"]["correct"])
+        for key, bursts in [("tp1",300),("tp2",60)]:
+            run = read("traffic")[key]
+            self.assertTrue(run["post_traffic_replay"])
+            s = run["summary"]
+            self.assertEqual(s["counts"],dict(complete=7*bursts, disconnected=bursts))
+            self.assertEqual(s["peak_running"],4)
+            self.assertEqual(s["initial"],s["final"])
+            self.assertFalse(any(s["final"].values()))
+
     def test_quality_bounds(self):
         data = dict(difference=dict(kl=[0.9,1.05],top1=[-0.005,0.002]),
                     gsm8k_ci=[-0.01,0.01])

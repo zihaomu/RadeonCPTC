@@ -1,0 +1,86 @@
+{
+  "tp1": {
+    "summary": {
+      "stage": "traffic",
+      "counts": {
+        "disconnected": 300,
+        "complete": 2100
+      },
+      "finishes": {
+        "stop": 1008,
+        "length": 1092
+      },
+      "seconds": 605.8318578449544,
+      "completed_tokens": 63403,
+      "tokens_per_second": 104.65445020592861,
+      "peak_waiting": 15,
+      "peak_running": 4,
+      "peak_kv_tokens": 14684,
+      "initial": {
+        "in_flight": 0,
+        "waiting": 0,
+        "running": 0,
+        "kv_tokens_used": 0,
+        "kv_bytes_used": 0.0
+      },
+      "final": {
+        "in_flight": 0,
+        "waiting": 0,
+        "running": 0,
+        "kv_tokens_used": 0,
+        "kv_bytes_used": 0.0
+      },
+      "ttft_ms": {
+        "p50": 3107.1589100174606,
+        "p95": 4589.442977914587
+      },
+      "wall_ms": {
+        "p50": 3650.9003178216517,
+        "p95": 5092.523883096874
+      }
+    },
+    "post_traffic_replay": true
+  },
+  "tp2": {
+    "summary": {
+      "stage": "traffic",
+      "counts": {
+        "disconnected": 60,
+        "complete": 420
+      },
+      "finishes": {
+        "stop": 302,
+        "length": 118
+      },
+      "seconds": 119.25960689899512,
+      "completed_tokens": 11659,
+      "tokens_per_second": 97.76151626823984,
+      "peak_waiting": 7,
+      "peak_running": 4,
+      "peak_kv_tokens": 8792,
+      "initial": {
+        "in_flight": 0,
+        "waiting": 0,
+        "running": 0,
+        "kv_tokens_used": 0,
+        "kv_bytes_used": 0.0
+      },
+      "final": {
+        "in_flight": 0,
+        "waiting": 0,
+        "running": 0,
+        "kv_tokens_used": 0,
+        "kv_bytes_used": 0.0
+      },
+      "ttft_ms": {
+        "p50": 728.3693929202855,
+        "p95": 1125.4708890337497
+      },
+      "wall_ms": {
+        "p50": 827.7494390495121,
+        "p95": 1228.1897538341582
+      }
+    },
+    "post_traffic_replay": true
+  }
+}
