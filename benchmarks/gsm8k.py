@@ -96,6 +96,8 @@ def evaluate(questions,controls,candidate):
     return dict(prefix_sha256=PREFIX_SHA256,source_sha256=DATA_SHA256,
                 arms={k:{field:sum(row[field] for row in rows)
                          for field in ("correct","truncated","missing")} for k,rows in arms.items()},
+                issue_ids={k:{field:[i for i,row in enumerate(rows) if row[field]]
+                              for field in ("truncated","missing")} for k,rows in arms.items()},
                 paired={k:paired(arms[k],arms["candidate"]) for k in controls})
 
 
