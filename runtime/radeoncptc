@@ -72,6 +72,7 @@ def quantize(args):
     q = HOME/"quant"
     env = dict(os.environ, CALIB=str(grams), CPTC_LUT=str(q/"cptc.lut"))
     cmd = [CONVERT, "--home", HOME, "--max-ctx", "131072", "--recipe", q/"qwen4.recipe"]
+    cmd.extend(["--large-f32-bytes",str(checkpoint.JOURNAL_THRESHOLD)])
     if args.plan_only:
         cmd.append("--plan-only")
     elif args.resume:

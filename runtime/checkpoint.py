@@ -9,6 +9,10 @@ import struct
 
 from export_expert import ENTRY, HEADER, TABLE
 
+# Native journaling uses a strict comparison on the uncompressed F32
+# byte count. Even the 2048 x 512 Down matrices must enter this queue.
+JOURNAL_THRESHOLD = 2 * 1024**2
+
 PAIR = struct.Struct("<QQ")
 TAG = struct.pack("<II", 0x43505443, 0x9282a981)
 DOWN = re.compile(r"blk\.(\d+)\.ffn_down_exps\.(\d+)\.weight")
@@ -160,7 +164,7 @@ def pin_inputs(src, calibration, recipe, converter, output, resume):
     shards = sorted(set(json.loads(index.read_bytes())["weight_map"].values()))
     # The converter also journals its layout. Record the byte contents of
     # calibration and checkpoint files, not only filenames or timestamps.
-    inputs = {"converter":sha256(converter),
+    inputs = {"large_f32_bytes":JOURNAL_THRESHOLD,"converter":sha256(converter),
               "source":{name:sha256(src/name) for name in shards+[index.name]},
               "calibration":{p.name:sha256(p) for p in sorted(calibration.glob("gram.*.bin"))},
               "recipe":{name:sha256(recipe/name) for name in ("qwen4.recipe","cptc.lut")}}

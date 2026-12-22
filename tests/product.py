@@ -4,6 +4,7 @@ from pathlib import Path
 import runpy
 import sys
 import unittest
+from unittest.mock import patch
 
 root = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(root/"runtime"),str(root/"integrations/radiance")]
@@ -39,6 +40,19 @@ class ProductTest(unittest.TestCase):
                 config(params(kv="seal-d",**change),8000)
         for kv in ("seal-a","seal-b","seal-d"):
             self.assertEqual(config(params(kv=kv),8000)["models"]["qwen4"]["kv-cache-dtype"],kv)
+
+    def test_journal_queue(self):
+        args = argparse.Namespace(checkpoint=Path("weights"),grams=Path("grams"),
+                                  output=Path("test.rad"),plan_only=True,gpus="0")
+        with patch.object(cli["checkpoint"],"source",return_value={}), \
+             patch.object(cli["checkpoint"],"grams",return_value={}), \
+             patch("subprocess.run") as launch, patch("builtins.print"):
+            cli["quantize"](args)
+        command = launch.call_args.args[0]
+        limit = int(command[command.index("--large-f32-bytes")+1])
+        self.assertLess(limit,2048*512*4)
+        self.assertEqual(limit,cli["checkpoint"].JOURNAL_THRESHOLD)
+        self.assertIn("--plan-only",command)
 
     def test_tp1(self):
         m = config(params(tp=1,mtp=0,batch=4,context=8192),8000)["models"]["qwen4"]

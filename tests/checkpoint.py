@@ -1,5 +1,6 @@
 """CPU coverage for RAD directory validation. No model or HIP required."""
 from pathlib import Path
+from unittest.mock import patch
 import struct
 import sys
 import tempfile
@@ -48,6 +49,9 @@ class CheckpointTest(unittest.TestCase):
                 pin_inputs(*files,True)
             pin_inputs(*files,False)
             pin_inputs(*files,True)
+            with patch("checkpoint.JOURNAL_THRESHOLD",32*1024**2):
+                with self.assertRaises(ValueError):
+                    pin_inputs(*files,True)
             with self.assertRaises(FileExistsError):
                 pin_inputs(*files,False)
             for name in ("gram.r0.test.bin","model.safetensors","convert","cptc.lut","qwen4.recipe"):
