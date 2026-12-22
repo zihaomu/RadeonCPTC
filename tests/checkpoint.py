@@ -7,7 +7,7 @@ import unittest
 
 root = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(root/"runtime"),str(root/"integrations/radiance")]
-from checkpoint import HEADER,ENTRY,PAIR,TABLE,TAG,directory
+from checkpoint import HEADER,ENTRY,PAIR,TABLE,TAG,directory,pin_inputs
 
 
 def fixture():
@@ -36,6 +36,26 @@ def fixture():
 
 
 class CheckpointTest(unittest.TestCase):
+    def test_resume_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("model.safetensors","gram.r0.test.bin","qwen4.recipe","cptc.lut","convert"):
+                (root/name).write_bytes(b"start")
+            (root/"model.safetensors.index.json").write_text(
+                '{"weight_map":{"x":"model.safetensors"}}')
+            files = (root,root,root,root/"convert",root/"out.rad")
+            with self.assertRaises(ValueError):
+                pin_inputs(*files,True)
+            pin_inputs(*files,False)
+            pin_inputs(*files,True)
+            with self.assertRaises(FileExistsError):
+                pin_inputs(*files,False)
+            for name in ("gram.r0.test.bin","model.safetensors","convert","cptc.lut","qwen4.recipe"):
+                (root/name).write_bytes(b"other")
+                with self.assertRaises(ValueError):
+                    pin_inputs(*files,True)
+                (root/name).write_bytes(b"start")
+
     def test_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/"model.rad"

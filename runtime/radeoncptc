@@ -18,7 +18,7 @@ HOME = BIN.parent/"share"/"radeoncptc"
 sys.path.insert(0, str(HOME))
 import checkpoint
 
-VERSION = "1.0.0-dev"
+VERSION = ((HOME if (HOME/"VERSION").is_file() else BIN)/"VERSION").read_text().strip()
 ENGINE = BIN/"rc-engine"
 CONVERT = BIN/"rc-convert"
 
@@ -78,6 +78,8 @@ def quantize(args):
         cmd.append("--resume")
     elif output.exists():
         raise FileExistsError(output)
+    if not args.plan_only:
+        checkpoint.pin_inputs(src,grams,q,CONVERT,output,args.resume)
     if args.gpus:
         cmd.extend(["--gpus",args.gpus])
     subprocess.run(cmd+[src,"-o",output],env=env,check=True)

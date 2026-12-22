@@ -147,3 +147,26 @@ def grams(root):
             require(tag == b"RADGRAM2" and k == width and count > 0 and flags == 0
                     and path.stat().st_size == 32+4*k*k, "bad calibration " + path.name)
     return info
+
+
+def pin_inputs(src, calibration, recipe, converter, output, resume):
+    """Never mix GPTQ sidecars from two nearly identical Gram collections."""
+    path = output.with_name(output.name+".inputs.json")
+    if resume and not path.is_file():
+        raise ValueError("missing input manifest for resume")
+    if not resume and path.exists():
+        raise FileExistsError(path)
+    index = src/"model.safetensors.index.json"
+    shards = sorted(set(json.loads(index.read_bytes())["weight_map"].values()))
+    # The converter also journals its layout. Record the byte contents of
+    # calibration and checkpoint files, not only filenames or timestamps.
+    inputs = {"converter":sha256(converter),
+              "source":{name:sha256(src/name) for name in shards+[index.name]},
+              "calibration":{p.name:sha256(p) for p in sorted(calibration.glob("gram.*.bin"))},
+              "recipe":{name:sha256(recipe/name) for name in ("qwen4.recipe","cptc.lut")}}
+    if resume:
+        require(json.loads(path.read_bytes())==inputs,"conversion inputs changed since first write")
+    else:
+        with path.open("x") as f:
+            json.dump(inputs,f,indent=2,sort_keys=True)
+            f.write("\n")

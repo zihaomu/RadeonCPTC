@@ -1,4 +1,4 @@
-name: Portable codec
+name: Portable codec and runtime checks
 on: [push, pull_request]
 permissions:
   contents: read
@@ -13,3 +13,5 @@ jobs:
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRCPTC_OPENMP=${{ matrix.openmp }}
       - run: cmake --build build --parallel 2
       - run: ctest --test-dir build --output-on-failure
+      - run: python3 -m py_compile runtime/radeoncptc runtime/*.py benchmarks/*.py tests/*.py
+      - run: bash -n runtime/build.sh && bash -n runtime/install.sh && bash -n runtime/package.sh

@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
-project(RadeonCPTC VERSION 0.1.0 LANGUAGES CXX)
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/runtime/VERSION" RCPTC_VERSION LIMIT_COUNT 1)
+string(REGEX MATCH "^[0-9]+[.][0-9]+[.][0-9]+" RCPTC_BASE_VERSION "${RCPTC_VERSION}")
+project(RadeonCPTC VERSION ${RCPTC_BASE_VERSION} LANGUAGES CXX)
 option(RCPTC_HIP "Build Radeon native kernels" OFF)
 option(RCPTC_OPENMP "Parallelize independent encoder columns" ON)
 include(CTest)
