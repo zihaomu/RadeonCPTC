@@ -5,7 +5,8 @@
 1. The portable codec defines column-wise circular bitstreams, a versioned tensor container and a deterministic reference. The decoder is the oracle for device tests.
 2. The HIP library takes packed weights, sorted activations and expert offsets. It owns no process-global stream. A dense layer is the one-expert case. The initial optimized geometry is N=2048, K=256 per TP2 rank. Shape checks must reject unsupported calls.
 3. An optional adapter connects the same decoder to a pinned Radiance revision. Keep graph scheduling, sampling, attention, KV and TP in the host until independent implementations pass matched tests.
-4. Next milestones are a full checkpoint pipeline, Gate/Up, mixed precision, independent model execution, multi-GPU scheduling and a serving API. Quantized KV requires separate codecs, quality controls and tests. Target gfx1201 first, qualify gfx1200 and gfx11 separately.
+4. The [roadmap](../ROADMAP.md) starts with [Gate/Up and complete MoE execution](plans/v0.2-native-moe.md) and a [calibrated checkpoint pipeline](plans/v0.3-quantizer.md). Independent TP1 and TP2 execution follow. Target gfx1201 first, qualify gfx1200 and gfx11 separately.
+5. [Quantized KV](plans/v0.7-cptc-kv-cache.md) requires separate codecs, quality controls and tests. Continuous batching can proceed on i4r while the cache experiment runs.
 
 ## Release gates
 

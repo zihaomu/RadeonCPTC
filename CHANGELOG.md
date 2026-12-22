@@ -1,5 +1,9 @@
 # Milestones
 
+## 2026-12-22 · Development roadmap
+
+Added the [six-stage roadmap](ROADMAP.md) and eight implementation plans covering v0.2 through v1.0. Each plan identifies dependencies, experiments, acceptance criteria, fallback options and a place to record implementation commits. The [native MoE study](docs/plans/v0.2-native-moe.md) is the next proposed milestone. This documentation update makes no runtime changes.
+
 ## 2026-12-22 · Project setup
 
 Defined the independent codec and HIP library boundary, the optional Radiance adapter and the parity criteria. No timing claims at this milestone.

@@ -4,7 +4,7 @@ Native low-bit weight compression and inference for AMD Radeon. The first target
 
 The standalone library owns its bitstream, CPU reference and HIP implementation. A separate integration uses Radiance as a host for end-to-end tests. The comparison target is stock IQR-V4 on the same GPU pair.
 
-[中文快速开始](README.zh-CN.md) · [R9700 results](benchmarks/results/20261222/README.md) · [Design and performance contract](docs/design.md) · [Milestone log](CHANGELOG.md)
+[中文快速开始](README.zh-CN.md) · [Roadmap (中文)](ROADMAP.md) · [Next milestone · Native MoE](docs/plans/v0.2-native-moe.md) · [R9700 results](benchmarks/results/20261222/README.md) · [Design and performance contract](docs/design.md) · [Milestone log](CHANGELOG.md)
 
 Research background includes [Computed Permutation Trellis Coding](https://arxiv.org/abs/2611.22019), [QTIP](https://arxiv.org/abs/2406.11235) and [SealKV](https://github.com/Dao-AILab/sealkv-kv-quant-inference).
 

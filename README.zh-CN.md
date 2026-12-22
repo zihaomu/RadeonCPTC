@@ -1,5 +1,7 @@
 # RadeonCPTC
 
+[开发路线图](ROADMAP.md) · [下一步 · v0.2 完整原生 MoE](docs/plans/v0.2-native-moe.md) · [双卡实测报告](benchmarks/results/20261222/README.md) · [开发记录](CHANGELOG.md)
+
 面向 AMD Radeon 的 CPTC 权重量化与原生 HIP 推理库。首个目标是 Radeon AI PRO R9700 上的 Qwen4-35B-A3B 路由专家 Down 投影。
 
 - CPU 编解码器支持 2、3、4 bit。单张量格式和量化过程见 [格式说明](docs/format.md)。
