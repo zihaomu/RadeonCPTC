@@ -1,6 +1,7 @@
 """CPU coverage for RAD directory validation. No model or HIP required."""
 from pathlib import Path
 from unittest.mock import patch
+import copy
 import struct
 import sys
 import tempfile
@@ -9,6 +10,8 @@ import unittest
 root = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(root/"runtime"),str(root/"integrations/radiance")]
 from checkpoint import HEADER,ENTRY,PAIR,TABLE,TAG,directory,pin_inputs
+sys.path.insert(0,str(root/"benchmarks"))
+from checkpoint_diff import inventory,compare
 
 
 def fixture():
@@ -37,6 +40,31 @@ def fixture():
 
 
 class CheckpointTest(unittest.TestCase):
+    def test_checkpoint_diff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"test.rad"
+            h,raw=fixture()
+            path.write_bytes(raw)
+            old=inventory(path,full=False)
+            candidate=copy.deepcopy(old)
+            weight=next(iter(candidate["tensors"].values()))
+            weight["offset"]+=128
+            counts=compare(old,candidate)["comparison"]["routed_down"]
+            self.assertEqual(counts["relocated"],1)
+            self.assertEqual(counts["payload_identical"],1)
+            raw[h[22]+10]^=1
+            path.write_bytes(raw)
+            result=compare(old,inventory(path,full=False))
+            self.assertEqual(result["changed_planes"],{"routed_down/cptc16q5":{"0":1}})
+            self.assertEqual(result["candidate"]["payload"],h[23])
+            self.assertEqual(result["candidate"]["elements"],2048*512)
+            weight["shape"][0]+=1
+            with self.assertRaises(ValueError):
+                compare(old,candidate)
+            candidate["tensors"].clear()
+            with self.assertRaises(ValueError):
+                compare(old,candidate)
+
     def test_resume_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

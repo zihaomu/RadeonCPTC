@@ -72,3 +72,14 @@ python3 benchmarks/acceptance.py "$run/service.json" "$run/quality.json"
 ```
 
 The auditor recomputes the paired summaries, checks the three medians at each length and flags missing or inconclusive speed intervals. It tests the upper bound of the KL ratio and the lower bounds of the top-1 and GSM8K differences. Differences use fractions of one. Add `--require` for a nonzero exit if any median misses the target, a speed interval is inconclusive or a quality bound misses its budget. The numerical check does not cover reproducibility of calibration, MTP rollback, model provenance or sustained operation. Review those separately against the [release plan](../docs/plans/v1.0-production.md).
+
+## Fresh checkpoint audit
+
+Use the same host and a private scratch directory with enough room for the per-tensor inventories. The two inputs must have identical logical names and shapes.
+
+```bash
+python3 benchmarks/checkpoint_diff.py "$ASSEMBLED" --save out/b.json >out/b-layout.json
+python3 benchmarks/checkpoint_diff.py "$FRESH" --reference out/b.json --save out/c.json >out/compare.json
+```
+
+The audit first runs the deep directory and codebook checks. It hashes the logical bytes of each plane separately, so a changed offset or padding does not count as a changed weight. Payload identity and encoding descriptor identity are separate tests. File bits per element include metadata and alignment. The denominator is the sum of logical RAD tensor sizes including the draft and n-gram table. It can differ from the model name's nominal parameter count. See the [validation plan](../docs/plans/full-checkpoint-validation.md).
