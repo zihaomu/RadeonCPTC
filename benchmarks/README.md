@@ -106,3 +106,9 @@ python3 benchmarks/gsm8k.py "$DATA" score --iqr "$GSM_A" --assembled "$GSM_B" \
 ```
 
 Without the two part arguments, a single invocation covers the entire split. Include the matching program digest, model SHA-256 and hardware in the report. The JSONL contains model output and should stay private.
+
+Use the recipe check on a private inventory from the same checkpoint. It expects the pinned Qwen4 mixed layout. It checks all 40 trunk blocks and the draft block, then hashes each protected slice independently from the original BF16 shard. Keep the manifest and inventory together to retain provenance.
+
+```bash
+python3 benchmarks/verify_recipe.py "$BF16" "$PREFIX/share/radeoncptc/quant/qwen4.recipe" out/c.json
+```

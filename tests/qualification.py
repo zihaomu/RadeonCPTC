@@ -9,9 +9,18 @@ import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"benchmarks"))
 import gsm8k
 import teacher
+from verify_recipe import protected_pairs
 
 
 class Evaluation(unittest.TestCase):
+    def test_protected_pairs(self):
+        rules=[f"blk.11.ffn_*_exps.{i}.weight cast dtype=bf16" for i in range(10)]
+        self.assertEqual(protected_pairs("\n".join(rules)),{(11,i) for i in range(10)})
+        for text in ("\n".join(rules[:-1]),"\n".join(rules+[rules[0]]),
+                     "\n".join(rules).replace("blk.11.","blk.40.")):
+            with self.assertRaises(ValueError):
+                protected_pairs(text)
+
     def test_gsm8k(self):
         sample=("prompt","1200")
         answer = dict(message=dict(content="calculation\n#### 1,200."), finish_reason="stop")
