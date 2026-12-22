@@ -1,0 +1,60 @@
+"""CPU coverage for RAD directory validation. No model or HIP required."""
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import unittest
+
+root = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(root/"runtime"),str(root/"integrations/radiance")]
+from checkpoint import HEADER,ENTRY,PAIR,TABLE,TAG,directory
+
+
+def fixture():
+    names = b"blk.0.ffn_down_exps.0.weight\0"
+    h = [0]*32
+    h[:2] = (0x31444152,2)
+    h[8:10] = (HEADER.size,len(names))
+    h[10] = h[12] = h[8]+h[9]
+    h[13] = 1
+    h[14:16] = (h[12]+ENTRY.size,5)
+    h[16:18] = (h[14]+80,1)
+    h[18] = h[20] = h[22] = h[16]+568
+    parts = [bytes(524288), bytes(8192), TABLE, TAG, struct.pack("<4f",1,2,3,4)]
+    h[23] = sum(map(len,parts))
+    h[2] = h[22]+h[23]
+    e = [0]*18
+    e[4:7] = (2,2048,512)
+    e[14:] = (5,0,h[22],h[23])
+    descriptor = b"cptc16q5".ljust(568,b"\0")
+    spans = bytearray()
+    pos = h[22]
+    for part in parts:
+        spans.extend(PAIR.pack(pos,len(part)))
+        pos += len(part)
+    return h,bytearray(HEADER.pack(*h)+names+ENTRY.pack(*e)+spans+descriptor+b"".join(parts))
+
+
+class CheckpointTest(unittest.TestCase):
+    def test_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"model.rad"
+            h,data = fixture()
+            path.write_bytes(data)
+            self.assertTrue(directory(path,True,False)["checked_cptc_tables"])
+            with self.assertRaises(ValueError):
+                directory(path)
+            for offset in (0,4,8,h[12]+24,h[12]+28,h[14]+16,h[16],h[22]+524288+8192,
+                           len(data)-24):
+                bad = data.copy()
+                bad[offset] ^= 255
+                path.write_bytes(bad)
+                with self.assertRaises(ValueError,msg=offset):
+                    directory(path,True,False)
+            path.write_bytes(data[:-1])
+            with self.assertRaises(ValueError):
+                directory(path,True,False)
+
+
+if __name__=="__main__":
+    unittest.main()

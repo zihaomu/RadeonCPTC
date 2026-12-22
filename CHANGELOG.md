@@ -1,5 +1,9 @@
 # Milestones
 
+## Checkpoint · v0.3 development
+
+Added a [RAD v2 reader and cache importer](docs/checkpoint.md), Safetensors inventory and RADGRAM2 shape checks. Kept the original single-matrix format.
+
 ## Routed MoE · v0.2 development
 
 Added TP1 and TP2 projection shapes, HIP activation, FWHT128, A8 quantization, weighted combine and a [no-checkpoint test](docs/torch.md#complete-routed-branch). Retained the tuned two-group kernel for TP2.
