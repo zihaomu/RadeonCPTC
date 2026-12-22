@@ -59,7 +59,7 @@ int main() try {
     int32_t bad[]={0,2,1};
     if (!rcptc_create_strided(&p,N,K,2,nullptr,PW.p,65537,PS.p,2112) ||
         !rcptc_create_strided(&p,N,K,2,nullptr,PW.p,65600,PS.p,2049) ||
-        !rcptc_create(&p,N,512,1,bad,W.p,S.p) || !rcptc_create(&p,N,K,2,bad,W.p,S.p) ||
+        !rcptc_create(&p,N,384,1,bad,W.p,S.p) || !rcptc_create(&p,N,K,2,bad,W.p,S.p) ||
         !rcptc_run(nullptr,nullptr,nullptr,nullptr,nullptr))
         throw std::runtime_error("invalid call accepted");
 

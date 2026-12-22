@@ -9,11 +9,24 @@ extern "C" {
 
 typedef struct rcptc_plan rcptc_plan;
 
+// Device buffers on the caller's stream. Source BF16 [rows,k] or, with
+// gated=1, [rows,2*k]. Output A8 [rows,k] and FP32 [rows,k/128].
+int rcptc_transform(const uint16_t* src, int8_t* x, float* scales, uint32_t rows,
+                    uint32_t k, int gated, void* stream);
+// BF16 [tokens*8,2048] in sorted order, inverse permutation and FP32 weights
+// [tokens,8] in routing order. Output FP32 [tokens,2048].
+int rcptc_combine(const uint16_t* down, const int32_t* inverse, const float* weights,
+                  float* out, uint32_t tokens, void* stream);
+// Load a specific projection shape. Capacities are element counts.
+int rcptc_load_matrix(const char* path, uint32_t n, uint32_t k, uint32_t* words,
+                      size_t nw, float* scales, size_t ns);
+
 // Load a validated [2048,256] CPTC4 file into host arrays. Capacities are
 // element counts, with 65536 uint32 words and 2050 float scales required.
 int rcptc_load_host(const char* path, uint32_t* words, size_t nw, float* scales, size_t ns);
 
-// Return hipError_t as int. Currently N=2048, K=256 and 1..256 experts.
+// Return hipError_t as int. Qwen4 Down [2048,256/512] or Gate+Up [512/1024,2048],
+// 1..256 experts. For Gate+Up, store all Gate rows then all Up rows.
 // offsets is a host prefix sum with experts+1 elements starting at 0.
 // Pass NULL for a weights-only plan used exclusively by rcptc_run_routed.
 // Device weights and scales are contiguous [experts, N*K/8] and

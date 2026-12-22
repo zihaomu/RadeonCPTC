@@ -1,5 +1,9 @@
 # Milestones
 
+## Routed MoE · v0.2 development
+
+Added TP1 and TP2 projection shapes, HIP activation, FWHT128, A8 quantization, weighted combine and a [no-checkpoint test](docs/torch.md#complete-routed-branch). Retained the tuned two-group kernel for TP2.
+
 ## 2026-12-22 · Development roadmap
 
 Added the [six-stage roadmap](ROADMAP.md) and eight implementation plans covering v0.2 through v1.0. Each plan identifies dependencies, experiments, acceptance criteria, fallback options and a place to record implementation commits. The [native MoE study](docs/plans/v0.2-native-moe.md) is the next proposed milestone. This documentation update makes no runtime changes.

@@ -24,3 +24,11 @@ python3 tests/torch_binding.py build-hip e0.rcptc e1.rcptc
 ROCm PyTorch uses the `torch.cuda` API for HIP. The binding enqueues on the current PyTorch stream. It accepts only contiguous inference tensors on the plan device. The caller must provide a valid sorted prefix sum with first entry zero, last entry equal to the row count and no decreasing offsets. Values are trusted to avoid a device-to-host synchronization. Use separate, non-overlapping arrays.
 
 For graph capture, allocate `buffers = layer.allocate(rows)` before capture and pass them as the fourth argument. Keep the layer and all input and output tensors alive for every replay. Each new call with the same buffers overwrites the previous output. Destroy graph instances before exiting the context manager. Exiting waits for the device and releases the plan. See [the graph test](../tests/torch_binding.py).
+
+## Complete routed branch
+
+Run `python3 tests/moe.py build-hip` with one visible gfx1201. The test builds deterministic, temporary CPTC4 matrices, decodes them on the CPU, and compares each GPU stage with dense FP32. It covers both rank-local shapes, a zero token, tied logits, idle experts and multiple 16-row runs. It needs no checkpoint.
+
+`MoE(gate_up, down, tp, device, library)` takes lists of 8–256 RCPTC files in expert order. A TP2 rank stores its own 256 Gate rows followed by the corresponding 256 Up rows. Its Down file uses those same 256 columns. TP1 doubles both widths. Pass contiguous BF16 token rows and floating router logits. Stable descending order breaks ties by expert index. The eight selected logits are softmax-normalized. The module returns the weighted routed FP32 contribution in token order. Add the shared expert and reduce rank contributions outside this API. With `trace=True`, the second return value exposes routing, transformed A8 inputs and intermediates for diagnosis. Close the plan after all consuming streams finish.
+
+The HIP kernels fuse Gate activation, multiplication, FWHT128 and A8 conversion, then combine eight BF16 outputs in FP32. Sorting and gathering use PyTorch. These tests isolate implementation error from quantization error. They do not establish a benefit from converting the production Gate/Up weights.

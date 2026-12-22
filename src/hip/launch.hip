@@ -19,9 +19,16 @@ struct Launch {
     Class c[2];
     const int32_t* off;
     const uint32_t* map;
+    const int32_t* sorted;
+    unsigned inv_k;
     unsigned T, n_expert, x_ld, xs_ld, y_ld;
 };
 #include "cptc4.inl"
+#include "activation.inl"
+
+__global__ __launch_bounds__(128) void projected(Launch g) {
+    projection(g,blockIdx.y+blockIdx.z*gridDim.y);
+}
 
 template<unsigned Tiles, bool Map>
 __global__ __launch_bounds__(256) __attribute__((amdgpu_waves_per_eu(Tiles==8?6:8,Tiles==8?6:8)))
@@ -81,7 +88,7 @@ template<class T> bool aligned(const T* p, uintptr_t align) {
 
 extern "C" int rcptc_create(rcptc_plan** out,uint32_t n,uint32_t k,uint32_t experts,
                             const int32_t* offsets,const uint32_t* w,const float* s) {
-    return rcptc_create_strided(out,n,k,experts,offsets,w,65536,s,2050);
+    return rcptc_create_strided(out,n,k,experts,offsets,w,n*k/8,s,n+k/128);
 }
 
 extern "C" int rcptc_create_strided(rcptc_plan** out,uint32_t n,uint32_t k,uint32_t experts,
@@ -89,7 +96,7 @@ extern "C" int rcptc_create_strided(rcptc_plan** out,uint32_t n,uint32_t k,uint3
                                     const float* s,uint32_t s_stride) {
     if (!out) return hipErrorInvalidValue;
     *out=nullptr;
-    if (!experts || experts>256 || w_stride<65536 || w_stride%4 || s_stride<2050 ||
+    if (!experts || experts>256 || w_stride<size_t(n)*k/8 || w_stride%4 || s_stride<size_t(n)+k/128 ||
         !aligned(w,16) || !aligned(s,4)) return hipErrorInvalidValue;
     const uint32_t* weights[256];
     const float* scales[256];
@@ -105,7 +112,9 @@ extern "C" int rcptc_create_indexed(rcptc_plan** out,uint32_t n,uint32_t k,uint3
                                    const float* const* scales) try {
     if (!out) return hipErrorInvalidValue;
     *out=nullptr;
-    if (n!=2048 || k!=256 || !experts || experts>256 || (offsets && offsets[0]!=0) ||
+    const bool shape=(n==2048 && (k==256 || k==512)) ||
+                     ((n==512 || n==1024) && k==2048);
+    if (!shape || !experts || experts>256 || (offsets && offsets[0]!=0) ||
         !weights || !scales) return hipErrorInvalidValue;
     for (unsigned i=0;i<experts;++i)
         if (!aligned(weights[i],16) || !aligned(scales[i],4) ||
@@ -192,6 +201,11 @@ int enqueue(const rcptc_plan* plan,const int8_t* x,const float* xs,uint16_t* y,
             g.map=map;
         }
     }
+    if (g.x_ld!=256) {
+        const dim3 wide(g.y_ld/64, std::min(g.T,32768u), (g.T+32767)/32768);
+        rcptc_device::projected<<<wide,128,0,q>>>(g);
+        return hipGetLastError();
+    }
     const dim3 grid(16,spans);
     using rcptc_device::grouped;
     if (tiles==0) grouped<1,false><<<grid,256,0,q>>>(g);
@@ -235,3 +249,22 @@ extern "C" int rcptc_destroy(rcptc_plan* plan) {
     return status;
 }
 extern "C" const char* rcptc_error(int rc) { return hipGetErrorString(static_cast<hipError_t>(rc)); }
+
+extern "C" int rcptc_transform(const uint16_t* src,int8_t* x,float* scales,uint32_t rows,
+                               uint32_t k,int gated,void* stream) {
+    if (!aligned(src,2) || !x || !aligned(scales,4) || !rows || rows>1048576 ||
+        (gated!=0 && gated!=1) || (gated ? (k!=256 && k!=512) : k!=2048))
+        return hipErrorInvalidValue;
+    rcptc_device::transform<<<rows*(k/128),128,0,static_cast<hipStream_t>(stream)>>>(
+        src,x,scales,k,gated);
+    return hipGetLastError();
+}
+
+extern "C" int rcptc_combine(const uint16_t* down,const int32_t* inverse,const float* weights,
+                             float* out,uint32_t tokens,void* stream) {
+    if (!aligned(down,2) || !aligned(inverse,4) || !aligned(weights,4) ||
+        !aligned(out,4) || !tokens || tokens>65535) return hipErrorInvalidValue;
+    rcptc_device::combine<<<dim3(8,tokens),256,0,static_cast<hipStream_t>(stream)>>>(
+        down,inverse,weights,out);
+    return hipGetLastError();
+}

@@ -284,15 +284,18 @@
  
  /* The packed map's entry bound: an expert one entry per 128 rows begun and one for its dot
   * remainder, and the dropped slots' tail. */
-@@ -1147,6 +1130,17 @@
+@@ -1147,6 +1130,20 @@
      if (g.gx <= 65535u && !band)
          g.mode |= 32u;
  
 +    if (word_ & (1u << 27)) {
 +        constexpr Form expected{kTrellisMad,4,0,16,0,kRowF32,7};
 +        if (word_ != (word(expected) | (1u<<27)) || ncls != 2 ||
-+            !a_sorted || parts != 1 || a_group != 128 || n_expert > 256 ||
-+            Kc[0] != 256 || Kc[1] != 256 || Nc[0] != 2048 || Nc[1] != 2048)
++            a_group != 128 || n_expert > 256 || Kc[0]!=Kc[1] || Nc[0]!=Nc[1] ||
++            a_ld!=K || y_ld!=N || (skip_mod6>=0)) return R4D_NO(RAD_E_UNSUPPORTED);
++        const bool down=a_sorted && parts==1 && N==2048 && (K==256 || K==512);
++        const bool gu=!a_sorted && parts==2 && (N==512 || N==1024) && K==2048;
++        if (!down && !gu)
 +            return R4D_NO(RAD_E_UNSUPPORTED);
 +        const int status = r4d_cptc::launch(g, stream);
 +        if (status != RAD_OK) return status;

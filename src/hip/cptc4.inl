@@ -256,3 +256,88 @@ CPTC_DEV void run(const Launch& g) {
     tiled<NT,Reg>(g,row,count,rt,lane,weights,s,tr+wave*kTrBytes);
 }
 #undef CPTC_DEV
+
+// TP1 Down and TP1/TP2 Gate+Up. One workgroup per first live row in a
+// 16-row expert run. No host histogram or fixed routing assumptions.
+template<class Args>
+__device__ __forceinline__ void projection(const Args& g, unsigned slot) {
+    const unsigned tid=threadIdx.x, lane=tid&31, wave=tid>>5;
+    const unsigned rt=blockIdx.x*4+wave, kb_count=g.x_ld/128;
+    __shared__ __attribute__((aligned(16))) uint8_t tr[4*kTrBytes];
+    __shared__ unsigned lut[16];
+    if (slot>=g.T) return;
+    if (slot>=unsigned(g.off[g.n_expert])) {
+        if (lane<16) g.y[size_t(slot)*g.y_ld+rt*16+lane]=0;
+        return;
+    }
+    unsigned e=0, hi=g.n_expert;
+    while (e+1<hi) {
+        unsigned mid=(e+hi)/2;
+        if (unsigned(g.off[mid])<=slot) e=mid;
+        else hi=mid;
+    }
+    if ((slot-g.off[e])%16) return;
+    const unsigned count=min(16u,unsigned(g.off[e+1])-slot);
+    if (tid<16) lut[tid]=table[tid];
+    __syncthreads();
+    const auto book=(const uint8_t*)lut;
+    const auto w=(Global4)g.c[e&1].w[e/2];
+    const auto s=(GlobalScale)g.c[e&1].s[e/2];
+    const auto input=[&](unsigned t) {
+        if (!g.sorted) return t;
+        const int f=g.sorted[t];
+        return f<0 ? 0u : (g.inv_k ? __umulhi(unsigned(f),g.inv_k) : unsigned(f));
+    };
+    const unsigned prev=(rt&~7u)|((rt-1)&7u);
+    const auto unpack=[&](unsigned kb, unsigned (&codes)[16]) {
+        unsigned i=(rt*kb_count+kb)*64+lane;
+        decode<false>({w[i],w[i+32],w[(prev*kb_count+kb)*64+lane]},book,codes);
+    };
+    if (count==1) {
+        const unsigned m=input(slot);
+        float acc[16]={};
+#pragma unroll 1
+        for (unsigned kb=0;kb<kb_count;++kb) {
+            unsigned codes[16];
+            unpack(kb,codes);
+            unsigned x=*(GlobalWord)(g.x+size_t(m)*g.x_ld+kb*128+4*lane);
+            const float scale=s[g.y_ld+kb]*g.xs[size_t(m)*g.xs_ld+kb];
+#pragma unroll
+            for (unsigned r=0;r<16;++r)
+                acc[r]+=float(__builtin_amdgcn_sudot4(true,int(codes[r]),true,int(x),0,false))*scale;
+        }
+        unsigned col=rt*16+red16_row(lane);
+        float val=red16(acc,lane);
+        if (lane<16) g.y[size_t(slot)*g.y_ld+col]=
+            (g.sorted && g.sorted[slot]<0) ? 0 : f32_to_bf16(val*s[col]);
+        return;
+    }
+    const unsigned tok=frag_c(lane), row=slot+min(tok,count-1);
+    const unsigned m=input(row), col=rt*16+acc_row(lane,0);
+    f8v acc={};
+#pragma unroll 1
+    for (unsigned kb=0;kb<kb_count;++kb) {
+        unsigned codes[16];
+        unpack(kb,codes);
+        Stage8 block[2];
+        frag(codes,tr+wave*kTrBytes,lane,block);
+        const auto xp=g.x+size_t(m)*g.x_ld+128*kb+frag_k0(lane);
+        f8v raw={};
+#pragma unroll
+        for (unsigned k=0;k<8;++k) {
+            const uint2 a=*(const uint2*)(xp+k*16);
+            i2v b={int(a.x),int(a.y)};
+            raw=mma_i8(frag_of(block[k/4],k%4),b,raw);
+        }
+        const auto d=__builtin_bit_cast(i8v,raw);
+        const float scale=s[g.y_ld+kb]*g.xs[size_t(m)*g.xs_ld+kb];
+#pragma unroll
+        for (unsigned t=0;t<8;++t) acc[t]+=float(d[t])*scale;
+    }
+    if (tok<count) {
+#pragma unroll
+        for (unsigned t=0;t<8;++t)
+            g.y[size_t(row)*g.y_ld+col+t]=(g.sorted && g.sorted[row]<0)
+                ? 0 : f32_to_bf16(acc[t]*s[col+t]);
+    }
+}

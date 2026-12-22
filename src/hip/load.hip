@@ -5,10 +5,15 @@
 #include <hip/hip_runtime_api.h>
 #include <new>
 
-extern "C" int rcptc_load_host(const char* path,uint32_t* words,size_t nw,float* scales,size_t ns) try {
-    if (!path || !words || !scales || nw<65536 || ns<2050) return hipErrorInvalidValue;
+extern "C" int rcptc_load_host(const char* path,uint32_t* words,size_t nw,float* scales,size_t ns) {
+    return rcptc_load_matrix(path,2048,256,words,nw,scales,ns);
+}
+
+extern "C" int rcptc_load_matrix(const char* path,uint32_t n,uint32_t k,uint32_t* words,
+                                  size_t nw,float* scales,size_t ns) try {
+    if (!path || !words || !scales || nw<size_t(n)*k/8 || ns<size_t(n)+k/128) return hipErrorInvalidValue;
     auto t=rcptc::Tensor::load(path);
-    if (t.n!=2048 || t.k!=256 || t.bits!=4) return hipErrorInvalidValue;
+    if (t.n!=n || t.k!=k || t.bits!=4) return hipErrorInvalidValue;
     const auto w=t.device_words();
     const auto s=t.device_scales();
     std::copy(w.begin(),w.end(),words);

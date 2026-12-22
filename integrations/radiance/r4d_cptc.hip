@@ -1,6 +1,6 @@
 // RadeonCPTC integration with the Radiance launch and AQL APIs.
-// Qwen4 TP2 expert Down, CPTC16Q5, gfx1201. Each wave owns 16 output
-// columns, both 128-K units, and the complete run of one map entry.
+// Qwen4 TP1 and TP2, CPTC16Q5 on gfx1201. Keep the two-group fast path
+// for TP2 Down, with a general kernel for the other projection shapes.
 #include "r4d.h"
 #include "r4d_args.h"
 #include "r4d_chain.h"
@@ -41,7 +41,21 @@ int dispatch(const Launch& g, RadStream stream) {
     return g.chain ? CALL(1,false,r4dchain) : CALL(1,false,R4dUnchained);
 #undef CALL
 }
+template<class Chain>
+__global__ __launch_bounds__(128) void projected(Launch g) {
+    if (Chain::on) r4d_chain_wait();
+    projection(g,blockIdx.y+blockIdx.z*gridDim.y);
+    if (Chain::on) r4d_chain_done();
+}
+
 int launch(const Launch& g, RadStream stream) {
+    if (g.nkb!=2) {
+        Launch args=g;
+        if (g.mode&1) args.sorted=nullptr;
+        const dim3 grid(g.N/64, g.T<32768 ? g.T : 32768, (g.T+32767)/32768);
+        if (g.chain) return R4D_EMIT(stream, (projected<r4dchain>),grid,dim3(128),0,args);
+        return R4D_EMIT(stream, (projected<R4dUnchained>),grid,dim3(128),0,args);
+    }
     static const bool reg = std::getenv("CPTC_RDNA_REG") != nullptr;
     return reg ? dispatch<true>(g,stream) : dispatch<false>(g,stream);
 }
