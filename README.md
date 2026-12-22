@@ -21,13 +21,13 @@ HIP_VISIBLE_DEVICES=0,1 radeoncptc serve "$MODEL" --tp 2 --context 131072 --port
 
 ## Built-in service on two R9700s
 
-The first TP2 B1 run used WHT6, i4r, MTP3, a 1M window and no prefix reuse. Rates are arm medians. Each percentage is a median of paired ratios to official IQR-V4. The 1M sample is exploratory. See [per-prompt measurements and limitations](benchmarks/results/20261222-runtime/README.md).
+The packaged TP2 B1 run used WHT6, i4r, MTP3, a 1M window and no prefix reuse. Rates are arm medians. Each percentage is a median of paired ratios to official IQR-V4. The 1M sample is exploratory. The [packaged evaluation](benchmarks/results/20261222-runtime/installed.md) includes per-start results and the numerical checks. See [per-prompt measurements and limitations](benchmarks/results/20261222-runtime/README.md).
 
 | Input | Pairs | Prefill tok/s | Decode tok/s | Wall | Prefill / decode / end-to-end speed |
 |---|---:|---:|---:|---:|---:|
-| 8K | 16 | 16.89K | 281.22 | 1.03 s | 99.38% / 100.55% / 103.28% |
-| 128K | 16 | 15.30K | 267.35 | 9.25 s | 100.94% / 100.14% / 101.45% |
-| Near 1M | 2 | 9.77K | 93.44 | 109.94 s | 97.28% / 102.75% / 97.11% |
+| 8K | 16 | 16.84K | 283.97 | 1.06 s | 101.03% / 100.35% / 103.03% |
+| 128K | 16 | 15.32K | 268.50 | 9.18 s | 101.32% / 100.52% / 102.20% |
+| Near 1M | 2 | 10.07K | 93.36 | 106.67 s | 100.91% / 102.65% / 100.64% |
 
 Research background includes [Computed Permutation Trellis Coding](https://arxiv.org/abs/2611.22019), [QTIP](https://arxiv.org/abs/2406.11235) and [SealKV](https://github.com/Dao-AILab/sealkv-kv-quant-inference).
 

@@ -1,5 +1,9 @@
 # Milestones
 
+## Installed runtime validation · 1.0.0-dev
+
+The [packaged evaluation](benchmarks/results/20261222-runtime/installed.md) covers single and dual GPU execution, Docker isolation, mixed requests, crash recovery and three prompt lengths. The [quantizer fix](https://github.com/zihaomu/RadeonCPTC/commit/fcaacba) lowers the threshold for tracking finished experts during conversion. Retain the original program to resume an older conversion. The native inference engine remains byte-identical. The numerical acceptance check reports uncertainty and unmet quality budgets. The project remains in development.
+
 ## Installation · 1.0.0-dev
 
 Added a relocatable Linux package, a container recipe, calibrated rank reconstruction, CLI examples and the [first built-in runtime evaluation](benchmarks/results/20261222-runtime/README.md). The same-weight model replay matches the host. Cross-depth generation, confidence bounds on quality and the strict speed target remain open. No stable tag.

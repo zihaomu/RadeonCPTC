@@ -1,0 +1,106 @@
+{
+  "short-1-A": {
+    "ready_seconds": 16.017,
+    "engine_startup_s": 15,
+    "observations": 383,
+    "physical_gpus": [
+      0,
+      1
+    ],
+    "observed_vram_peak_gib": [
+      15.842,
+      15.748
+    ]
+  },
+  "short-1-N": {
+    "ready_seconds": 17.014,
+    "engine_startup_s": 16,
+    "observations": 377,
+    "physical_gpus": [
+      0,
+      1
+    ],
+    "observed_vram_peak_gib": [
+      15.842,
+      15.749
+    ]
+  },
+  "short-2-N": {
+    "ready_seconds": 15.026,
+    "engine_startup_s": 14,
+    "observations": 380,
+    "physical_gpus": [
+      0,
+      1
+    ],
+    "observed_vram_peak_gib": [
+      15.842,
+      15.749
+    ]
+  },
+  "short-2-A": {
+    "ready_seconds": 16.019,
+    "engine_startup_s": 14,
+    "observations": 389,
+    "physical_gpus": [
+      0,
+      1
+    ],
+    "observed_vram_peak_gib": [
+      15.841,
+      15.748
+    ]
+  },
+  "long-1-A": {
+    "ready_seconds": 20.018,
+    "engine_startup_s": 19,
+    "observations": 433,
+    "physical_gpus": [
+      5,
+      6
+    ],
+    "observed_vram_peak_gib": [
+      15.75,
+      15.75
+    ]
+  },
+  "long-1-N": {
+    "ready_seconds": 17.019,
+    "engine_startup_s": 16,
+    "observations": 433,
+    "physical_gpus": [
+      5,
+      6
+    ],
+    "observed_vram_peak_gib": [
+      15.751,
+      15.751
+    ]
+  },
+  "long-2-N": {
+    "ready_seconds": 17.021,
+    "engine_startup_s": 15,
+    "observations": 436,
+    "physical_gpus": [
+      5,
+      6
+    ],
+    "observed_vram_peak_gib": [
+      15.751,
+      15.751
+    ]
+  },
+  "long-2-A": {
+    "ready_seconds": 16.013,
+    "engine_startup_s": 15,
+    "observations": 442,
+    "physical_gpus": [
+      5,
+      6
+    ],
+    "observed_vram_peak_gib": [
+      15.75,
+      15.75
+    ]
+  }
+}

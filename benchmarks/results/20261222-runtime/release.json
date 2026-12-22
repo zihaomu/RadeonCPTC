@@ -1,0 +1,337 @@
+{
+  "install": {
+    "version": "1.0.0-dev",
+    "platform": "gfx1201",
+    "engine": true,
+    "converter": true,
+    "manifest": {
+      "revision": "fcaacbaae6208d98195bfe9bcb45b709ed3f14ab",
+      "upstream": "5a82446fe12c2f2e0b0cd4c9d87d6bc9dbd713c9",
+      "sha256": {
+        "rc-engine": "4ab2e72524adf35f8a35d08639f07dbfeac8c4b6712355e2019f32387ffece3d",
+        "rc-convert": "3429f8c7741c2498e301abeaaefd97f71fbe46e2f7e832e8cbf1bbb55a2e9eb2",
+        "rc-doctor": "b61576b91cfd5760177cad74f2af32beee91a89f84deb892bac20bcadc618f62",
+        "radeoncptc": "bcc3bc2a453e587420c0b9c4c7f58f9c7fd5e30dfcdc27c8533a6cedc4ed75ee"
+      }
+    }
+  },
+  "archive": {
+    "file": "radeoncptc-1.0.0-dev-gfx1201-fcaacba.tar.gz",
+    "bytes": 194309968,
+    "identical_repack": true,
+    "sha256": "345adec44c4fc5c303bd227e33f0d91b0b2d883b486928fc95c1fd9271ee758e"
+  },
+  "docker": {
+    "base_image_id": "sha256:81ecc42c4215f48f19da0afd96deff692ee6da6799c907a3172d5dbc967d4298",
+    "image_id": "sha256:9cf19891ae34ada515a1ab11ace4c5ea16e3eb15e4f5697705806e4471b9d08c",
+    "network": "none",
+    "readonly_checkpoints": 2
+  },
+  "platform": {
+    "os": "Linux x86-64",
+    "kernel": "7.0.0-44-generic",
+    "amdgpu": "7.1.9.31600000",
+    "rocm": "10.1.0",
+    "gpu": "AMD Radeon AI PRO R9700",
+    "vram_gib": 32,
+    "host_memory_gib": 503
+  },
+  "replay": {
+    "teacher_tokens": 8192,
+    "documents": 32,
+    "byte_identical": [
+      "tokens.i32",
+      "rows.f32",
+      "top.bin",
+      "logp.f16"
+    ]
+  },
+  "calibration": {
+    "gram_files": 194,
+    "gram_differences": 82,
+    "max_relative_l2": 1.5516543631078512e-07,
+    "spot_check": [
+      {
+        "name": "blk.0.ffn_down_exps.0.weight",
+        "bytes_changed": 17418,
+        "bytes_total": 532496
+      },
+      {
+        "name": "blk.1.ffn_down_exps.26.weight",
+        "bytes_changed": 0,
+        "bytes_total": 532496
+      },
+      {
+        "name": "blk.11.ffn_down_exps.77.weight",
+        "bytes_changed": 0,
+        "bytes_total": 532496
+      },
+      {
+        "name": "blk.39.ffn_down_exps.23.weight",
+        "bytes_changed": 8075,
+        "bytes_total": 532496
+      },
+      {
+        "name": "blk.39.ffn_down_exps.41.weight",
+        "bytes_changed": 0,
+        "bytes_total": 532496
+      }
+    ]
+  },
+  "performance_bundle": "435573f0e97a63ffe321ead7c057c8a46a1bd11c",
+  "fault_injection": {
+    "passes": [
+      {
+        "kept": 0,
+        "done": 14,
+        "down": 0,
+        "manifest": "db8e9a9b61d97d2c5bc2119cc7702007e730106d946ea9725272a4a7267eb7d3",
+        "elapsed": 190.44237234001048
+      },
+      {
+        "kept": 14,
+        "done": 34,
+        "down": 0,
+        "manifest": "db8e9a9b61d97d2c5bc2119cc7702007e730106d946ea9725272a4a7267eb7d3",
+        "elapsed": 107.77665869495831
+      }
+    ],
+    "incomplete_rejected": true
+  },
+  "traffic": {
+    "tp1": [
+      {
+        "stage": "installation",
+        "revision": "fcaacbaae6208d98195bfe9bcb45b709ed3f14ab",
+        "version": "1.0.0-dev",
+        "tp": 1
+      },
+      {
+        "stage": "startup",
+        "seconds": 16.548204832943156
+      },
+      {
+        "stage": "first",
+        "usage": {
+          "prompt_tokens": 5,
+          "completion_tokens": 32,
+          "total_tokens": 37,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        },
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 5,
+          "prompt_ms": 139.932758,
+          "prompt_per_token_ms": 27.986551600000002,
+          "prompt_per_second": 35.731447528533664,
+          "predicted_n": 32,
+          "predicted_ms": 243.79774899999998,
+          "preempted_ms": 0.0,
+          "predicted_per_token_ms": 7.864443516129032,
+          "predicted_per_second": 127.15457844526695,
+          "ttft_ms": 140.096922,
+          "total_ms": 383.89467099999996
+        }
+      },
+      {
+        "stage": "errors",
+        "statuses": {
+          "unknown": 404,
+          "negative": 400,
+          "overflow": 400,
+          "zero": 400,
+          "oversize": 400
+        }
+      },
+      {
+        "stage": "batch",
+        "tp": 1,
+        "seqs": 4,
+        "depth": 0,
+        "kv": "i4r",
+        "seconds": 0.6446319250389934,
+        "tokens": 177,
+        "replay": true,
+        "digest": "a4c00bfcd627cf07fc5fb9585d83003fc5382dbac792f9975e9bf1e033892016",
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 5,
+          "prompt_ms": 11.462651,
+          "prompt_per_token_ms": 2.2925302,
+          "prompt_per_second": 436.1992701339333,
+          "predicted_n": 32,
+          "predicted_ms": 243.55207299999998,
+          "preempted_ms": 0.0,
+          "predicted_per_token_ms": 7.856518483870967,
+          "predicted_per_second": 127.2828418914751,
+          "ttft_ms": 11.700745999999999,
+          "total_ms": 255.252819
+        }
+      },
+      {
+        "stage": "traffic",
+        "counts": {
+          "disconnected": 8,
+          "complete": 56
+        },
+        "finishes": {
+          "stop": 35,
+          "length": 21
+        },
+        "seconds": 15.995497073978186,
+        "completed_tokens": 1657,
+        "tokens_per_second": 103.59165409717981,
+        "peak_waiting": 6,
+        "peak_running": 4,
+        "peak_kv_tokens": 9888,
+        "initial": {
+          "in_flight": 0,
+          "waiting": 0,
+          "running": 0,
+          "kv_tokens_used": 0,
+          "kv_bytes_used": 0.0
+        },
+        "final": {
+          "in_flight": 0,
+          "waiting": 0,
+          "running": 0,
+          "kv_tokens_used": 0,
+          "kv_bytes_used": 0.0
+        },
+        "ttft_ms": {
+          "p50": 1374.5529151055962,
+          "p95": 1776.3360338285565
+        },
+        "wall_ms": {
+          "p50": 1711.279931012541,
+          "p95": 2228.009341051802
+        }
+      },
+      {
+        "stage": "post_traffic",
+        "replay": true
+      }
+    ],
+    "tp2": [
+      {
+        "stage": "installation",
+        "revision": "fcaacbaae6208d98195bfe9bcb45b709ed3f14ab",
+        "version": "1.0.0-dev",
+        "tp": 2
+      },
+      {
+        "stage": "startup",
+        "seconds": 15.04500959184952
+      },
+      {
+        "stage": "first",
+        "usage": {
+          "prompt_tokens": 5,
+          "completion_tokens": 32,
+          "total_tokens": 37,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        },
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 5,
+          "prompt_ms": 217.009717,
+          "prompt_per_token_ms": 43.4019434,
+          "prompt_per_second": 23.040442930949492,
+          "predicted_n": 32,
+          "predicted_ms": 122.419079,
+          "preempted_ms": 0.0,
+          "predicted_per_token_ms": 3.9490025483870967,
+          "predicted_per_second": 253.22850207033497,
+          "ttft_ms": 217.309004,
+          "total_ms": 339.72808299999997,
+          "draft_n": 42,
+          "draft_n_accepted": 18
+        }
+      },
+      {
+        "stage": "errors",
+        "statuses": {
+          "unknown": 404,
+          "negative": 400,
+          "overflow": 400,
+          "zero": 400,
+          "oversize": 400
+        }
+      },
+      {
+        "stage": "batch",
+        "tp": 2,
+        "seqs": 4,
+        "depth": 3,
+        "kv": "i4r",
+        "seconds": 0.3290522808674723,
+        "tokens": 133,
+        "replay": true,
+        "digest": "7228d7d9ab0c75f0d45caab94394306910a2ff5721c59a8194c1a7b9f6f11c3d",
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 5,
+          "prompt_ms": 9.151027,
+          "prompt_per_token_ms": 1.8302053999999999,
+          "prompt_per_second": 546.3867607428107,
+          "predicted_n": 32,
+          "predicted_ms": 124.016065,
+          "preempted_ms": 0.0,
+          "predicted_per_token_ms": 4.000518225806451,
+          "predicted_per_second": 249.96761508277174,
+          "ttft_ms": 9.419032999999999,
+          "total_ms": 133.43509799999998,
+          "draft_n": 42,
+          "draft_n_accepted": 18
+        }
+      },
+      {
+        "stage": "traffic",
+        "counts": {
+          "disconnected": 8,
+          "complete": 56
+        },
+        "finishes": {
+          "length": 40,
+          "stop": 16
+        },
+        "seconds": 15.14625883102417,
+        "completed_tokens": 1744,
+        "tokens_per_second": 115.14394540965817,
+        "peak_waiting": 4,
+        "peak_running": 4,
+        "peak_kv_tokens": 8792,
+        "initial": {
+          "in_flight": 0,
+          "waiting": 0,
+          "running": 0,
+          "kv_tokens_used": 0,
+          "kv_bytes_used": 0.0
+        },
+        "final": {
+          "in_flight": 0,
+          "waiting": 0,
+          "running": 0,
+          "kv_tokens_used": 0,
+          "kv_bytes_used": 0.0
+        },
+        "ttft_ms": {
+          "p50": 769.5325058884919,
+          "p95": 949.3983648717403
+        },
+        "wall_ms": {
+          "p50": 919.0475398208946,
+          "p95": 1086.3915560767055
+        }
+      },
+      {
+        "stage": "post_traffic",
+        "replay": true
+      }
+    ]
+  }
+}

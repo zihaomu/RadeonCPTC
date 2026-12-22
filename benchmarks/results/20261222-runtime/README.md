@@ -2,6 +2,8 @@
 
 Test date 2026-12-22. These are development measurements. The runtime statically links a derivative of the pinned Apache-2.0 Radiance core with the Qwen4 architecture and RadeonCPTC's projection kernels. No upstream executable or loadable engine modules are needed at inference time. [Build and run](../../../docs/runtime.md) · [Source attribution](../../../THIRD_PARTY.md) · [Artifact identifiers](artifacts.json).
 
+[Packaged engine results, startup, memory and recovery tests](installed.md) cover the installation artifact separately. No prompts from different builds are pooled.
+
 ## Product comparison
 
 A is unmodified Radiance at `5a82446fe12c2f2e0b0cd4c9d87d6bc9dbd713c9` with the official IQR-V4 model. N is the first built-in executable with the pre-existing calibrated CPTC Down model. This measures a combined weight and engine change. Later builds also include the TP1 projection kernel, stricter token-limit checks and experimental cache support. The executable hashes in the artifact record distinguish the builds.
@@ -67,3 +69,7 @@ The four-client smoke test at 8K also passed with TP2 and MTP3. It returned 133 
 ### Calibration reproducibility
 
 A fresh run used the same seed 3540, 32 sequences of 256 tokens, batch 2 and 16 threads. Calibration IDs and BF16 reference logits were byte-identical. The new run emitted 194 Gram files for 41 blocks, including 67 individual Down statistics. In total 112 files matched byte for byte. The other 82 matched in headers and had maximum relative L2 of 1.56 × 10⁻⁷ (rounded up). Re-encoding five Down projections through the calibrated GPU quantizer with those fresh inputs reproduced three of five code-and-scale payloads. Blocks 0 expert 0 and 39 expert 23 differed in 17,418 and 8,075 bytes out of 532,496. The cache reconstruction and quality results use the original calibration. The CLI now pins input hashes for resumed conversions.
+
+## Additional near-1M inputs
+
+An [additional run](extended.json) used the later experimental-cache build (`with_seal` in the artifact list) with i4r enabled, the reassembled checkpoint and the original TP2 protocol on cards 5 and 6. The English and retrieval prompts had 1,048,256 input tokens each. Both started on fresh servers in A–N–N–A order with 8K controls. Median prefill was 9.99K tok/s for A and 9.88K tok/s for N. Median decode was 85.38 and 91.09 tok/s respectively. N took 106.35 s to first token and 107.88 s end to end. The paired speed ratios were 98.83%, 106.74% and 99.07% for prefill, decode and inverse wall time. There are only two pairs. This measures completion performance without scoring retrieval accuracy.
