@@ -1,0 +1,19 @@
+{
+  "source_sha256": "b5f2c17e681020c5d3ca88e9cfd86eee15b0bd9f24d832680a9359877d6c40be",
+  "kept": 20753,
+  "removed": 600,
+  "prefix_sha256": "6085f88488efb11e912897d024b345402cc77a304d95ebbe61ba4c00ac6f27cf",
+  "zeroed_planes": 2476,
+  "zeroed_bytes": 642105769,
+  "removed_by_scheme": {
+    "trellis": 45,
+    "cptc16q5": 39,
+    "affine": 516
+  },
+  "deep_check_before": "bad codebook or marker",
+  "resumed_on_gpus": 1,
+  "reused": 20753,
+  "write_seconds": 545,
+  "restored_sha256": "b5f2c17e681020c5d3ca88e9cfd86eee15b0bd9f24d832680a9359877d6c40be",
+  "identical_inspection": true
+}
