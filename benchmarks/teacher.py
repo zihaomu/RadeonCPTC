@@ -35,16 +35,16 @@ def record(prefix,model,corpus,out):
     check((out/"kld.json").is_file(),"missing KLD output")
 
 
-def metadata(root,teacher):
+def metadata(root,teacher,*,documents=32):
     spec=json.loads((root/"kld.json").read_text())
     check(spec["format"]=="radiance-kld-1" and spec["top"]==16,"unsupported KLD format")
     n,v=teacher["positions"],teacher["vocab"]
     check((n,v)==(spec["rows"],spec["n_vocab"]),"record size mismatch")
-    check(n==8192 and len(spec["docs"])==32 and
+    check(n==documents*256 and len(spec["docs"])==documents and
           [d["source"] for d in spec["docs"]]==teacher["documents"],"document mismatch")
     for i,d in enumerate(spec["docs"]):
         check((d["tokens"],d["score_from"],d["row0"])==(257,0,256*i),"target shift")
-    for name,size in [("tokens.i32",32*257*4),("rows.f32",8*n),
+    for name,size in [("tokens.i32",documents*257*4),("rows.f32",8*n),
                       ("top.bin",16*8*n),("logp.f16",2*n*v)]:
         check((root/name).stat().st_size==size,"wrong size for "+name)
     digest=hashlib.sha256((root/"tokens.i32").read_bytes()).hexdigest()

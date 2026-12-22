@@ -54,3 +54,21 @@ python3 benchmarks/recovery_fixture.py "$CANDIDATE" "$SAVED_JOURNAL" "$NEW_DIREC
 ```
 
 使用独立容器，将副本目录挂到原输出目录对应的容器路径。原文件始终只读。保持相同源文件、统计、配方、程序以及容器内输入输出路径，改用单卡加 `--resume`。检查复用记录数、重新计算数、最终深度检查和全文件 SHA-256。如果文件摘要有差异，按逻辑张量继续核验。
+
+### 独立的 Top-1 补充实验
+
+首轮 32 篇文档已得到结果。相对 A，C 的 Top-1 差值为 −0.134 个百分点，95% 区间为 [−0.745, +0.464] 个百分点。保留首轮结果，在查看以下新样本的预测前固定补充设计。原始质量门槛和首轮结果均保持不变。
+
+- 另取 128 篇文档，共 32,768 个目标位置。每篇固定 257 个 token。英文使用原始测试集中跳过前八篇后的英语文本，代码从上游提交 `5a82446fe12c2f2e0b0cd4c9d87d6bc9dbd713c9` 的 core 目录抽取，排除首轮源文件。中文库存记录和算术为新模板生成的样本。四组各 32 篇，抽样种子 20261223。排除与校准及原测试集前 256 个 token 完全重复的序列。模板相关性仍限制外推。
+- 固定语料摘要 `4704572a50831bf5b28957bdd8a5d7216e313b0f9b356ee48e72f208b01d2a6e` 和小端 int32 输入摘要 `23e4aedf4d55802b200ca3dec37213a32b037d833f65b82f8b0158c1f56582a4`。在运行评分前核对两份推理记录的文档顺序、实际输入、预测偏移以及 BF16 参考。
+- 只比较 A 和 C 与 BF16 第一预测的一致率。继续使用 TP2、WHT6、BF16 KV、MTP0。参考使用原始 BF16 模型、eager 路径和批量 2。按组独立抽取文档，再合并四组计算配对均值差，共重采样 5,000 次。取双侧 95% 区间，差值下界须达到 −0.5 个百分点。分别报告两轮，不能用补充结果覆盖首轮。
+- [实现](../../benchmarks/confirm_top1.py)单独保存 BF16 第一预测，避免保存另一套全词表参考。使用同一次冻结生成的目录和校准输入 ID。语料、源文件和模型均在本机。
+
+```bash
+python3 benchmarks/confirm_top1.py freeze "$RUN" --checkpoint "$BF16" --test "$TEST_PARQUET" \
+  --source "$CLEAN_UPSTREAM" --previous "$PREVIOUS_IDS" --calibration "$CALIBRATION_IDS"
+python3 benchmarks/confirm_top1.py reference "$RUN" --checkpoint "$BF16" --prefix "$PREFIX"
+python3 benchmarks/teacher.py record "$PREFIX" "$IQR" "$RUN/corpus.jsonl" "$RUN/record-A"
+python3 benchmarks/teacher.py record "$PREFIX" "$CANDIDATE" "$RUN/corpus.jsonl" "$RUN/record-C"
+python3 benchmarks/confirm_top1.py score "$RUN" --iqr "$RUN/record-A" --candidate "$RUN/record-C"
+```

@@ -8,12 +8,17 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"benchmarks"))
 import gsm8k
+import confirm_top1
 import teacher
 from recovery_fixture import prefix
 from verify_recipe import protected_pairs
 
 
 class Evaluation(unittest.TestCase):
+    def test_confirmatory_corpus(self):
+        self.assertEqual(len({confirm_top1.synthetic(i) for i in range(32)}),32)
+        self.assertEqual(confirm_top1.synthetic(13),confirm_top1.synthetic(13))
+
     def test_recovery_prefix(self):
         header = "RADJOURNAL 1 00 /out/file.rad\n"
         raw = header+"DONE a\nDONE b\nDONE c\n"
@@ -63,6 +68,8 @@ class Evaluation(unittest.TestCase):
                      token_hash=hashlib.sha256(tokens).hexdigest())
             (root/"kld.json").write_text(json.dumps(spec))
             teacher.metadata(root,ref)
+            with self.assertRaises(ValueError):
+                teacher.metadata(root,ref,documents=128)
             with self.assertRaises(ValueError):
                 teacher.metadata(root,dict(ref,token_hash="incorrect"))
             docs[1]["score_from"]=1
