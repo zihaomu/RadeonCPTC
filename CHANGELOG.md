@@ -1,5 +1,9 @@
 # Milestones
 
+## Installation · 1.0.0-dev
+
+Added a relocatable Linux package, a container recipe, calibrated rank reconstruction, CLI examples and the [first built-in runtime evaluation](benchmarks/results/20261222-runtime/README.md). The same-weight model replay matches the host. Cross-depth generation, confidence bounds on quality and the strict speed target remain open. No stable tag.
+
 ## KV and continuous batching · v0.7–v0.8 development
 
 Added an offline CPTC attention diagnostic, online cache screening, depth replay and an HTTP contract test. i4r remains the default. The alternate HIP caches use scalar quantization. TP2 MTP0–3 pass individual replays but differ across depths, including on the original host.

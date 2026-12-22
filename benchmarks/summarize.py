@@ -12,6 +12,8 @@ def read(path):
 
 
 def cases(suite, block):
+    if suite == "extended":
+        return [["en213"], ["find214"]][block-1]
     if suite == "long":
         return [["zh211"], ["code212"]][block-1]
     return [f"{t}{seed}" for seed in (209 + 2*block, 210 + 2*block)
@@ -110,7 +112,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("--reference", type=Path)
-    parser.add_argument("--suite", choices=("short", "long"), action="append")
+    parser.add_argument("--suite", choices=("short", "long", "extended"), action="append")
     args = parser.parse_args()
     print(json.dumps(summarize(args.root, args.suite or ["short", "long"], args.reference),
                      indent=2, allow_nan=False))

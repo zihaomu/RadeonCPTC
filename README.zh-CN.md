@@ -1,26 +1,36 @@
 # RadeonCPTC
 
-[开发路线图](ROADMAP.md) · [下一步 · v0.2 完整原生 MoE](docs/plans/v0.2-native-moe.md) · [双卡实测报告](benchmarks/results/20261222/README.md) · [开发记录](CHANGELOG.md)
+[安装与快速开始](docs/runtime.md) · [本轮测试](benchmarks/results/20261222-runtime/README.md) · [开发路线图](ROADMAP.md) · [开发记录](CHANGELOG.md)
 
-面向 AMD Radeon 的 CPTC 权重量化与原生 HIP 推理库。首个目标是 Radeon AI PRO R9700 上的 Qwen4-35B-A3B 路由专家 Down 投影。
+**1.0.0-dev 开发版**面向 AMD Radeon AI PRO R9700（gfx1201），可运行 Qwen4-35B-A3B 的单卡、双卡推理和 HTTP 服务。支持正式 IQR-V4 和校准后的 CPTC Down 整模。CPU [编解码器](docs/format.md)支持 2、3、4 bit，HIP 计算路径使用 CPTC4 权重和 A8 激活。
 
-- CPU 编解码器支持 2、3、4 bit。单张量格式和量化过程见 [格式说明](docs/format.md)。
-- 独立 GPU 库支持 gfx1201、W4A8、BF16 输出和动态专家路由。当前每个专家的矩阵为 2048×256，与目标模型在 TP2 下的单卡分片一致。
-- 整模服务通过 [Radiance 适配器](integrations/radiance/README.md) 运行。只替换 40 层中 10,230 个非保护路由专家的 Down 权重。注意力、TP2 通信、MTP3、i4r KV 与 HTTP 服务仍由 Radiance 负责。完整独立推理引擎是后续目标。
+整模沿用 40 层中 10,230 个非保护路由专家的 CPTC4 Down。Gate/Up 保留 MAD，KV 默认 i4r。独立 [MoE 算子](docs/torch.md)另支持 CPTC4 Gate/Up。运行时将固定版本 Radiance 的 Apache-2.0 核心与 RadeonCPTC 内核静态链接，部署不需要上游程序、插件或源码。详见[来源与许可](THIRD_PARTY.md)。
 
-## 双卡实测
+## 快速开始
 
-R9700 双卡，Qwen4-35B-A3B，TP2、batch 1、MTP3、i4r KV，关闭前缀缓存。每条请求自然结束，最多输出 256 token。表中的速度以官方 IQR-V4 为 100%，按相同提示词逐对计算，再取中位数。端到端速度按原版耗时除以候选耗时计算。
+从源码构建和转换 BF16 请阅读[使用指南](docs/runtime.md)。已安装并持有相应权重时可直接运行以下命令。按本机映射指定可用设备。
 
-| 实际输入 | 配对数 | Prefill | Decode | 端到端速度 |
-|---|---:|---:|---:|---:|
-| 8K | 16 | 100.51% | 99.73% | 102.81% |
-| 128K | 16 | 101.31% | 100.34% | 101.47% |
-| 近 1M | 2 | 100.47% | 102.58% | 100.25% |
+```bash
+export MODEL=/models/B-down-40.rad
+HIP_VISIBLE_DEVICES=0 radeoncptc doctor --model "$MODEL"
+radeoncptc inspect "$MODEL" --deep
+HIP_VISIBLE_DEVICES=0 radeoncptc generate "$MODEL" '中国的首都是哪里？'
+HIP_VISIBLE_DEVICES=0,1 radeoncptc serve "$MODEL" --tp 2 --context 131072 --port 8000
+```
 
-128K 下，候选服务的中位速度为 Prefill 15.28K tok/s、Decode 267.81 tok/s。8K 和 128K 的 Decode 区间都覆盖 100%，近 1M 只有两对。现有数据支持整模速度接近原版，稳定加速仍需更多测试。
+默认单卡 8K、并发 1、MTP0。测速配置加 `--tp 2 --mtp 3 --wire wht6 --kv i4r`，近 1M 另加 `--context 1048576`。切换 MTP 深度可能改变贪心输出。
 
-在首张测试卡上，独立 HIP 库回放记录的专家路由，采用合成输入。1、4、257、2048 token 的 Down 算子分别达到原版 W4NL 的 1.085×、1.027×、1.270× 和 1.117×。改为均匀路由后，4 token 为 0.995×。详见[绝对速度、配对数据与不确定性](benchmarks/results/20261222/README.md)。
+## 双卡首轮测试
+
+两张 R9700，TP2、batch 1、WHT6、MTP3、i4r，分块 2K，关闭前缀缓存。每题最多生成 256 个 token，自然停止。速度列是候选各项中位数，最后一列是与官方 IQR-V4 配对后逐项取速度比中位数。长窗两对结果只用于确认可运行。
+
+| 实际输入 | 配对数 | Prefill | Decode | 首 token | 端到端 | 相对速度（Prefill / Decode / 端到端） |
+|---|---:|---:|---:|---:|---:|---:|
+| 8K | 16 | 16.89K tok/s | 281.22 tok/s | 0.49 秒 | 1.03 秒 | 99.38% / 100.55% / 103.28% |
+| 128K | 16 | 15.30K tok/s | 267.35 tok/s | 8.61 秒 | 9.25 秒 | 100.94% / 100.14% / 101.45% |
+| 近 1M | 2 | 9.77K tok/s | 93.44 tok/s | 107.53 秒 | 109.94 秒 | 97.28% / 102.75% / 97.11% |
+
+**尚未达到正式版验收线。** 部分指标低于 100%。权重质量对照中平均 KL 下降，但 Top-1 与 GSM8K 的置信区间仍越过预设下限。首轮测速、缓存实验、实现版本和复测约束见[内置引擎报告](benchmarks/results/20261222-runtime/README.md)。原先的[托管报告](benchmarks/results/20261222/README.md)单独保留。
 
 ## 在 Radeon 上运行一个投影
 

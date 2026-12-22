@@ -39,3 +39,25 @@ Prefill and decode are server-reported tokens/s. TTFT is the server's first-toke
 Append `--padded` to the Down command to test host-style inter-expert strides in S. This changes only the storage pitch. All three arms keep their own weight allocations.
 
 **Working-set correction.** The initial S measurement used a double-length physical weight bank to simplify wraparound. The stock and integrated arms used one bank with pointer rotation. The current benchmark uses `rcptc_create_indexed` to rotate over 256 physical experts for every arm. Indices and operands stay fixed. This correction primarily affects cache reuse. It does not change the decode arithmetic or the hosted service. Avoid comparing the old doubled-bank result to a single-bank control as a kernel speed claim.
+
+## Built-in engine, cache and TP controls
+
+Run the same paired service suite with `--native` pointing to the installation prefix. The harness recognizes both the installed executable and the earlier integration build. Inspect the log to verify the intended program. The additional `extended` suite uses en213 and find214 near 1M, with an 8K control per start, in identical A–N–N–A order. Keep it separate from the first two pairs when the binary changes. Each output directory must be new.
+
+```bash
+python3 benchmarks/serve.py extended out/extra --stock "$STOCK/build" --native "$PREFIX" \
+  --baseline "$IQR" --candidate "$MODEL"
+python3 benchmarks/summarize.py out/extra --suite extended
+python3 benchmarks/cache.py "$PREFIX" "$MODEL" out/kv-screen
+python3 benchmarks/depth.py --prefix "$PREFIX" --host "$ADAPTER/build" \
+  --model "$MODEL" --out out/depth
+```
+
+`depth.py` replays four prompts forward and backward at MTP0 and MTP3. The optional `--deterministic` pins the initial placement and selects deterministic kernel options where available. It does not guarantee equality across batch shapes. Pass `--kv bf16` to repeat with BF16 KV. The comparison file uses zero-based positions and JSON null for identical outputs.
+
+The following diagnostics require external research inputs. The first reads QSL1 captures. Only the oldest selected 128 tokens are compressed. The second reads calibrated per-expert B.bin and B.json sidecars, verifies the 65,536-entry offline LUT, cuts both Gate and Up rows for each rank, cuts the matching Down columns and reassembles the routed output. Only the second test needs two visible gfx1201 cards.
+
+```bash
+OMP_NUM_THREADS=16 python3 benchmarks/kv.py "$PREFIX/bin/rcptc" "$TRACES"/*.kvq
+python3 benchmarks/rank_replay.py "$SAMPLES" "$PREFIX/lib/librcptc_hip.so"
+```

@@ -87,20 +87,21 @@ def run(folder, build, model, lengths, tasks):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suite", choices=["short", "long"])
+    parser.add_argument("suite", choices=["short", "long", "extended"])
     parser.add_argument("out", type=Path)
     for opt in ("stock", "native", "baseline", "candidate"):
         parser.add_argument("--" + opt, type=Path, required=True)
     args = parser.parse_args()
     arms = {"A": (args.stock.resolve(), args.baseline.resolve()),
             "N": (args.native.resolve(), args.candidate.resolve())}
-    long = args.suite == "long"
+    long = args.suite != "short"
     lengths = [8192, client.LONG if long else client.SHORT]
     for i, order in enumerate(("AN", "NA"), 1):
         tasks = [f"{t}{seed}" for seed in (209 + 2*i, 210 + 2*i)
                  for t in ("zh", "en", "find", "code")]
         if long:
-            tasks = [["zh211"], ["code212"]][i-1]
+            tasks = ([["zh211"], ["code212"]] if args.suite == "long" else
+                     [["en213"], ["find214"]])[i-1]
         for label in order:
             name = f"{args.suite}-{i}-{label}"
             print(name, flush=True)

@@ -1,14 +1,37 @@
 # RadeonCPTC
 
-Native low-bit weight compression and inference for AMD Radeon. The first target is RDNA4 wave32 on the Radeon AI PRO R9700. The first workload is the routed MoE Down projection of Qwen4-35B-A3B.
+[中文快速开始](README.zh-CN.md) · [Install and serve](docs/runtime.md) · [Runtime evaluation](benchmarks/results/20261222-runtime/README.md) · [Roadmap](ROADMAP.md) · [Milestones](CHANGELOG.md)
 
-The standalone library owns its bitstream, CPU reference and HIP implementation. A separate integration uses Radiance as a host for end-to-end tests. The comparison target is stock IQR-V4 on the same GPU pair.
+**1.0.0-dev** runs Qwen4-35B-A3B on one or two Radeon AI PRO R9700s (gfx1201). The package links the pinned Apache-2.0 Radiance core with native CPTC4 kernels, built-in model and quantization support, and an HTTP service. It needs the system ROCm stack and model files at runtime. See [provenance](THIRD_PARTY.md).
 
-[中文快速开始](README.zh-CN.md) · [Roadmap (中文)](ROADMAP.md) · [Next milestone · Native MoE](docs/plans/v0.2-native-moe.md) · [R9700 results](benchmarks/results/20261222/README.md) · [Design and performance contract](docs/design.md) · [Milestone log](CHANGELOG.md)
+The model path keeps MAD for Gate/Up, converts 10,230 routed Down experts and defaults to i4r KV and MTP0. The standalone [MoE library](docs/torch.md) also supports CPTC4 Gate/Up. Changing speculative depth may change greedy outputs. The release criteria for model quality and all-window performance remain open.
+
+```bash
+# From the repository root, with ROCm, the build dependencies and local weights.
+git clone --no-checkout --filter=blob:none https://github.com/zihaomu/radiance.git out/upstream
+git -C out/upstream fetch origin 5a82446fe12c2f2e0b0cd4c9d87d6bc9dbd713c9
+bash runtime/build.sh out/upstream out/build "$PWD/out/prefix"
+export PATH="$PWD/out/prefix/bin:$PATH"
+export MODEL=/models/B-down-40.rad
+HIP_VISIBLE_DEVICES=0 radeoncptc doctor --model "$MODEL"
+radeoncptc inspect "$MODEL" --deep
+HIP_VISIBLE_DEVICES=0 radeoncptc generate "$MODEL" "What is the capital of France?"
+HIP_VISIBLE_DEVICES=0,1 radeoncptc serve "$MODEL" --tp 2 --context 131072 --port 8000
+```
+
+## Built-in service on two R9700s
+
+The first TP2 B1 run used WHT6, i4r, MTP3, a 1M window and no prefix reuse. Rates are arm medians. Each percentage is a median of paired ratios to official IQR-V4. The 1M sample is exploratory. See [per-prompt measurements and limitations](benchmarks/results/20261222-runtime/README.md).
+
+| Input | Pairs | Prefill tok/s | Decode tok/s | Wall | Prefill / decode / end-to-end speed |
+|---|---:|---:|---:|---:|---:|
+| 8K | 16 | 16.89K | 281.22 | 1.03 s | 99.38% / 100.55% / 103.28% |
+| 128K | 16 | 15.30K | 267.35 | 9.25 s | 100.94% / 100.14% / 101.45% |
+| Near 1M | 2 | 9.77K | 93.44 | 109.94 s | 97.28% / 102.75% / 97.11% |
 
 Research background includes [Computed Permutation Trellis Coding](https://arxiv.org/abs/2611.22019), [QTIP](https://arxiv.org/abs/2406.11235) and [SealKV](https://github.com/Dao-AILab/sealkv-kv-quant-inference).
 
-## R9700 results
+## Earlier hosted results
 
 On two R9700s, the Qwen4 host with CPTC Down was close to stock Radiance IQR-V4. The table shows **paired median speed** relative to stock. Settings were TP2, batch 1, MTP3, i4r KV, no prefix reuse and natural EOS with a 256-token cap. Higher is faster.
 

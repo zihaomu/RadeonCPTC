@@ -20,3 +20,9 @@ For M ≤ 32 the kernel finds the owner from the device prefix directly. For 33�
 Existing allocations with inter-expert padding can use `rcptc_create_strided`. The weight stride is in 32-bit words, the scale stride in floats. The stride changes the location of the next expert. The layout within an expert is unchanged. Keeping both planes compact remains the default.
 
 For non-contiguous expert allocations, use `rcptc_create_indexed` with two host arrays of device addresses. Both arrays are copied at creation. This lets several weight plans point to the same physical expert data in different orders. The application owns the device data and must retain it through all graph replays.
+
+## Additional Qwen4 shapes
+
+The 2048×256 fast path above remains the TP2 Down implementation. The library now also accepts TP1 Down (2048×512) and TP1/TP2 Gate+Up (1024×2048 and 512×2048). A merged projection holds the Gate rows before the corresponding Up rows. The general kernel uses four waves per workgroup. It looks up the owner of a slot from offsets, starts a run on each expert-relative group of 16, and selects dot4 for a singleton or WMMA for a multi-row run. Its row and group factors have the same order as those used by the fast path.
+
+The [full routed test](../tests/moe.py) also exercises the HIP transform, SiLU multiplication, quantization and weighted reduction. The [rank reconstruction diagnostic](../benchmarks/rank_replay.py) requires real calibrated Gate/Up and Down inputs. The end-to-end Qwen4 profile still keeps the original Gate/Up weights.
