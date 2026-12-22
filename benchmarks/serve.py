@@ -14,13 +14,19 @@ CONFIG = Path(__file__).resolve().parents[1] / "integrations/radiance/qwen4.yaml
 
 
 @contextmanager
-def server(folder, build, model):
+def server(folder, build, model, *, context=1048576, depth=3, kv='i4r', deterministic=False):
     cfg = yaml.safe_load(CONFIG.read_text())
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    cfg["server"].update({"port": port, "radiance-home": str(build / "radiance_home")})
-    cfg["models"]["qwen4"]["model"] = str(model)
+    home = build / "share/radeoncptc"
+    if not home.is_dir():
+        home = build / "radiance_home"
+    cfg["server"].update({"port": port, "radiance-home": str(home)})
+    cfg["models"]["qwen4"].update({"model": str(model), "max-model-len": context,
+                                   "num-speculative-tokens": depth, "kv-cache-dtype": kv})
+    if deterministic:
+        cfg["models"]["qwen4"]["deterministic"] = True
     config = folder / "server.yaml"
     config.write_text(yaml.safe_dump(cfg, sort_keys=False))
     binary = build / "bin/rc-engine"
@@ -48,8 +54,8 @@ def server(folder, build, model):
             client.save(folder / "info.json", info)
             engine = info["engine"]
             if (engine["tensor_parallel"] != 2 or engine["prefix_cache"]
-                    or info["server"]["max_model_len"] != 1048576
-                    or engine["speculation"]["depth"] != 3):
+                    or info["server"]["max_model_len"] != context
+                    or engine["speculation"].get("depth", 0) != depth):
                 raise ValueError("Unexpected engine configuration")
             yield url
         finally:

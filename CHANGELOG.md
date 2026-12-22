@@ -1,5 +1,9 @@
 # Milestones
 
+## KV and continuous batching · v0.7–v0.8 development
+
+Added an offline CPTC attention diagnostic, online cache screening, depth replay and an HTTP contract test. i4r remains the default. The alternate HIP caches use scalar quantization. TP2 MTP0–3 pass individual replays but differ across depths, including on the original host.
+
 ## Built-in engine · v0.4–v0.6 development
 
 Linked Qwen4, the conversion pipeline and gfx1201 kernels into a self-contained runtime derived from the pinned Apache-2.0 core. Added TP1, TP2, MTP configuration and resource checks. No external plugin directory is required.
