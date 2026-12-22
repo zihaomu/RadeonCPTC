@@ -26,3 +26,20 @@ C 使用 Qwen4-35B-A3B 的源版本 `c06f0c19d9411aba77f8d5948f69ae825c7161cb` �
 5. 对 C 做单卡和双卡服务验证。四路并发，输入含长短提示、慢读、主动断开，检查回收后的队列和 KV，再重放固定请求。记录进程与空闲状态。长窗用真实输入复验。未经同组交叉对照的时间只作为该候选观测值。
 
 正式质量门槛沿用 A 基准，KL 比值的 95% 上界不超过 1.05，Top-1 和 GSM8K 差值的 95% 下界分别不低于 −0.5 和 −1 个百分点。不得把 B 的速度直接移给 C，也不得根据其中一次平均指标改善认定可发布。
+
+### 速度对照补充（计时前登记）
+
+在 C 完成整模加载后，增加独立的 A、C、C、A 四次启动，分别让正式 Radiance 和安装版 RadeonCPTC 读取对应权重。每次启动使用相同服务设置，保留预热和独立重启。短组在一对 R9700 上运行 `short`，各有 16 对 8K 和 128K 样本。另一对卡运行 `windows`，每种窗口均为四对。第一组启动比较中文、代码，第二组启动比较英文、检索。不合并不同卡的结果。两对卡共享主机，记录为本机实测。
+
+主表固定选取短组的 8K 和 128K、`windows` 的近 1M。每一对核对提示摘要、缓存和 MTP 计数。另列 `windows` 全部窗口的输出长度、后缀重复和必需项目遗漏数。命中所有关键词只能说明规则通过。四对长窗不估计置信区间。质量以留出集和 GSM8K 的原定门槛为准。
+
+```bash
+for suite in short windows; do
+  python3 benchmarks/serve.py "$suite" "$RUN" --stock "$STOCK" --native "$PREFIX" \
+    --baseline "$IQR" --candidate "$CANDIDATE"
+done
+python3 benchmarks/summarize.py "$RUN" --suite short --suite windows > paired.json
+python3 benchmarks/acceptance.py paired.json quality.json --long-suite windows --require
+```
+
+`quality.json` 的 `difference` 取自留出报告的 `intervals.iqr`，`gsm8k_ci` 取自逐题报告的 `paired.iqr.ci`。最后一条命令在未通过或样本不足时返回非零退出码。

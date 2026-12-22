@@ -6,12 +6,22 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
-from summarize import compare, interval
+from summarize import LENGTHS, cases, compare, interval
 from kernel_summary import summary
 from acceptance import quality_checks, speed
 
 
 class ReportTest(unittest.TestCase):
+    def test_windows(self):
+        self.assertEqual(LENGTHS["windows"],(8192,131072,1048256))
+        observed = cases("windows",1) + cases("windows",2)
+        self.assertEqual(observed,["zh211","code212","en213","find214"])
+        self.assertEqual(observed,[cases(s,b)[0] for s in ("long","extended") for b in (1,2)])
+        for block in (1,2):
+            self.assertEqual(len(set(cases("short",block))),8)
+        with self.assertRaises(ValueError):
+            cases("windows",0)
+
     def test_ratios(self):
         def row(rate, wall):
             return dict(prefill=rate, decode=rate, ttft=wall/2, e2e=wall, output=13,

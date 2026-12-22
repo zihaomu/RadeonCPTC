@@ -6,12 +6,26 @@ from pathlib import Path
 import random
 import statistics as stats
 
+from mtp_prompts import score, task_for
+from run_mtp import SHORT, LONG
+
+LENGTHS = {
+    'short': (8192, SHORT),
+    'long': (8192, LONG),
+    'extended': (8192, LONG),
+    'windows': (8192, SHORT, LONG),
+}
+
 
 def read(path):
     return json.loads(path.read_text())
 
 
 def cases(suite, block):
+    if suite not in LENGTHS or block not in (1, 2):
+        raise ValueError("invalid run block")
+    if suite == "windows":
+        return [["zh211", "code212"], ["en213", "find214"]][block-1]
     if suite == "extended":
         return [["en213"], ["find214"]][block-1]
     if suite == "long":
@@ -52,6 +66,13 @@ def collect(folder, length, block, suite):
                                           "decode", "e2e", "ttft", "accepted", "submitted",
                                           "positions", "finish")}
         result[case].update(delta)
+        if suite == "windows":
+            task = task_for(case.split("-", 1)[1])
+            if read(folder / (case + "-task.json"))["require"] != task["require"]:
+                raise ValueError(f"changed task in {path}")
+            result[case].update(required_items=len(task["require"]),
+                                missing_items=len(score(r["answer"], task)),
+                                repetition=r["repetition"])
     return result
 
 
@@ -86,7 +107,7 @@ def compare(pairs):
 def summarize(root, suites, reference=None):
     report = {}
     for suite in suites:
-        for n in (8192, 131072 if suite == "short" else 1048256):
+        for n in LENGTHS[suite]:
             pairs = []
             for i in (1,2):
                 arms = {}
@@ -112,7 +133,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("--reference", type=Path)
-    parser.add_argument("--suite", choices=("short", "long", "extended"), action="append")
+    parser.add_argument("--suite", choices=tuple(LENGTHS), action="append")
     args = parser.parse_args()
     print(json.dumps(summarize(args.root, args.suite or ["short", "long"], args.reference),
                      indent=2, allow_nan=False))

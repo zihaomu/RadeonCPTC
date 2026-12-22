@@ -43,8 +43,8 @@ def quality_checks(data):
     return checks
 
 
-def evaluate(groups,quality):
-    speeds = {key:speed(groups[key]) for key in ("short-8192","short-131072","long-1048256")}
+def evaluate(groups,quality,long_suite='long'):
+    speeds = {key:speed(groups[key]) for key in ("short-8192","short-131072",f"{long_suite}-1048256")}
     metrics = [item for group in speeds.values() for item in group.values()]
     checks = quality_checks(quality)
     return dict(speed=speeds,quality=checks,
@@ -57,10 +57,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("paired",type=Path)
     parser.add_argument("quality",type=Path)
+    parser.add_argument("--long-suite", choices=("long", "windows"), default="long")
     parser.add_argument("--require",action="store_true",
                         help="exit 1 on a missed median, uncertain speed interval or missed quality budget")
     args = parser.parse_args()
-    result = evaluate(json.loads(args.paired.read_text()),json.loads(args.quality.read_text()))
+    result = evaluate(json.loads(args.paired.read_text()),json.loads(args.quality.read_text()),args.long_suite)
     print(json.dumps(result,indent=2,allow_nan=False))
     if args.require and (not result["all_medians_at_target"] or result["intervals_inconclusive"]
                          or not result["all_quality_bounds_met"]):
