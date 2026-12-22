@@ -1,0 +1,20 @@
+{
+  "bf16_revision": "c06f0c19d9411aba77f8d5948f69ae825c7161cb",
+  "shards": 33,
+  "calibration_files": 194,
+  "input_manifest": "db8e9a9b61d97d2c5bc2119cc7702007e730106d946ea9725272a4a7267eb7d3",
+  "recipe": {
+    "cptc.lut": "ca9c69847262aa966eecbd1a7d1782f169af7af989072c9d36d117d4442e3833",
+    "qwen4.recipe": "22027be1c5d1daa5638ea9ed0211e51bd865cbf4497aa1c5ef2b40350a2cfcf3"
+  },
+  "build": {
+    "revision": "fcaacbaae6208d98195bfe9bcb45b709ed3f14ab",
+    "upstream": "5a82446fe12c2f2e0b0cd4c9d87d6bc9dbd713c9",
+    "sha256": {
+      "rc-engine": "4ab2e72524adf35f8a35d08639f07dbfeac8c4b6712355e2019f32387ffece3d",
+      "rc-convert": "3429f8c7741c2498e301abeaaefd97f71fbe46e2f7e832e8cbf1bbb55a2e9eb2",
+      "rc-doctor": "b61576b91cfd5760177cad74f2af32beee91a89f84deb892bac20bcadc618f62",
+      "radeoncptc": "bcc3bc2a453e587420c0b9c4c7f58f9c7fd5e30dfcdc27c8533a6cedc4ed75ee"
+    }
+  }
+}

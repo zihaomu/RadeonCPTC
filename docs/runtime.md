@@ -77,11 +77,17 @@ radeoncptc inspect "$BF16"
 radeoncptc calibrate "$BF16" "$CORPUS" out/cal --device cuda --threads 16 \
   --seed 3540 --length 256 --sequences 32 --batch-size 2
 radeoncptc quantize "$BF16" --grams out/cal/bf16-grams -o "$OUTPUT" --plan-only
-OMP_NUM_THREADS=16 radeoncptc quantize "$BF16" --grams out/cal/bf16-grams -o "$OUTPUT" --gpus 0
+# 本轮验证使用五张可见卡。单卡沿用 HIP_VISIBLE_DEVICES=0 和 --gpus 0。
+export HIP_VISIBLE_DEVICES=0,1,2,3,4
+OMP_NUM_THREADS=12 OPENBLAS_NUM_THREADS=1 radeoncptc quantize "$BF16" \
+  --grams out/cal/bf16-grams -o "$OUTPUT" --gpus 0,1,2,3,4
 radeoncptc inspect "$OUTPUT" --deep --sha256
+HIP_VISIBLE_DEVICES=0 radeoncptc generate "$OUTPUT" "中国的首都是哪里？"
+# 双卡使用 1M 窗口。复现实验速度时额外指定 --mtp 3。
+HIP_VISIBLE_DEVICES=0,1 radeoncptc serve "$OUTPUT" --tp 2 --context 1048576 --port 8000
 ```
 
-`--plan-only` 只验证转换计划。已完成的整模重建走[校准缓存组装](checkpoint.md)路径。尚未验证使用此安装包重新编码全部 BF16 权重后的文件和速度。保留原始文件，转换中断可用相同参数加 `--resume`。
+`--plan-only` 只验证转换计划。[从 BF16 全量转换的实测记录](../benchmarks/results/20261222-full/conversion.md)使用五张 R9700，写入 39.19 GiB 文件耗时 69 分 42 秒。校准、散列和深度核验另计。保留原始输入、输出旁的 `.inputs.json` 和中断日志，使用相同参数加 `--resume` 续转。重新校准可能改变码流。已有投影缓存时也可采用[缓存组装](checkpoint.md)流程。
 
 ## 验证、打包与回滚
 

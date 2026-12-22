@@ -19,6 +19,10 @@ radeoncptc inspect "$OUTPUT" --deep --expect 9fc70c50ac001b67e9a0ca769325d539943
 
 Assembly validates the parent and all sidecars, streams unchanged planes, rebases vocabulary offsets, and verifies the complete temporary file before publishing it with a no-overwrite hard link. The output is byte-for-byte the research checkpoint, including its historical metadata. The cache and model are external and are excluded from the repository and container.
 
+## Full conversion on gfx1201
+
+The [BF16 conversion report](../benchmarks/results/20261222-full/conversion.md) compares all tensor descriptors and planes against the assembled file. A full encode applies the recipe to the source weights, including the draft. The recipe matches the assembled model but the resulting payload can change. The verifier checks 20,992 expert assignments, including the ten protected pairs against the BF16 source. Keep the digest of the output you actually deploy.
+
 ## Resume identity
 
 Real conversion writes an adjacent `.inputs.json` manifest before starting the converter. It hashes the indexed BF16 shards, index, pooled and individual Gram binaries, recipe, LUT and converter. This reads the full source once. Preserve both the manifest and the native journal when resuming. Fresh calibration from identical input IDs can change floating-point accumulations. Mixing artifacts from two calibrations is unsafe even when the sample seed and tensor shapes match. A plan-only run checks metadata and writes neither model nor manifest.

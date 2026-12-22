@@ -1,0 +1,135 @@
+{
+  "reference": {
+    "bytes": 42084876288,
+    "elements": 57331821203,
+    "payload": 41984810028,
+    "non_plane_bytes": 100066260,
+    "bits_per_element": 5.872463201751257,
+    "groups": {
+      "other": {
+        "tensors": 1127,
+        "elements": 3271923603,
+        "payload": 3959618360,
+        "first_plane": 3923455992
+      },
+      "ngram": {
+        "tensors": 1,
+        "elements": 20480458752,
+        "payload": 20480458754,
+        "first_plane": 20480458752
+      },
+      "draft": {
+        "tensors": 541,
+        "elements": 1367184128,
+        "payload": 593653544,
+        "first_plane": 567748096
+      },
+      "routed_gate_up": {
+        "tensors": 10240,
+        "elements": 21474836480,
+        "payload": 11481947440,
+        "first_plane": 10768875520
+      },
+      "routed_down": {
+        "tensors": 10240,
+        "elements": 10737418240,
+        "payload": 5469131930,
+        "first_plane": 5384437760
+      }
+    }
+  },
+  "candidate": {
+    "bytes": 42084876288,
+    "elements": 57331821203,
+    "payload": 41984810028,
+    "non_plane_bytes": 100066260,
+    "bits_per_element": 5.872463201751257,
+    "groups": {
+      "other": {
+        "tensors": 1127,
+        "elements": 3271923603,
+        "payload": 3959618360,
+        "first_plane": 3923455992
+      },
+      "ngram": {
+        "tensors": 1,
+        "elements": 20480458752,
+        "payload": 20480458754,
+        "first_plane": 20480458752
+      },
+      "draft": {
+        "tensors": 541,
+        "elements": 1367184128,
+        "payload": 593653544,
+        "first_plane": 567748096
+      },
+      "routed_gate_up": {
+        "tensors": 10240,
+        "elements": 21474836480,
+        "payload": 11481947440,
+        "first_plane": 10768875520
+      },
+      "routed_down": {
+        "tensors": 10240,
+        "elements": 10737418240,
+        "payload": 5469131930,
+        "first_plane": 5384437760
+      }
+    }
+  },
+  "comparison": {
+    "other": {
+      "total": 1127,
+      "relocated": 0,
+      "scheme_changed": 0,
+      "descriptor_changed": 0,
+      "payload_identical": 1087
+    },
+    "ngram": {
+      "total": 1,
+      "relocated": 0,
+      "scheme_changed": 0,
+      "descriptor_changed": 0,
+      "payload_identical": 1
+    },
+    "draft": {
+      "total": 541,
+      "relocated": 0,
+      "scheme_changed": 0,
+      "descriptor_changed": 0,
+      "payload_identical": 24
+    },
+    "routed_gate_up": {
+      "total": 10240,
+      "relocated": 0,
+      "scheme_changed": 0,
+      "descriptor_changed": 0,
+      "payload_identical": 10
+    },
+    "routed_down": {
+      "total": 10240,
+      "relocated": 0,
+      "scheme_changed": 0,
+      "descriptor_changed": 0,
+      "payload_identical": 8895
+    }
+  },
+  "changed_planes": {
+    "other/trellis": {
+      "0": 40
+    },
+    "routed_gate_up/trellis": {
+      "0": 10230
+    },
+    "routed_down/cptc16q5": {
+      "0": 1345
+    },
+    "draft/trellis": {
+      "0": 5,
+      "1": 1
+    },
+    "draft/affine": {
+      "0": 512
+    }
+  }
+}

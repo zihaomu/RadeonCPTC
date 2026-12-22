@@ -1,0 +1,13 @@
+{
+  "protected_experts": 10,
+  "bit_identical_bf16_planes": 20,
+  "checked_expert_tensors": 20992,
+  "counts": {
+    "trellis_gate_up": 10230,
+    "cptc16q5_down": 10230,
+    "plain_gate_up": 10,
+    "plain_down": 10,
+    "affine_gate_up": 256,
+    "affine_down": 256
+  }
+}

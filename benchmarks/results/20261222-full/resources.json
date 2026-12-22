@@ -1,0 +1,20 @@
+{
+  "physical": [
+    0,
+    1,
+    2,
+    5,
+    6
+  ],
+  "samples": 2153,
+  "last_elapsed_s": 4320.77,
+  "peak_device_vram_gib": [
+    0.888,
+    0.478,
+    0.45,
+    0.475,
+    6.99
+  ],
+  "peak_anon_gib": 1.923,
+  "cgroup_peak_with_cache_gib": 44.831
+}
