@@ -1,0 +1,114 @@
+{
+  "speed": {
+    "short-8192": {
+      "prefill": {
+        "ratio": 1.018090738564316,
+        "at_target": true,
+        "interval": [
+          1.0171986961906074,
+          1.0207935771285146
+        ],
+        "uncertain": false
+      },
+      "decode": {
+        "ratio": 1.0073080546114537,
+        "at_target": true,
+        "interval": [
+          0.9774591254077224,
+          1.0334386856114408
+        ],
+        "uncertain": true
+      },
+      "e2e": {
+        "ratio": 1.0490739341985216,
+        "at_target": true,
+        "interval": [
+          1.0018883727706687,
+          1.0894066510140394
+        ],
+        "uncertain": false
+      }
+    },
+    "short-131072": {
+      "prefill": {
+        "ratio": 1.0181480818356716,
+        "at_target": true,
+        "interval": [
+          1.0170797192789827,
+          1.0200744984626908
+        ],
+        "uncertain": false
+      },
+      "decode": {
+        "ratio": 1.0225358426770481,
+        "at_target": true,
+        "interval": [
+          0.9506178521495335,
+          1.0509607195848554
+        ],
+        "uncertain": true
+      },
+      "e2e": {
+        "ratio": 1.0211965887934182,
+        "at_target": true,
+        "interval": [
+          1.0127358944763678,
+          1.0267356520603519
+        ],
+        "uncertain": false
+      }
+    },
+    "windows-1048256": {
+      "prefill": {
+        "ratio": 1.0090153764029601,
+        "at_target": true,
+        "interval": null,
+        "uncertain": true
+      },
+      "decode": {
+        "ratio": 1.0653908431480286,
+        "at_target": true,
+        "interval": null,
+        "uncertain": true
+      },
+      "e2e": {
+        "ratio": 1.0062749322895235,
+        "at_target": true,
+        "interval": null,
+        "uncertain": true
+      }
+    }
+  },
+  "quality": {
+    "kl_ratio": {
+      "interval": [
+        0.8243236556649208,
+        1.0324088752269742
+      ],
+      "limit": 1.05,
+      "bound": "upper",
+      "within_budget": true
+    },
+    "top1_difference": {
+      "interval": [
+        -0.0074462890625,
+        0.004638671875
+      ],
+      "limit": -0.005,
+      "bound": "lower",
+      "within_budget": false
+    },
+    "gsm8k_difference": {
+      "interval": [
+        -0.008339651250947688,
+        0.009855951478392721
+      ],
+      "limit": -0.01,
+      "bound": "lower",
+      "within_budget": true
+    }
+  },
+  "all_medians_at_target": true,
+  "intervals_inconclusive": true,
+  "all_quality_bounds_met": false
+}

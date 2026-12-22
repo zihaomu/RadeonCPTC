@@ -11,7 +11,7 @@
 从源码构建和转换 BF16 请阅读[使用指南](docs/runtime.md)。已安装并持有相应权重时可直接运行以下命令。按本机映射指定可用设备。
 
 ```bash
-export MODEL=/models/B-down-40.rad
+export MODEL=/models/qwen4-35b-a3b-cptc4-down.rad
 HIP_VISIBLE_DEVICES=0 radeoncptc doctor --model "$MODEL"
 radeoncptc inspect "$MODEL" --deep
 HIP_VISIBLE_DEVICES=0 radeoncptc generate "$MODEL" '中国的首都是哪里？'
@@ -20,17 +20,17 @@ HIP_VISIBLE_DEVICES=0,1 radeoncptc serve "$MODEL" --tp 2 --context 131072 --port
 
 默认单卡 8K、并发 1、MTP0。测速配置加 `--tp 2 --mtp 3 --wire wht6 --kv i4r`，近 1M 另加 `--context 1048576`。切换 MTP 深度可能改变贪心输出。
 
-## 安装包双卡测试
+## 从 BF16 转换后的双卡实测
 
-[安装包实测与验收结果](benchmarks/results/20261222-runtime/installed.md)使用两张 R9700，TP2、batch 1、WHT6、MTP3、i4r，分块 2K，关闭前缀缓存。每题最多生成 256 个 token，自然停止。速度列是候选各项中位数，最后一列是与官方 IQR-V4 配对后逐项取速度比中位数。长窗两对结果只用于确认可运行。
+[从源权重生成的模型](benchmarks/results/20261222-full/README.md)在两张 R9700 上运行，TP2、batch 1、WHT6、MTP3、i4r、分块 2K，关闭前缀复用。贪心生成，最多 256 个 token。绝对值为候选各项中位数，速度比为逐题对照正式 IQR-V4 后的中位数。近 1M 的实际输入为 1,048,256 个 token。
 
-| 实际输入 | 配对数 | Prefill | Decode | 首 token | 端到端 | 相对速度（Prefill / Decode / 端到端） |
+| 实际输入 | 配对 | Prefill | Decode | 首 token | 端到端 | 相对速度（Prefill / Decode / 端到端） |
 |---|---:|---:|---:|---:|---:|---:|
-| 8K | 16 | 16.84K tok/s | 283.97 tok/s | 0.49 秒 | 1.06 秒 | 101.03% / 100.35% / 103.03% |
-| 128K | 16 | 15.32K tok/s | 268.50 tok/s | 8.59 秒 | 9.18 秒 | 101.32% / 100.52% / 102.20% |
-| 近 1M | 2 | 10.07K tok/s | 93.36 tok/s | 104.26 秒 | 106.67 秒 | 100.91% / 102.65% / 100.64% |
+| 8K | 16 | 16.85K tok/s | 281.51 tok/s | 0.49 秒 | 0.95 秒 | 101.81% / 100.73% / 104.91% |
+| 128K | 16 | 15.29K tok/s | 268.74 tok/s | 8.61 秒 | 9.17 秒 | 101.81% / 102.25% / 102.12% |
+| 近 1M | 4 | 10.07K tok/s | 94.33 tok/s | 104.26 秒 | 106.84 秒 | 100.90% / 106.54% / 100.63% |
 
-**本轮九项配对中位数均达到原版的 100%，稳定版验收仍未通过。** 8K 的三项指标及 128K Decode 的区间跨过 100%。近 1M 只完成两对，尚不足以确认稳定持平。权重质量对照中平均 KL 下降，但 Top-1 与 GSM8K 的置信区间仍越过预设下限。安装包复测、早期构建、缓存实验和复测约束见[内置引擎报告](benchmarks/results/20261222-runtime/README.md)。原先的[托管报告](benchmarks/results/20261222/README.md)单独保留。
+**九项配对中位数均达到原版的 100%，稳定版验收仍未通过。** 8K、128K 的 Decode 区间均跨过 100%。近 1M 只有四对，候选三条达到输出上限。首轮质量检查中 KL 和 GSM8K 通过，Top-1 证据不足。另见[缓存组装版本](benchmarks/results/20261222-runtime/installed.md)及[早期托管结果](benchmarks/results/20261222/README.md)。
 
 ## 在 Radeon 上运行一个投影
 

@@ -27,7 +27,7 @@ radeoncptc doctor --cpu
 
 ```bash
 unset FREETOKEN_IQR_CPU_PANEL
-export MODEL=/models/B-down-40.rad
+export MODEL=/models/qwen4-35b-a3b-cptc4-down.rad
 export HIP_VISIBLE_DEVICES=0
 radeoncptc doctor --model "$MODEL"
 radeoncptc inspect "$MODEL" --deep --sha256

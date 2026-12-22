@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
 from summarize import LENGTHS, cases, compare, interval
 from kernel_summary import summary
 import depth_probe
-from acceptance import quality_checks, speed
+from acceptance import evaluate, quality_checks, speed
 
 
 class ReportTest(unittest.TestCase):
@@ -68,6 +68,25 @@ class ReportTest(unittest.TestCase):
         def read(name):
             return json.loads((root/(name+".json")).read_text())
         gsm, holdout, quality = read("gsm"), read("holdout"), read("quality")
+        paired = read("paired")
+        self.assertEqual(evaluate(paired,quality,"windows"),read("verdict"))
+        for name, group in paired.items():
+            suite, n = name.split("-")
+            expected = {(i,f"n{n}-{key}") for i in (1,2) for key in cases(suite,i)}
+            self.assertEqual({(p["block"],p["case"]) for p in group["data"]},expected)
+            if name in ("windows-8192","windows-131072"):
+                speed(group)
+        original = read("inspection")["sha256"]
+        recovery = read("recovery")
+        self.assertEqual(original,recovery["source_sha256"])
+        self.assertEqual(original,recovery["restored_sha256"])
+        self.assertEqual(recovery["kept"],recovery["reused"])
+        self.assertEqual(recovery["removed"],sum(recovery["removed_by_scheme"].values()))
+        probes, depth = read("margins"), read("depth")
+        for d in ("0","3"):
+            self.assertEqual(depth["builtin"+d],depth["host"+d])
+            self.assertEqual(depth["builtin"+d],[r["mtp"+d]["plain_sha"]
+                                                 for r in probes["i4r-wht6"]["samples"]])
         self.assertEqual(quality["difference"],holdout["intervals"]["iqr"])
         self.assertEqual(quality["gsm8k_ci"],gsm["paired"]["iqr"]["ci"])
         for key, issues in gsm["issue_ids"].items():

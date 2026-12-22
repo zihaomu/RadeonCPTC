@@ -1,5 +1,9 @@
 # Milestones
 
+## Fresh BF16 conversion and recovery · 1.0.0-dev
+
+The [new checkpoint report](benchmarks/results/20261222-full/README.md) covers a complete 39.19 GiB encode and identical single-card recovery of 600 missing tensors, 2,880 scheduled requests, four paired near-1M prompts, and separate probability probes at two MTP depths. All nine median ratios reach parity. Initial Top-1 evidence, decode uncertainty and cross-depth behavior keep the release open.
+
 ## Installed runtime validation · 1.0.0-dev
 
 The [packaged evaluation](benchmarks/results/20261222-runtime/installed.md) covers single and dual GPU execution, Docker isolation, mixed requests, crash recovery and three prompt lengths. The [quantizer fix](https://github.com/zihaomu/RadeonCPTC/commit/fcaacba) lowers the threshold for tracking finished experts during conversion. Retain the original program to resume an older conversion. The native inference engine remains byte-identical. The numerical acceptance check reports uncertainty and unmet quality budgets. The project remains in development.

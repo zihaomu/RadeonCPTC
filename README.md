@@ -12,22 +12,24 @@ git clone --no-checkout --filter=blob:none https://github.com/zihaomu/radiance.g
 git -C out/upstream fetch origin 5a82446fe12c2f2e0b0cd4c9d87d6bc9dbd713c9
 bash runtime/build.sh out/upstream out/build "$PWD/out/prefix"
 export PATH="$PWD/out/prefix/bin:$PATH"
-export MODEL=/models/B-down-40.rad
+export MODEL=/models/qwen4-35b-a3b-cptc4-down.rad
 HIP_VISIBLE_DEVICES=0 radeoncptc doctor --model "$MODEL"
 radeoncptc inspect "$MODEL" --deep
 HIP_VISIBLE_DEVICES=0 radeoncptc generate "$MODEL" "What is the capital of France?"
 HIP_VISIBLE_DEVICES=0,1 radeoncptc serve "$MODEL" --tp 2 --context 131072 --port 8000
 ```
 
-## Built-in service on two R9700s
+## Serving the freshly converted model on two R9700s
 
-The packaged TP2 B1 run used WHT6, i4r, MTP3, a 1M window and no prefix reuse. Rates are arm medians. Each percentage is a median of paired ratios to official IQR-V4. The 1M sample is exploratory. The [packaged evaluation](benchmarks/results/20261222-runtime/installed.md) includes per-start results and the numerical checks. See [per-prompt measurements and limitations](benchmarks/results/20261222-runtime/README.md).
+The [full checkpoint evaluation](benchmarks/results/20261222-full/README.md) compares a newly encoded model with stock Radiance IQR-V4. Serving used TP2, batch 1, WHT6, i4r, MTP3, a 1M window and no prefix reuse. Each request stopped naturally or at 256 output tokens. Absolute values are candidate medians. Percentages are medians of per-prompt speed ratios.
 
-| Input | Pairs | Prefill tok/s | Decode tok/s | Wall | Prefill / decode / end-to-end speed |
-|---|---:|---:|---:|---:|---:|
-| 8K | 16 | 16.84K | 283.97 | 1.06 s | 101.03% / 100.35% / 103.03% |
-| 128K | 16 | 15.32K | 268.50 | 9.18 s | 101.32% / 100.52% / 102.20% |
-| Near 1M | 2 | 10.07K | 93.36 | 106.67 s | 100.91% / 102.65% / 100.64% |
+| Input | Pairs | Prefill tok/s | Decode tok/s | TTFT | Wall | Prefill / decode / end-to-end speed |
+|---|---:|---:|---:|---:|---:|---:|
+| 8K | 16 | 16.85K | 281.51 | 0.49 s | 0.95 s | 101.81% / 100.73% / 104.91% |
+| 128K | 16 | 15.29K | 268.74 | 8.61 s | 9.17 s | 101.81% / 102.25% / 102.12% |
+| Near 1M | 4 | 10.07K | 94.33 | 104.26 s | 106.84 s | 100.90% / 106.54% / 100.63% |
+
+Decode intervals at 8K and 128K include parity. Three of the four candidate completions at 1,048,256 input tokens reached the output cap. Initial quality checks passed for KL and GSM8K. Top-1 remains inconclusive. See the [previous cache-assembled model](benchmarks/results/20261222-runtime/installed.md) for separate measurements.
 
 Research background includes [Computed Permutation Trellis Coding](https://arxiv.org/abs/2611.22019), [QTIP](https://arxiv.org/abs/2406.11235) and [SealKV](https://github.com/Dao-AILab/sealkv-kv-quant-inference).
 
