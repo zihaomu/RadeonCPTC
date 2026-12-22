@@ -1,0 +1,16 @@
+/build*/
+/out/
+/.cache/
+/.venv/
+__pycache__/
+*.pyc
+*.o
+*.so
+*.a
+*.rad
+*.rcptc
+*.safetensors
+*.gguf
+*.bin
+*.npy
+.env*
