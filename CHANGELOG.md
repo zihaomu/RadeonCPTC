@@ -1,5 +1,9 @@
 # Milestones
 
+## Built-in engine · v0.4–v0.6 development
+
+Linked Qwen4, the conversion pipeline and gfx1201 kernels into a self-contained runtime derived from the pinned Apache-2.0 core. Added TP1, TP2, MTP configuration and resource checks. No external plugin directory is required.
+
 ## Checkpoint · v0.3 development
 
 Added a [RAD v2 reader and cache importer](docs/checkpoint.md), Safetensors inventory and RADGRAM2 shape checks. Kept the original single-matrix format.

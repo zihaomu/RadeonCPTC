@@ -23,7 +23,10 @@ def server(folder, build, model):
     cfg["models"]["qwen4"]["model"] = str(model)
     config = folder / "server.yaml"
     config.write_text(yaml.safe_dump(cfg, sort_keys=False))
-    cmd = [str(build / "bin/radiance"), "--config", str(config)]
+    binary = build / "bin/rc-engine"
+    if not binary.is_file():
+        binary = build / "bin/radiance"
+    cmd = [str(binary), "--config", str(config)]
     url = f"http://127.0.0.1:{port}"
     with (folder / "check.log").open("w") as log:
         subprocess.run(cmd + ["--check"], stdout=log, stderr=subprocess.STDOUT, check=True)

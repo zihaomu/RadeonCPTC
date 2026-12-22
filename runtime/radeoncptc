@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""RadeonCPTC local Qwen4 CLI."""
+import argparse
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import time
+import tempfile
+import urllib.error
+import urllib.request
+
+BIN = Path(__file__).resolve().parent
+HOME = BIN.parent/"share"/"radeoncptc"
+sys.path.insert(0, str(HOME))
+import checkpoint
+
+VERSION = "1.0.0-dev"
+ENGINE = BIN/"rc-engine"
+CONVERT = BIN/"rc-convert"
+
+
+def emit(data):
+    print(json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False), flush=True)
+
+
+def hip_devices():
+    return json.loads(subprocess.check_output([BIN/"rc-doctor"]))
+
+
+def doctor(args):
+    report = dict(version=VERSION, platform="gfx1201", prefix=str(BIN.parent),
+                  engine=ENGINE.is_file(), converter=CONVERT.is_file(),
+                  manifest=json.loads((HOME/"build.json").read_text()))
+    if args.model:
+        report["model"] = checkpoint.directory(args.model)
+    if not args.cpu:
+        report["devices"] = hip_devices()
+    emit(report)
+    if not args.cpu and not all(d["supported"] for d in report["devices"]):
+        raise ValueError("restrict HIP_VISIBLE_DEVICES to gfx1201 devices")
+    if not (report["engine"] and report["converter"]):
+        raise ValueError("native executables are missing")
+
+
+def inspect(args):
+    if args.model.is_dir():
+        if args.sha256 or args.expect:
+            raise ValueError("full-file hashes require a RAD file")
+        return emit(checkpoint.source(args.model))
+    result = checkpoint.directory(args.model, args.deep)
+    if args.sha256 or args.expect:
+        result["sha256"] = checkpoint.sha256(args.model)
+        if args.expect and args.expect.lower() != result["sha256"]:
+            raise ValueError("checkpoint digest mismatch")
+    emit(result)
+
+
+def import_cache(args):
+    from assemble import assemble
+    emit(assemble(args.source,args.cache,args.output))
+
+
+def quantize(args):
+    src = args.checkpoint.resolve()
+    grams = args.grams.resolve()
+    output = args.output.resolve()
+    emit(dict(source=checkpoint.source(src), calibration=checkpoint.grams(grams)))
+    q = HOME/"quant"
+    env = dict(os.environ, CALIB=str(grams), CPTC_LUT=str(q/"cptc.lut"))
+    cmd = [CONVERT, "--home", HOME, "--max-ctx", "131072", "--recipe", q/"qwen4.recipe"]
+    if args.plan_only:
+        cmd.append("--plan-only")
+    elif args.resume:
+        cmd.append("--resume")
+    elif output.exists():
+        raise FileExistsError(output)
+    if args.gpus:
+        cmd.extend(["--gpus",args.gpus])
+    subprocess.run(cmd+[src,"-o",output],env=env,check=True)
+    if not args.plan_only:
+        result = checkpoint.directory(output,deep=True)
+        if result["schemes"].get("cptc16q5") != 10230:
+            raise RuntimeError("unexpected CPTC coverage")
+        emit(result)
+
+
+def config(args,port):
+    if args.kv.startswith("seal-") and (args.tp != 2 or args.batch != 1 or args.chunk > 2048 or args.mtp not in (0,3)):
+        raise ValueError("experimental SealKV requires TP2, B1, chunk <=2048, MTP0 or 3")
+    if not (1 <= port <= 65535 and 1 <= args.context <= 1048576
+            and 1 <= args.batch <= 64 and args.chunk > 0):
+        raise ValueError("invalid port, context, concurrency or chunk size")
+    model = dict(model=str(args.model.resolve()),tp=args.tp,placement="expert_tiered")
+    if args.tp == 2:
+        model["tp-wire"] = args.wire
+    model.update({"host-pool-mib":32768,"ngram-placement":"ram","weights-disk-tier":False,
+                  "kv-cache-dtype":args.kv,"kv-streaming":"off","mm-max-patches":0,
+                  "max-num-seqs":args.batch,"max-model-len":args.context,
+                  "num-speculative-tokens":args.mtp,"draft-window":"fixed",
+                  "draft-min-accept":0,"max-num-batched-tokens":min(args.chunk,args.context),
+                  "no-prefix-cache":True,"prefix-cache-mib":0})
+    return {"server":{"host":getattr(args,"host","127.0.0.1"),"port":port,
+                      "radiance-home":str(HOME)},
+            "memory":{"gpu-headroom-mib":512},"models":{"qwen4":model}}
+
+
+def native(args,port):
+    import yaml
+    metadata = checkpoint.directory(args.model)
+    print(f"RadeonCPTC {VERSION} | {metadata['schemes'].get('cptc16q5',0)} CPTC4 Down | "
+          f"{metadata['bytes']/2**30:.2f} GiB | TP{args.tp} | MTP{args.mtp} | "
+          f"KV {args.kv} | context {args.context} | sequences {args.batch}",file=sys.stderr)
+    cfg = yaml.safe_dump(config(args,port),sort_keys=False)
+    # A Linux anonymous file avoids leaving model paths in /tmp. Its lifetime
+    # is the engine's lifetime. Keep SIGTERM and SIGINT on the service PID.
+    with tempfile.TemporaryFile() as handle:
+        fd = os.dup(handle.fileno())
+    os.set_inheritable(fd,True)
+    os.write(fd,cfg.encode())
+    os.lseek(fd,0,0)
+    return [ENGINE,"--config",f"/proc/self/fd/{fd}"],fd
+
+
+def api(url,path,body=None):
+    payload = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(url+path,payload,{"Content-Type":"application/json"})
+    with urllib.request.urlopen(req,timeout=600) as r:
+        return json.load(r)
+
+
+@contextmanager
+def local(args):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1",0))
+        port = s.getsockname()[1]
+    cmd,fd = native(args,port)
+    url = f"http://127.0.0.1:{port}"
+    start = time.monotonic()
+    try:
+        proc = subprocess.Popen(cmd,pass_fds=(fd,),stdout=sys.stderr)
+    finally:
+        os.close(fd)
+    try:
+        while proc.poll() is None:
+            if time.monotonic()-start > 300:
+                raise TimeoutError("startup exceeded five minutes")
+            try:
+                ready = any(m["id"] == "qwen4" for m in api(url,"/v1/models")["data"])
+            except urllib.error.HTTPError:
+                raise
+            except urllib.error.URLError:
+                ready = False
+            if ready:
+                yield url,time.monotonic()-start
+                return
+            time.sleep(0.25)
+        raise RuntimeError(f"engine exited with status {proc.returncode}")
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(30)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+
+def run(args):
+    if args.command == "serve":
+        cmd,_ = native(args,args.port)
+        os.execv(ENGINE,cmd+["--check"] if args.check else cmd)
+    if args.tokens < 1 or args.tokens >= args.context or args.repeat < 1:
+        raise ValueError("invalid output budget or repeat count")
+    with local(args) as (url,startup):
+        body = dict(model="qwen4",temperature=0,max_tokens=args.tokens,seed=0)
+        if args.raw:
+            body["prompt"] = args.prompt
+            endpoint = "/v1/completions"
+        else:
+            body["messages"] = [{"role":"user","content":args.prompt}]
+            endpoint = "/v1/chat/completions"
+        records = []
+        for _ in range(args.repeat):
+            t0 = time.perf_counter()
+            reply = api(url,endpoint,body)
+            duration = time.perf_counter()-t0
+            choice = reply["choices"][0]
+            if args.command == "generate":
+                content = choice["text"] if args.raw else choice["message"].get("content")
+                if not content:
+                    raise RuntimeError("empty completion, check the output budget")
+                print(content,flush=True)
+            else:
+                records.append(dict(seconds=duration,usage=reply["usage"],
+                                    stop=choice["finish_reason"],timings=reply["timings"]))
+        if records:
+            emit(dict(startup_seconds=startup,config=config(args,8000)["models"],runs=records))
+
+
+def main():
+    os.environ.pop("FREETOKEN_IQR_CPU_PANEL",None)
+    os.environ["RADIANCE_HOME"] = str(HOME)
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--version",action="version",version=VERSION)
+    sub = p.add_subparsers(dest="command",required=True)
+    d = sub.add_parser("doctor")
+    d.add_argument("--cpu",action="store_true")
+    d.add_argument("--model",type=Path)
+    d.set_defaults(func=doctor)
+    i = sub.add_parser("inspect")
+    i.add_argument("model",type=Path)
+    i.add_argument("--deep",action="store_true")
+    i.add_argument("--sha256",action="store_true")
+    i.add_argument("--expect",help="required SHA-256 digest")
+    i.set_defaults(func=inspect)
+    sub.add_parser("calibrate",help="collect RADGRAM2 statistics from a local BF16 checkpoint")
+    a = sub.add_parser("assemble",help="import the verified research Down cache")
+    a.add_argument("source",type=Path)
+    a.add_argument("cache",type=Path)
+    a.add_argument("output",type=Path)
+    a.set_defaults(func=import_cache)
+    q = sub.add_parser("quantize")
+    q.add_argument("checkpoint",type=Path)
+    q.add_argument("--grams",type=Path,required=True)
+    q.add_argument("-o","--output",type=Path,required=True)
+    q.add_argument("--gpus",help="comma separated visible HIP ordinals")
+    mode = q.add_mutually_exclusive_group()
+    mode.add_argument("--plan-only",action="store_true")
+    mode.add_argument("--resume",action="store_true")
+    q.set_defaults(func=quantize)
+    for name in ("generate","bench","serve"):
+        s = sub.add_parser(name)
+        s.add_argument("model",type=Path)
+        s.add_argument("--tp",type=int,choices=(1,2),default=1)
+        s.add_argument("--context",type=int,default=8192)
+        s.add_argument("--batch",type=int,default=1,help="maximum concurrent sequences")
+        s.add_argument("--chunk",type=int,default=2048)
+        s.add_argument("--mtp",type=int,choices=range(4),default=0)
+        s.add_argument("--kv",choices=("bf16","i8","i4r","seal-a","seal-b","seal-d"),default="i4r")
+        s.add_argument("--wire",choices=("wht6","exact"),default="wht6")
+        s.set_defaults(func=run)
+        if name == "serve":
+            s.add_argument("--host",default="127.0.0.1")
+            s.add_argument("--port",type=int,default=8000)
+            s.add_argument("--check",action="store_true")
+        else:
+            s.add_argument("prompt")
+            s.add_argument("--tokens",type=int,default=128)
+            s.add_argument("--raw",action="store_true",help="use text completion without chat template")
+            s.add_argument("--repeat",type=int,default=1)
+    if sys.argv[1:2] == ["calibrate"]:
+        os.execv(sys.executable,[sys.executable,HOME/"calibrate.py",*sys.argv[2:]])
+    args = p.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError,KeyError,RuntimeError,OSError,subprocess.CalledProcessError) as error:
+        sys.exit(f"radeoncptc: {error}")

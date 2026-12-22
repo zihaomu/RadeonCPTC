@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <cstring>
+#include <string>
+#include <vector>
+
+@DECL@
+namespace {
+struct Entry { const char* module; const char* symbol; void (*func)(); };
+Entry entries[] = {
+@ENTRIES@
+};
+}
+
+std::vector<std::string> rc_files(const std::vector<std::string>& dirs) {
+    std::vector<std::string> files;
+    for (auto& entry : entries) {
+        if (std::strcmp(entry.symbol, "rad_plugin_info")) continue;
+        std::string module = entry.module;
+        std::string kind = module == "libquant" ? "quantizers" :
+                           module == "qwen4exp_fp8" ? "architectures" : "kernels";
+        for (const auto& dir : dirs)
+            if (dir == kind || dir.ends_with("/" + kind)) {
+                files.push_back(module + ".so");
+                break;
+            }
+    }
+    return files;
+}
+
+void* rc_module(const std::string& path) {
+    for (auto& entry : entries)
+        if (path == std::string(entry.module) + ".so") return &entry;
+    return nullptr;
+}
+
+void* rc_symbol(void* handle, const char* name) {
+    if (handle)
+        for (auto& entry : entries)
+            if (!std::strcmp(entry.module, static_cast<Entry*>(handle)->module) &&
+                !std::strcmp(entry.symbol, name))
+                return reinterpret_cast<void*>(entry.func);
+    return nullptr;
+}
