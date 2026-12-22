@@ -4,9 +4,23 @@ Native low-bit weight compression and inference for AMD Radeon. The first target
 
 The standalone library owns its bitstream, CPU reference and HIP implementation. A separate integration uses Radiance as a host for end-to-end tests. The comparison target is stock IQR-V4 on the same GPU pair.
 
-[Design and performance contract](docs/design.md) · [Milestone log](CHANGELOG.md)
+[中文快速开始](README.zh-CN.md) · [R9700 results](benchmarks/results/20261222/README.md) · [Design and performance contract](docs/design.md) · [Milestone log](CHANGELOG.md)
 
 Research background includes [Computed Permutation Trellis Coding](https://arxiv.org/abs/2611.22019), [QTIP](https://arxiv.org/abs/2406.11235) and [SealKV](https://github.com/Dao-AILab/sealkv-kv-quant-inference).
+
+## R9700 results
+
+On two R9700s, the Qwen4 host with CPTC Down was close to stock Radiance IQR-V4. The table shows **paired median speed** relative to stock. Settings were TP2, batch 1, MTP3, i4r KV, no prefix reuse and natural EOS with a 256-token cap. Higher is faster.
+
+| Input | Pairs | Prefill | Decode | End to end |
+|---|---:|---:|---:|---:|
+| 8K | 16 | 100.51% | 99.73% | 102.81% |
+| 128K | 16 | 101.31% | 100.34% | 101.47% |
+| Near 1M | 2 | 100.47% | 102.58% | 100.25% |
+
+Decode intervals at 8K and 128K include 100%. Two near-1M pairs are exploratory. Completion lengths varied between quantizations. These data do not establish a consistent full-model speedup.
+
+The **standalone** HIP library measured 1.085×, 1.027×, 1.270× and 1.117× of stock W4NL Down on GPU0 at 1, 4, 257 and 2048 tokens using recorded expert routes with synthetic operands. Uniform routing at 4 tokens measured 0.995×. See [absolute timings, controls and confidence intervals](benchmarks/results/20261222/README.md).
 
 ## CPU quick start
 

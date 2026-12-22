@@ -35,3 +35,7 @@ Added a native host file loader, PyTorch stream and graph binding, and an explic
 ## 2026-12-22 · Indexed weight banks and measurement correction
 
 Added a plan constructor for non-contiguous expert allocations. The microbenchmark now rotates pointers within one physical bank for each arm. The previous library fixture duplicated storage and changed cache reuse. On the first retest card the compact four-token result changed from 0.95–0.97× to 1.017–1.024× of W4NL. This is a comparison correction. The kernel and the hosted benchmark are unchanged.
+
+## 2026-12-22 · First paired service report
+
+Published [operator and service results](benchmarks/results/20261222/README.md), Chinese quick start and CI checks that recompute the paired report. All 36 baseline and 36 candidate generations matched their respective earlier references. At 128K the candidate reached 101.31% prefill, 100.34% decode and 101.47% inverse E2E. The strict across-context target remains open. The hosted service still depends on Radiance.

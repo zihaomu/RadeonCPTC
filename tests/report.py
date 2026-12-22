@@ -1,4 +1,5 @@
 """Small, deterministic regression checks for the paired speed report."""
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -22,6 +23,17 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(result["N"]["step_ms"],9.)
         self.assertIsNone(result["e2e"]["interval"])
         self.assertEqual(interval([1.0]*16),[1.,1.])
+
+    def test_published_pairs(self):
+        root = Path(__file__).resolve().parents[1] / "benchmarks/results"
+        for file in root.glob("*/service.json"):
+            groups = json.loads(file.read_text())
+            for name, group in groups.items():
+                with self.subTest(report=file.parent.name, group=name):
+                    pairs = group["data"]
+                    for p in pairs:
+                        self.assertEqual(p["A"]["prompt_sha"],p["N"]["prompt_sha"])
+                    self.assertEqual(compare(pairs), group["summary"])
 
     def test_kernel_summary(self):
         with tempfile.TemporaryDirectory() as folder:
