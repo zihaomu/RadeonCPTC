@@ -26,6 +26,11 @@ int rcptc_create(rcptc_plan** out, uint32_t n, uint32_t k, uint32_t experts,
 int rcptc_create_strided(rcptc_plan** out, uint32_t n, uint32_t k, uint32_t experts,
                          const int32_t* offsets, const uint32_t* weights, uint32_t word_stride,
                          const float* scales, uint32_t scale_stride);
+// One host list of aligned device addresses per plane. The host arrays are
+// copied during setup. The referenced allocations must outlive the launches.
+int rcptc_create_indexed(rcptc_plan** out, uint32_t n, uint32_t k, uint32_t experts,
+                         const int32_t* offsets, const uint32_t* const* weights,
+                         const float* const* scales);
 // Enqueue with no allocation or synchronization. X is int8 [rows, K] in
 // expert order. XS is f32 [rows, K/128]. Y is BF16 [rows, N] in the same
 // order. Use distinct device buffers. stream is a hipStream_t or NULL.

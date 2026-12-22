@@ -31,3 +31,7 @@ Added a real plugin versus independent HIP comparison, plus a paired 8K, 128K an
 ## 2026-12-22 · ROCm PyTorch and padded banks
 
 Added a native host file loader, PyTorch stream and graph binding, and an explicit API for padded expert strides. The graph test passed six splits across 8 and 257 rows on two real expert shards. The highest relative L2 error against FP64 multiplication of the same quantized operands was 0.166%. The compact and padded variants passed all 10 plugin comparisons. Padding alone did not close the four-token gap.
+
+## 2026-12-22 · Indexed weight banks and measurement correction
+
+Added a plan constructor for non-contiguous expert allocations. The microbenchmark now rotates pointers within one physical bank for each arm. The previous library fixture duplicated storage and changed cache reuse. On the first retest card the compact four-token result changed from 0.95–0.97× to 1.017–1.024× of W4NL. This is a comparison correction. The kernel and the hosted benchmark are unchanged.

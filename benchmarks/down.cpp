@@ -96,23 +96,21 @@ int main(int argc,char** argv) try {
     hipStream_t stream;
     HIP(hipStreamCreate(&stream));
     // Native plugin uses padded planes. The C ABI stores the same logical
-    // values consecutively and rotates the origin in a circular weight bank.
+    // values and rotates expert pointers over exactly E allocations per arm.
     const size_t words=padded ? ws/4 : N*K/8, gain=padded ? ss/4 : N+2;
     static_assert(ws>=N*K/2 && ss>=(N+2)*4);
     vector<uint8_t> codes(E*ws);
     vector<float> scales(E*ss/4);
-    vector<uint32_t> compact(2*E*words);
-    vector<float> gains(2*E*gain);
+    vector<uint32_t> compact(E*words);
+    vector<float> gains(E*gain);
     for(auto& x:scales) x=.02f+float(rng()%999)/3000.f;
     for(int i=0;i<E;++i) {
         auto* dst=codes.data()+i*ws;
         for(int b=0;b<N*K/2;++b) dst[b]=uint8_t(rng());
         const uint32_t tag[2]={0x43505443u,0x9282a981u};
         std::memcpy(dst+aux_off(fmt,N,K),tag,8);
-        for(int id:{i,i+E}) {
-            std::memcpy(compact.data()+words*id,dst,words*4);
-            std::memcpy(gains.data()+gain*id,scales.data()+i*(ss/4),gain*4);
-        }
+        std::memcpy(compact.data()+words*i,dst,words*4);
+        std::memcpy(gains.data()+gain*i,scales.data()+i*(ss/4),gain*4);
     }
     auto* wc=device(compact);
     auto* sc=device(gains);
@@ -134,9 +132,14 @@ int main(int argc,char** argv) try {
     plugin[1].init(argv[2],2,w,s,dx,ds,ids,off,y,scratch);
     rcptc_plan* plans[Runner::sets]{};
     for(int q=0;q<Runner::sets;++q) {
-        auto start=(q*67)%E;
-        check(rcptc_create_strided(plans+q,N,K,E,nullptr,wc+words*start,words,
-                                    sc+gain*start,gain));
+        const uint32_t* weight_bank[E];
+        const float* scale_bank[E];
+        for (int i=0;i<E;++i) {
+            auto id=(i+q*67)%E;
+            weight_bank[i]=wc+words*id;
+            scale_bank[i]=sc+gain*id;
+        }
+        check(rcptc_create_indexed(plans+q,N,K,E,nullptr,weight_bank,scale_bank));
     }
     hipEvent_t start,stop;
     HIP(hipEventCreate(&start)); HIP(hipEventCreate(&stop));
