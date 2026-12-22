@@ -27,3 +27,7 @@ Added a device prefix sum API for changing MoE assignments during HIP graph repl
 ## 2026-12-22 · Matched operator and service benchmarks
 
 Added a real plugin versus independent HIP comparison, plus a paired 8K, 128K and near-1M server harness. A 256-expert run exposed differences in rounding for sparse intermediate batches. Aligned dot4 and WMMA dispatch with the Qwen4 host for those shapes. A rerun on the initial synthetic fixture matched every BF16 value at ten token lengths.
+
+## 2026-12-22 · ROCm PyTorch and padded banks
+
+Added a native host file loader, PyTorch stream and graph binding, and an explicit API for padded expert strides. The graph test passed six splits across 8 and 257 rows on two real expert shards. The highest relative L2 error against FP64 multiplication of the same quantized operands was 0.166%. The compact and padded variants passed all 10 plugin comparisons. Padding alone did not close the four-token gap.

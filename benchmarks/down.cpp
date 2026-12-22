@@ -85,8 +85,10 @@ static void check(int rc) {
 }
 
 int main(int argc,char** argv) try {
+    const bool padded = argc > 1 && !std::strcmp(argv[argc-1],"--padded");
+    if (padded) --argc;
     if (argc!=3 && argc!=4) {
-        fprintf(stderr,"usage: down stock.so native.so [routed-ids.i32]\n");
+        fprintf(stderr,"usage: down stock.so native.so [routed-ids.i32] [--padded]\n");
         return 2;
     }
     std::mt19937 rng(211);
@@ -95,8 +97,8 @@ int main(int argc,char** argv) try {
     HIP(hipStreamCreate(&stream));
     // Native plugin uses padded planes. The C ABI stores the same logical
     // values consecutively and rotates the origin in a circular weight bank.
-    constexpr size_t words=N*K/8, gain=N+2;
-    static_assert(ws>=words*4 && ss>=gain*4);
+    const size_t words=padded ? ws/4 : N*K/8, gain=padded ? ss/4 : N+2;
+    static_assert(ws>=N*K/2 && ss>=(N+2)*4);
     vector<uint8_t> codes(E*ws);
     vector<float> scales(E*ss/4);
     vector<uint32_t> compact(2*E*words);
@@ -133,7 +135,8 @@ int main(int argc,char** argv) try {
     rcptc_plan* plans[Runner::sets]{};
     for(int q=0;q<Runner::sets;++q) {
         auto start=(q*67)%E;
-        check(rcptc_create(plans+q,N,K,E,nullptr,wc+words*start,sc+gain*start));
+        check(rcptc_create_strided(plans+q,N,K,E,nullptr,wc+words*start,words,
+                                    sc+gain*start,gain));
     }
     hipEvent_t start,stop;
     HIP(hipEventCreate(&start)); HIP(hipEventCreate(&stop));

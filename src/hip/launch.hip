@@ -80,11 +80,17 @@ template<class T> bool aligned(const T* p, uintptr_t align) {
 }
 
 extern "C" int rcptc_create(rcptc_plan** out,uint32_t n,uint32_t k,uint32_t experts,
-                            const int32_t* offsets,const uint32_t* w,const float* s) try {
+                            const int32_t* offsets,const uint32_t* w,const float* s) {
+    return rcptc_create_strided(out,n,k,experts,offsets,w,65536,s,2050);
+}
+
+extern "C" int rcptc_create_strided(rcptc_plan** out,uint32_t n,uint32_t k,uint32_t experts,
+                                    const int32_t* offsets,const uint32_t* w,uint32_t w_stride,
+                                    const float* s,uint32_t s_stride) try {
     if (!out) return hipErrorInvalidValue;
     *out=nullptr;
     if (n!=2048 || k!=256 || !experts || experts>256 || (offsets && offsets[0]!=0) ||
-        !aligned(w,16) || !aligned(s,4)) return hipErrorInvalidValue;
+        w_stride<65536 || w_stride%4 || s_stride<2050 || !aligned(w,16) || !aligned(s,4)) return hipErrorInvalidValue;
     for (unsigned i=0;i<experts;++i)
         if (offsets && offsets[i]>offsets[i+1]) return hipErrorInvalidValue;
     const unsigned rows=offsets ? offsets[experts] : 0;
@@ -120,8 +126,8 @@ extern "C" int rcptc_create(rcptc_plan** out,uint32_t n,uint32_t k,uint32_t expe
     std::vector<const void*> ptr(4*stride);
     for (unsigned i=0;i<experts;++i) {
         unsigned index=(i%2)*stride+i/2;
-        ptr[index]=w+size_t(i)*n*k/8;
-        ptr[index+2*stride]=s+size_t(i)*(n+k/128);
+        ptr[index]=w+size_t(i)*w_stride;
+        ptr[index+2*stride]=s+size_t(i)*s_stride;
     }
     const size_t tp=ptr.size()*sizeof(void*), op=(experts+1)*sizeof(int32_t);
     std::vector<uint8_t> tmp(tp+op+map.size()*sizeof(uint32_t));

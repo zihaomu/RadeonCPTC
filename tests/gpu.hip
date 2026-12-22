@@ -45,11 +45,21 @@ int main() try {
         scales.insert(scales.end(),s.begin(),s.end());
         levels.insert(levels.end(),v.begin(),v.end());
     }
+    std::vector<uint32_t> padded(E*65600,0xbadbad);
+    std::vector<float> gains(E*2112,-1.0f);
+    for (int i=0;i<E;++i) {
+        std::memcpy(padded.data()+i*65600,wt.data()+i*65536,65536*4);
+        std::memcpy(gains.data()+i*2112,scales.data()+i*2050,2050*4);
+    }
+    Device<uint32_t> PW(padded);
+    Device<float> PS(gains);
     Device<uint32_t> W(wt);
     Device<float> S(scales);
     rcptc_plan* p=nullptr;
     int32_t bad[]={0,2,1};
-    if (!rcptc_create(&p,N,512,1,bad,W.p,S.p) || !rcptc_create(&p,N,K,2,bad,W.p,S.p) ||
+    if (!rcptc_create_strided(&p,N,K,2,nullptr,PW.p,65537,PS.p,2112) ||
+        !rcptc_create_strided(&p,N,K,2,nullptr,PW.p,65600,PS.p,2049) ||
+        !rcptc_create(&p,N,512,1,bad,W.p,S.p) || !rcptc_create(&p,N,K,2,bad,W.p,S.p) ||
         !rcptc_run(nullptr,nullptr,nullptr,nullptr,nullptr))
         throw std::runtime_error("invalid call accepted");
 
@@ -84,7 +94,7 @@ int main() try {
         check(hipGraphDestroy(graph));
         check(rcptc_destroy(p));
         // Keep weights and graph fixed while the prefix sum changes in memory.
-        check(rcptc_create(&p,N,K,experts,nullptr,W.p,S.p));
+        check(rcptc_create_strided(&p,N,K,experts,nullptr,PW.p,65600,PS.p,2112));
         const size_t need=rcptc_workspace_size(p,m);
         if (need==SIZE_MAX || rcptc_workspace_size(p,0)!=SIZE_MAX ||
             rcptc_run(p,X.p,XS.p,Y.p,stream)==0) throw std::runtime_error("bad plan state");

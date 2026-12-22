@@ -1,0 +1,40 @@
+"""Small, deterministic regression checks for the paired speed report."""
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
+from summarize import compare, interval
+from kernel_summary import summary
+
+
+class ReportTest(unittest.TestCase):
+    def test_ratios(self):
+        def row(rate, wall):
+            return dict(prefill=rate, decode=rate, ttft=wall/2, e2e=wall, output=13,
+                        accepted=3, submitted=9, steps_decode=7, step_ns_decode=63000000)
+        pairs = [dict(A=row(x, wall), N=row(y, wall*2), block=b)
+                 for x,y,b,wall in [(1,4,1,5),(20,20,1,7),(10,30,2,12)]]
+        result = compare(pairs)
+        self.assertEqual(result["decode"]["ratio"],3)
+        self.assertEqual(result["e2e"]["ratio"],.5)
+        self.assertEqual(result["N"]["step_ms"],9.)
+        self.assertIsNone(result["e2e"]["interval"])
+        self.assertEqual(interval([1.0]*16),[1.,1.])
+
+    def test_kernel_summary(self):
+        with tempfile.TemporaryDirectory() as folder:
+            p = Path(folder)/"down.txt"
+            lines = [f"{m} {r} {label} {v}\n" for m in (1,4,257,2048)
+                     for r in range(9) for label,v in zip("ANS",(4,2,1))]
+            p.write_text("".join(lines))
+            self.assertEqual(summary(p)[257]["speedup_vs_A"], {"N":2,"S":4})
+            for broken in (lines[1:],lines+[lines[0]]):
+                p.write_text("".join(broken))
+                with self.assertRaises(ValueError):
+                    summary(p)
+
+
+if __name__ == "__main__":
+    unittest.main()

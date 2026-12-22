@@ -9,6 +9,10 @@ extern "C" {
 
 typedef struct rcptc_plan rcptc_plan;
 
+// Load a validated [2048,256] CPTC4 file into host arrays. Capacities are
+// element counts, with 65536 uint32 words and 2050 float scales required.
+int rcptc_load_host(const char* path, uint32_t* words, size_t nw, float* scales, size_t ns);
+
 // Return hipError_t as int. Currently N=2048, K=256 and 1..256 experts.
 // offsets is a host prefix sum with experts+1 elements starting at 0.
 // Pass NULL for a weights-only plan used exclusively by rcptc_run_routed.
@@ -17,6 +21,11 @@ typedef struct rcptc_plan rcptc_plan;
 // device and hold immutable metadata for a fixed expert routing histogram.
 int rcptc_create(rcptc_plan** out, uint32_t n, uint32_t k, uint32_t experts,
                  const int32_t* offsets, const uint32_t* weights, const float* scales);
+// For existing padded weight banks. Both strides count 32-bit elements
+// between experts. The word stride must be divisible by four.
+int rcptc_create_strided(rcptc_plan** out, uint32_t n, uint32_t k, uint32_t experts,
+                         const int32_t* offsets, const uint32_t* weights, uint32_t word_stride,
+                         const float* scales, uint32_t scale_stride);
 // Enqueue with no allocation or synchronization. X is int8 [rows, K] in
 // expert order. XS is f32 [rows, K/128]. Y is BF16 [rows, N] in the same
 // order. Use distinct device buffers. stream is a hipStream_t or NULL.
