@@ -43,3 +43,14 @@ python3 benchmarks/acceptance.py paired.json quality.json --long-suite windows -
 ```
 
 `quality.json` 的 `difference` 取自留出报告的 `intervals.iqr`，`gsm8k_ci` 取自逐题报告的 `paired.iqr.ci`。最后一条命令在未通过或样本不足时返回非零退出码。
+
+### 续转到终点的独立复验
+
+保留 C 的转换日志副本和输入清单。用 [recovery_fixture.py](../../benchmarks/recovery_fixture.py) 在新的空目录制作故障样本。校验 C 的完整摘要后复制文件，仅在副本内移除最后 600 条完成记录，清空对应数据平面。这样可以同时覆盖主干 CPTC、MAD 和草稿权重。模拟的是尾部写入尚未完成的情形，不覆盖断电导致已确认写入损坏的情况。
+
+```bash
+python3 benchmarks/recovery_fixture.py "$CANDIDATE" "$SAVED_JOURNAL" "$NEW_DIRECTORY" \
+  --remove 600 --expect "$ORIGINAL_SHA256"
+```
+
+使用独立容器，将副本目录挂到原输出目录对应的容器路径。原文件始终只读。保持相同源文件、统计、配方、程序以及容器内输入输出路径，改用单卡加 `--resume`。检查复用记录数、重新计算数、最终深度检查和全文件 SHA-256。如果文件摘要有差异，按逻辑张量继续核验。

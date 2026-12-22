@@ -9,10 +9,22 @@ import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"benchmarks"))
 import gsm8k
 import teacher
+from recovery_fixture import prefix
 from verify_recipe import protected_pairs
 
 
 class Evaluation(unittest.TestCase):
+    def test_recovery_prefix(self):
+        header = "RADJOURNAL 1 00 /out/file.rad\n"
+        raw = header+"DONE a\nDONE b\nDONE c\n"
+        self.assertEqual(prefix(raw,"file.rad",2),(header+"DONE a\n",set("abc"),set("bc")))
+        for data in (raw[:-1], raw+"DONE a\n", raw.replace("file.rad","bad.rad")):
+            with self.assertRaises(ValueError):
+                prefix(data,"file.rad",1)
+        for count in (-1,0,3):
+            with self.assertRaises(ValueError):
+                prefix(raw,"file.rad",count)
+
     def test_protected_pairs(self):
         rules=[f"blk.11.ffn_*_exps.{i}.weight cast dtype=bf16" for i in range(10)]
         self.assertEqual(protected_pairs("\n".join(rules)),{(11,i) for i in range(10)})
