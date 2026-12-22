@@ -23,3 +23,7 @@ Added isolated stock/native builds, compact encoding validation, layout conversi
 ## 2026-12-22 · Device-side routing
 
 Added a device prefix sum API for changing MoE assignments during HIP graph replay. Static and dynamic launches agreed on all fixtures. Replaying after moving all rows to expert zero also passed, with 17,965,056 BF16 values checked against the CPU oracle in total. Installation and relative library loading passed in a clean prefix.
+
+## 2026-12-22 · Matched operator and service benchmarks
+
+Added a real plugin versus independent HIP comparison, plus a paired 8K, 128K and near-1M server harness. A 256-expert run exposed differences in rounding for sparse intermediate batches. Aligned dot4 and WMMA dispatch with the Qwen4 host for those shapes. A rerun on the initial synthetic fixture matched every BF16 value at ten token lengths.

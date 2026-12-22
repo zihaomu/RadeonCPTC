@@ -1,0 +1,37 @@
+# Reproduce the speed comparison
+
+## Operator
+
+Use the HIP build in the project README and both [host exports](../integrations/radiance/README.md). Choose one idle gfx1201 device via HIP visibility. Compile after building the native host. The microbenchmark needs the host ABI for its two controls.
+
+```bash
+unset CPTC_RDNA_REG
+bash benchmarks/build-down.sh out/native
+build-hip/down out/stock/build/radiance_home/kernels/libr4d.so \
+  out/native/build/radiance_home/kernels/libr4d.so > out/down.txt
+python3 benchmarks/kernel_summary.py out/down.txt
+```
+
+- A calls the stock W4NL plugin. N calls the integrated CPTC plugin. S calls the independent RadeonCPTC HIP library with device-side routing. The measured interval includes any map kernels. Sorting, transfers, allocation, top-k, reduction and the rest of the graph are outside the interval.
+- This is synthetic input with 256 experts, N=2048, K=256, top-8 and 32 rotating expert pointer tables. It is a throughput comparison. A and N have different formats and unrelated numerical values. N and S receive the same CPTC planes. Their output check compares every element for ten shapes on the initial pointer table, before timing that shape. Use the scalar test for correctness against an independent implementation.
+- Default routing samples eight distinct experts without replacement per token. To replay a specific routing trace, append a file containing 2048×8 little-endian int32 expert IDs. The same file must be used for all arms. Model-derived traces stay local.
+- Shapes 1, 4, 257 and 2048 count **tokens**, each producing eight routed rows. Use two warmups and nine timed rounds, rotate the three launch orders, time 32 launches with HIP events per round and divide by 32. Report medians of per-round latency ratios. Microseconds from device events cannot be added to request wall time.
+
+## TP2 service
+
+Stop other applications on the selected pair. Use Python 3 and PyYAML. Provide the official IQR-V4 model and a compatible CPTC16Q5 Down checkpoint. Each suite starts fresh servers on loopback in A, N, N, A order. The harness writes output to a fresh directory per start and refuses to replace existing data. Run both suites for a complete report. The long suite may be run on another pair, but keep both arms of each suite on its own fixed pair.
+
+```bash
+unset FREETOKEN_IQR_CPU_PANEL CPTC_RDNA_REG
+args=(--stock out/stock/build --native out/native/build \
+  --baseline "$IQR_MODEL" --candidate "$CPTC_MODEL")
+python3 benchmarks/serve.py short out/run "${args[@]}"
+python3 benchmarks/serve.py long out/run "${args[@]}"
+python3 benchmarks/summarize.py out/run > out/results.json
+```
+
+The short suite uses 16 synthetic tasks at 8K and 128K in four families. The long suite uses two tasks at 8K and 1,048,256 tokens. Its 8K control stays separate. The 1,048,576 token limit leaves 320 tokens for generation and scheduling. Both arms use batch 1, TP2 WHT6, MTP3, i4r KV, 2048 chunks, prefix cache off, greedy sampling, natural EOS with a 256-token cap. A checksum prompt warms 8K. The short suite also warms 32K and 128K. No near-1M warmup is hidden in the report.
+
+The client saves request metadata and SSE events, checks token counts, EOS, cache misses, preemptions and per-position MTP statistics. The report requires complete pairs with equal prompt hashes. Optional `--reference previous-run` compares per-arm output hashes, lengths and speculative counts to a prior run with the same model. Never require identical answers between two different quantizations.
+
+Prefill and decode are server-reported tokens/s. TTFT is the server's first-token time. E2E uses the client monotonic clock from submission to end of the SSE stream and excludes tokenization, warmup and startup. It includes differences in natural completion lengths. Ratios are medians of paired rates N/A and paired inverse wall time A/N. Median rates divided after aggregation can give different numbers. The 95% paired bootstrap intervals resample prompts 10,000 times with a fixed seed. They omit between-machine and between-start drift. The two near-1M pairs are descriptive and have no confidence interval.

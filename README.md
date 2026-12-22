@@ -66,3 +66,5 @@ python3 tests/linear.py build-hip down.rcptc  # requires NumPy
 ## Hosted Qwen4 inference
 
 [Build, convert and serve Qwen4 on two R9700s](integrations/radiance/README.md). The adapter replaces 10,230 routed MoE Down weights. Radiance supplies the other model operations, TP2, MTP3, i4r KV and HTTP server. A separate full-model runtime remains on the roadmap.
+
+[Reproduce the operator and paired service benchmarks](benchmarks/README.md). Use fixed-route microseconds for the Down projection and paired prompt results for model speed.

@@ -67,7 +67,11 @@ struct rcptc_plan {
 
 namespace {
 unsigned tile_count(unsigned rows,unsigned experts) {
-    return rows<=32 ? 1 : rows>=32*experts ? 8 : 4;
+    // 0 denotes direct dot/WMMA. The sparse band must match the host:
+    // even an expert with two rows rounds differently under a WMMA tile.
+    if (rows<=32) return 0;
+    if (2*rows<=3*experts) return rows<240 ? 0 : 1;
+    return rows>=32*experts ? 8 : 4;
 }
 template<class T> bool aligned(const T* p, uintptr_t align) {
     return p && !(reinterpret_cast<uintptr_t>(p) % align);
@@ -98,7 +102,7 @@ extern "C" int rcptc_create(rcptc_plan** out,uint32_t n,uint32_t k,uint32_t expe
     g.T=rows; g.n_expert=experts; g.x_ld=k; g.xs_ld=k/128; g.y_ld=n;
     plan->tiles=tile_count(rows,experts);
     std::vector<uint32_t> map{0};
-    if (plan->tiles!=1) {
+    if (plan->tiles!=0) {
         const unsigned step=16*plan->tiles;
         for (unsigned i=0;i<experts;++i) {
             const unsigned end=offsets[i+1];
@@ -157,7 +161,7 @@ int enqueue(const rcptc_plan* plan,const int8_t* x,const float* xs,uint16_t* y,
         g.off=offsets;
         tiles=tile_count(rows,g.n_expert);
         spans=rows;
-        if (tiles!=1) {
+        if (tiles!=0) {
             spans=max_spans(rows,g.n_expert,tiles);
             auto* map=static_cast<uint32_t*>(scratch);
             rcptc_device::route<<<1,256,0,q>>>(offsets,g.n_expert,tiles,map);
@@ -167,7 +171,8 @@ int enqueue(const rcptc_plan* plan,const int8_t* x,const float* xs,uint16_t* y,
     }
     const dim3 grid(16,spans);
     using rcptc_device::grouped;
-    if (tiles==1) grouped<1,false><<<grid,256,0,q>>>(g);
+    if (tiles==0) grouped<1,false><<<grid,256,0,q>>>(g);
+    else if (tiles==1) grouped<1,true><<<grid,256,0,q>>>(g);
     else if (tiles==4) grouped<4,true><<<grid,256,0,q>>>(g);
     else grouped<8,true><<<grid,256,0,q>>>(g);
     return hipGetLastError();
@@ -184,7 +189,7 @@ extern "C" size_t rcptc_workspace_size(const rcptc_plan* plan,uint32_t rows) {
     if (!plan || !rows || rows>1048576) return SIZE_MAX;
     unsigned experts=plan->args.n_expert;
     unsigned tiles=tile_count(rows,experts);
-    if (tiles==1) return 0;
+    if (tiles==0) return 0;
     return sizeof(uint32_t)*(1+2*max_spans(rows,experts,tiles));
 }
 extern "C" int rcptc_run_routed(const rcptc_plan* plan,uint32_t rows,const int32_t* offsets,
