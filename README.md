@@ -29,7 +29,7 @@ The [full checkpoint evaluation](benchmarks/results/20261222-full/README.md) com
 | 128K | 16 | 15.29K | 268.74 | 8.61 s | 9.17 s | 101.81% / 102.25% / 102.12% |
 | Near 1M | 4 | 10.07K | 94.33 | 104.26 s | 106.84 s | 100.90% / 106.54% / 100.63% |
 
-Decode intervals at 8K and 128K include parity. Three of the four candidate completions at 1,048,256 input tokens reached the output cap. Initial quality checks passed for KL and GSM8K. Top-1 remains inconclusive. See the [previous cache-assembled model](benchmarks/results/20261222-runtime/installed.md) for separate measurements.
+Decode intervals at 8K and 128K include parity. Three of the four candidate completions at 1,048,256 input tokens reached the output cap. [KL and GSM8K](benchmarks/results/20261222-full/quality.md) met their budgets. The initial Top-1 interval was inconclusive. A separate 128-document Top-1 check met the same noninferiority threshold. See the [previous cache-assembled model](benchmarks/results/20261222-runtime/installed.md) for separate measurements.
 
 Research background includes [Computed Permutation Trellis Coding](https://arxiv.org/abs/2611.22019), [QTIP](https://arxiv.org/abs/2406.11235) and [SealKV](https://github.com/Dao-AILab/sealkv-kv-quant-inference).
 

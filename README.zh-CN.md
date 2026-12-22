@@ -30,7 +30,7 @@ HIP_VISIBLE_DEVICES=0,1 radeoncptc serve "$MODEL" --tp 2 --context 131072 --port
 | 128K | 16 | 15.29K tok/s | 268.74 tok/s | 8.61 秒 | 9.17 秒 | 101.81% / 102.25% / 102.12% |
 | 近 1M | 4 | 10.07K tok/s | 94.33 tok/s | 104.26 秒 | 106.84 秒 | 100.90% / 106.54% / 100.63% |
 
-**九项配对中位数均达到原版的 100%，稳定版验收仍未通过。** 8K、128K 的 Decode 区间均跨过 100%。近 1M 只有四对，候选三条达到输出上限。首轮质量检查中 KL 和 GSM8K 通过，Top-1 证据不足。另见[缓存组装版本](benchmarks/results/20261222-runtime/installed.md)及[早期托管结果](benchmarks/results/20261222/README.md)。
+**九项配对中位数均达到原版的 100%，稳定版验收仍未通过。** 8K、128K 的 Decode 区间均跨过 100%。近 1M 只有四对，候选三条达到输出上限。[质量检查](benchmarks/results/20261222-full/quality.md)中 KL 和 GSM8K 通过，Top-1 首轮证据不足，另取 128 篇文档后通过非劣检查。另见[缓存组装版本](benchmarks/results/20261222-runtime/installed.md)及[早期托管结果](benchmarks/results/20261222/README.md)。
 
 ## 在 Radeon 上运行一个投影
 

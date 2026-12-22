@@ -68,6 +68,19 @@ class ReportTest(unittest.TestCase):
         def read(name):
             return json.loads((root/(name+".json")).read_text())
         gsm, holdout, quality = read("gsm"), read("holdout"), read("quality")
+        extra = read("confirm-top1")
+        rows = extra["paired_counts"]
+        self.assertEqual(len(rows),128)
+        self.assertEqual(extra["positions"],len(rows)*256)
+        for arm in ("iqr","candidate"):
+            self.assertEqual(sum(r[arm] for r in rows)/extra["positions"],extra["arms"][arm]["overall"])
+            for family,rate in extra["arms"][arm]["by_family"].items():
+                scores = [r[arm] for r in rows if r["family"]==family]
+                self.assertEqual(len(scores),32)
+                self.assertEqual(sum(scores)/(32*256),rate)
+        self.assertEqual(extra["difference"],extra["arms"]["candidate"]["overall"]-
+                         extra["arms"]["iqr"]["overall"])
+        self.assertEqual(extra["within_budget"],extra["interval"][0]>=-0.005)
         paired = read("paired")
         self.assertEqual(evaluate(paired,quality,"windows"),read("verdict"))
         for name, group in paired.items():

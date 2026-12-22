@@ -1,0 +1,678 @@
+{
+  "documents": 128,
+  "positions": 32768,
+  "seed": 20261223,
+  "token_hash": "23e4aedf4d55802b200ca3dec37213a32b037d833f65b82f8b0158c1f56582a4",
+  "corpus_sha256": "4704572a50831bf5b28957bdd8a5d7216e313b0f9b356ee48e72f208b01d2a6e",
+  "test_sha256": "60707b2636a46e37bb0c1e9ca263a18553f430317b7a53c691676d6a492fc0f2",
+  "top1_sha256": "7756386f597c08ce6b9d539698cdc634986d2579ac2795566411ce56562b2bf7",
+  "arms": {
+    "iqr": {
+      "overall": 0.922821044921875,
+      "by_family": {
+        "zh": 0.9136962890625,
+        "en": 0.9061279296875,
+        "math": 0.94384765625,
+        "code": 0.9276123046875
+      }
+    },
+    "candidate": {
+      "overall": 0.92431640625,
+      "by_family": {
+        "zh": 0.9166259765625,
+        "en": 0.9083251953125,
+        "math": 0.9443359375,
+        "code": 0.927978515625
+      }
+    }
+  },
+  "difference": 0.001495361328125,
+  "interval": [
+    -0.0010993957519531247,
+    0.004119873046875
+  ],
+  "lower_limit": -0.005,
+  "within_budget": true,
+  "paired_counts": [
+    {
+      "family": "zh",
+      "iqr": 236,
+      "candidate": 239
+    },
+    {
+      "family": "math",
+      "iqr": 243,
+      "candidate": 242
+    },
+    {
+      "family": "en",
+      "iqr": 218,
+      "candidate": 221
+    },
+    {
+      "family": "code",
+      "iqr": 239,
+      "candidate": 237
+    },
+    {
+      "family": "zh",
+      "iqr": 234,
+      "candidate": 232
+    },
+    {
+      "family": "math",
+      "iqr": 244,
+      "candidate": 240
+    },
+    {
+      "family": "en",
+      "iqr": 220,
+      "candidate": 224
+    },
+    {
+      "family": "code",
+      "iqr": 243,
+      "candidate": 246
+    },
+    {
+      "family": "zh",
+      "iqr": 241,
+      "candidate": 239
+    },
+    {
+      "family": "math",
+      "iqr": 236,
+      "candidate": 235
+    },
+    {
+      "family": "en",
+      "iqr": 235,
+      "candidate": 229
+    },
+    {
+      "family": "code",
+      "iqr": 244,
+      "candidate": 246
+    },
+    {
+      "family": "zh",
+      "iqr": 233,
+      "candidate": 228
+    },
+    {
+      "family": "math",
+      "iqr": 240,
+      "candidate": 241
+    },
+    {
+      "family": "en",
+      "iqr": 234,
+      "candidate": 238
+    },
+    {
+      "family": "code",
+      "iqr": 242,
+      "candidate": 242
+    },
+    {
+      "family": "zh",
+      "iqr": 230,
+      "candidate": 240
+    },
+    {
+      "family": "math",
+      "iqr": 248,
+      "candidate": 239
+    },
+    {
+      "family": "en",
+      "iqr": 237,
+      "candidate": 237
+    },
+    {
+      "family": "code",
+      "iqr": 227,
+      "candidate": 231
+    },
+    {
+      "family": "zh",
+      "iqr": 233,
+      "candidate": 230
+    },
+    {
+      "family": "math",
+      "iqr": 236,
+      "candidate": 235
+    },
+    {
+      "family": "en",
+      "iqr": 236,
+      "candidate": 240
+    },
+    {
+      "family": "code",
+      "iqr": 230,
+      "candidate": 233
+    },
+    {
+      "family": "zh",
+      "iqr": 230,
+      "candidate": 243
+    },
+    {
+      "family": "math",
+      "iqr": 239,
+      "candidate": 239
+    },
+    {
+      "family": "en",
+      "iqr": 235,
+      "candidate": 239
+    },
+    {
+      "family": "code",
+      "iqr": 240,
+      "candidate": 244
+    },
+    {
+      "family": "zh",
+      "iqr": 237,
+      "candidate": 232
+    },
+    {
+      "family": "math",
+      "iqr": 247,
+      "candidate": 245
+    },
+    {
+      "family": "en",
+      "iqr": 214,
+      "candidate": 214
+    },
+    {
+      "family": "code",
+      "iqr": 240,
+      "candidate": 243
+    },
+    {
+      "family": "zh",
+      "iqr": 233,
+      "candidate": 238
+    },
+    {
+      "family": "math",
+      "iqr": 240,
+      "candidate": 242
+    },
+    {
+      "family": "en",
+      "iqr": 229,
+      "candidate": 228
+    },
+    {
+      "family": "code",
+      "iqr": 243,
+      "candidate": 243
+    },
+    {
+      "family": "zh",
+      "iqr": 236,
+      "candidate": 239
+    },
+    {
+      "family": "math",
+      "iqr": 247,
+      "candidate": 242
+    },
+    {
+      "family": "en",
+      "iqr": 241,
+      "candidate": 235
+    },
+    {
+      "family": "code",
+      "iqr": 237,
+      "candidate": 236
+    },
+    {
+      "family": "zh",
+      "iqr": 237,
+      "candidate": 236
+    },
+    {
+      "family": "math",
+      "iqr": 242,
+      "candidate": 250
+    },
+    {
+      "family": "en",
+      "iqr": 230,
+      "candidate": 234
+    },
+    {
+      "family": "code",
+      "iqr": 219,
+      "candidate": 212
+    },
+    {
+      "family": "zh",
+      "iqr": 242,
+      "candidate": 241
+    },
+    {
+      "family": "math",
+      "iqr": 245,
+      "candidate": 244
+    },
+    {
+      "family": "en",
+      "iqr": 242,
+      "candidate": 240
+    },
+    {
+      "family": "code",
+      "iqr": 237,
+      "candidate": 236
+    },
+    {
+      "family": "zh",
+      "iqr": 236,
+      "candidate": 236
+    },
+    {
+      "family": "math",
+      "iqr": 238,
+      "candidate": 244
+    },
+    {
+      "family": "en",
+      "iqr": 240,
+      "candidate": 241
+    },
+    {
+      "family": "code",
+      "iqr": 248,
+      "candidate": 243
+    },
+    {
+      "family": "zh",
+      "iqr": 233,
+      "candidate": 234
+    },
+    {
+      "family": "math",
+      "iqr": 245,
+      "candidate": 246
+    },
+    {
+      "family": "en",
+      "iqr": 222,
+      "candidate": 221
+    },
+    {
+      "family": "code",
+      "iqr": 217,
+      "candidate": 216
+    },
+    {
+      "family": "zh",
+      "iqr": 229,
+      "candidate": 232
+    },
+    {
+      "family": "math",
+      "iqr": 238,
+      "candidate": 238
+    },
+    {
+      "family": "en",
+      "iqr": 229,
+      "candidate": 232
+    },
+    {
+      "family": "code",
+      "iqr": 238,
+      "candidate": 234
+    },
+    {
+      "family": "zh",
+      "iqr": 239,
+      "candidate": 239
+    },
+    {
+      "family": "math",
+      "iqr": 244,
+      "candidate": 246
+    },
+    {
+      "family": "en",
+      "iqr": 235,
+      "candidate": 231
+    },
+    {
+      "family": "code",
+      "iqr": 241,
+      "candidate": 247
+    },
+    {
+      "family": "zh",
+      "iqr": 230,
+      "candidate": 234
+    },
+    {
+      "family": "math",
+      "iqr": 242,
+      "candidate": 241
+    },
+    {
+      "family": "en",
+      "iqr": 241,
+      "candidate": 232
+    },
+    {
+      "family": "code",
+      "iqr": 232,
+      "candidate": 227
+    },
+    {
+      "family": "zh",
+      "iqr": 238,
+      "candidate": 235
+    },
+    {
+      "family": "math",
+      "iqr": 245,
+      "candidate": 243
+    },
+    {
+      "family": "en",
+      "iqr": 231,
+      "candidate": 227
+    },
+    {
+      "family": "code",
+      "iqr": 240,
+      "candidate": 238
+    },
+    {
+      "family": "zh",
+      "iqr": 236,
+      "candidate": 231
+    },
+    {
+      "family": "math",
+      "iqr": 239,
+      "candidate": 242
+    },
+    {
+      "family": "en",
+      "iqr": 233,
+      "candidate": 238
+    },
+    {
+      "family": "code",
+      "iqr": 227,
+      "candidate": 225
+    },
+    {
+      "family": "zh",
+      "iqr": 235,
+      "candidate": 239
+    },
+    {
+      "family": "math",
+      "iqr": 242,
+      "candidate": 240
+    },
+    {
+      "family": "en",
+      "iqr": 237,
+      "candidate": 240
+    },
+    {
+      "family": "code",
+      "iqr": 247,
+      "candidate": 248
+    },
+    {
+      "family": "zh",
+      "iqr": 233,
+      "candidate": 234
+    },
+    {
+      "family": "math",
+      "iqr": 239,
+      "candidate": 245
+    },
+    {
+      "family": "en",
+      "iqr": 247,
+      "candidate": 243
+    },
+    {
+      "family": "code",
+      "iqr": 247,
+      "candidate": 243
+    },
+    {
+      "family": "zh",
+      "iqr": 232,
+      "candidate": 234
+    },
+    {
+      "family": "math",
+      "iqr": 241,
+      "candidate": 238
+    },
+    {
+      "family": "en",
+      "iqr": 221,
+      "candidate": 222
+    },
+    {
+      "family": "code",
+      "iqr": 233,
+      "candidate": 238
+    },
+    {
+      "family": "zh",
+      "iqr": 231,
+      "candidate": 233
+    },
+    {
+      "family": "math",
+      "iqr": 237,
+      "candidate": 238
+    },
+    {
+      "family": "en",
+      "iqr": 233,
+      "candidate": 235
+    },
+    {
+      "family": "code",
+      "iqr": 235,
+      "candidate": 235
+    },
+    {
+      "family": "zh",
+      "iqr": 238,
+      "candidate": 234
+    },
+    {
+      "family": "math",
+      "iqr": 248,
+      "candidate": 248
+    },
+    {
+      "family": "en",
+      "iqr": 224,
+      "candidate": 232
+    },
+    {
+      "family": "code",
+      "iqr": 251,
+      "candidate": 248
+    },
+    {
+      "family": "zh",
+      "iqr": 237,
+      "candidate": 236
+    },
+    {
+      "family": "math",
+      "iqr": 238,
+      "candidate": 244
+    },
+    {
+      "family": "en",
+      "iqr": 234,
+      "candidate": 230
+    },
+    {
+      "family": "code",
+      "iqr": 242,
+      "candidate": 236
+    },
+    {
+      "family": "zh",
+      "iqr": 228,
+      "candidate": 232
+    },
+    {
+      "family": "math",
+      "iqr": 244,
+      "candidate": 246
+    },
+    {
+      "family": "en",
+      "iqr": 238,
+      "candidate": 240
+    },
+    {
+      "family": "code",
+      "iqr": 244,
+      "candidate": 248
+    },
+    {
+      "family": "zh",
+      "iqr": 234,
+      "candidate": 229
+    },
+    {
+      "family": "math",
+      "iqr": 240,
+      "candidate": 232
+    },
+    {
+      "family": "en",
+      "iqr": 231,
+      "candidate": 226
+    },
+    {
+      "family": "code",
+      "iqr": 237,
+      "candidate": 236
+    },
+    {
+      "family": "zh",
+      "iqr": 232,
+      "candidate": 236
+    },
+    {
+      "family": "math",
+      "iqr": 245,
+      "candidate": 245
+    },
+    {
+      "family": "en",
+      "iqr": 225,
+      "candidate": 230
+    },
+    {
+      "family": "code",
+      "iqr": 228,
+      "candidate": 226
+    },
+    {
+      "family": "zh",
+      "iqr": 228,
+      "candidate": 224
+    },
+    {
+      "family": "math",
+      "iqr": 238,
+      "candidate": 239
+    },
+    {
+      "family": "en",
+      "iqr": 242,
+      "candidate": 241
+    },
+    {
+      "family": "code",
+      "iqr": 238,
+      "candidate": 245
+    },
+    {
+      "family": "zh",
+      "iqr": 233,
+      "candidate": 230
+    },
+    {
+      "family": "math",
+      "iqr": 241,
+      "candidate": 243
+    },
+    {
+      "family": "en",
+      "iqr": 234,
+      "candidate": 242
+    },
+    {
+      "family": "code",
+      "iqr": 233,
+      "candidate": 237
+    },
+    {
+      "family": "zh",
+      "iqr": 229,
+      "candidate": 235
+    },
+    {
+      "family": "math",
+      "iqr": 239,
+      "candidate": 241
+    },
+    {
+      "family": "en",
+      "iqr": 226,
+      "candidate": 232
+    },
+    {
+      "family": "code",
+      "iqr": 245,
+      "candidate": 244
+    },
+    {
+      "family": "zh",
+      "iqr": 232,
+      "candidate": 235
+    },
+    {
+      "family": "math",
+      "iqr": 242,
+      "candidate": 243
+    },
+    {
+      "family": "en",
+      "iqr": 229,
+      "candidate": 227
+    },
+    {
+      "family": "code",
+      "iqr": 235,
+      "candidate": 239
+    }
+  ]
+}
