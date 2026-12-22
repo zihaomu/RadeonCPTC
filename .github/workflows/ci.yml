@@ -9,7 +9,7 @@ jobs:
       matrix:
         openmp: ['ON', 'OFF']
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5, Node 24
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRCPTC_OPENMP=${{ matrix.openmp }}
       - run: cmake --build build --parallel 2
       - run: ctest --test-dir build --output-on-failure
