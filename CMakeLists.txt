@@ -26,6 +26,7 @@ if(BUILD_TESTING)
   set_tests_properties(codec PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=4")
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
   add_test(NAME cli COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.py $<TARGET_FILE:rcptc>)
+  add_test(NAME adapter COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/adapter.py $<TARGET_FILE:rcptc>)
   set_tests_properties(cli PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=4")
 endif()
 

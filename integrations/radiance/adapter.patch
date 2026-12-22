@@ -1,0 +1,331 @@
+--- a/arch/common/rad_block_moe_q.h
++++ b/arch/common/rad_block_moe_q.h
+@@ -812,6 +812,10 @@
+     if (ggml_type_of(e)) return 13;
+     if (rad_enc_is(&e, "plain") && e.n_planes == 1 && e.plane[0].dtype == RAD_BF16) return 3;
+     /* The computed trellis under one f32 scale a row, rotated (IQR-V4's feed-forward form). */
++    if (rad_enc_is(&e, "cptc16q5"))
++        return std::strcmp(e.transform, "fwht128") == 0 && e.n_planes == 5 &&
++               rad_enc_plane(&e, "trellis.cptc") && rad_enc_plane(&e, "trellis") &&
++               rad_enc_plane(&e, "scale") && rad_enc_plane(&e,"scale.col") && e.plane[0].dtype==RAD_U4 ? 11 : RAD_E_DTYPE;
+     if (rad_enc_is(&e, "trellis"))
+         return std::strcmp(e.transform, "fwht128") == 0 && linear_w8h_mad(e) &&
+                linear_w8h_rowf(e) ? 11 : RAD_E_DTYPE;
+@@ -870,6 +874,8 @@
+      * the stored one. One source of truth: kMoeFmts is what fmt_from_config reads, so a hand-listed
+      * second copy of these fields here can only drift from it. */
+     const MoeFmtSpec& s = kMoeFmts[f];
++    if (f == 11 && rad_enc_is(&fe, "cptc16q5"))
++        return { fe.plane[0].dtype, "codes,trellis,trellis.cptc", s.sdt, s.sgk, s.splanes };
+     return { s.cdt ? s.cdt : fe.plane[0].dtype, s.cplanes, s.sdt, s.sgk, s.splanes };
+ }
+ 
+--- a/kernelcommon/rad_iqr_layout.h
++++ b/kernelcommon/rad_iqr_layout.h
+@@ -95,6 +95,20 @@
+     if (!enc || std::strncmp(enc->transform, tr, RAD_ENC_STR) != 0) return false;
+     const RadEncPlane& cp = enc->plane[0];
+     if (std::strncmp(cp.role, "codes", RAD_ENC_STR) != 0) return false;
++    if (rad_enc_is(enc, "cptc16q5")) {
++        const auto* tp=rad_enc_plane(enc,"trellis");
++        const auto* mp=rad_enc_plane(enc,"trellis.cptc");
++        uint32_t sc=0;
++        if (!tp || !mp || cp.dtype!=RAD_U4 || cp.block[0]!=1 || cp.block[1]!=1 ||
++            !scale_form(enc,4,&sc) || sc!=kRowF32 || enc->n_planes!=5 ||
++            tp->kind!=RAD_PLANE_TABLE || tp->dtype!=RAD_I8 || tp->extent[0]!=63 ||
++            tp->extent[1]!=1 || tp->block[0]!=128 || tp->block[1]>1 ||
++            mp->kind!=RAD_PLANE_TABLE || mp->dtype!=RAD_U32 ||
++            mp->extent[0]!=2 || mp->extent[1]!=1 || std::strcmp(tr,"fwht128")) return false;
++        f->kind=kTrellisMad; f->bits=4; f->L=16; f->lrun=7; f->lrb=0; f->scale=sc;
++        *entries=63;
++        return true;
++    }
+     if (rad_enc_is(enc, "trellis")) {
+         const RadEncPlane* tp = rad_enc_plane(enc, "trellis");
+         /* tcq_code=mad: A and B beside the table, the values computed where they are read */
+@@ -170,6 +184,7 @@
+ 
+ /* tcq_code=mad's value of state `st`: bytesum((st * A + B) mod 2^32 & 0x3F3F3F3F) - 126, the
+  * product from the low 24 bits of each factor (libquant's grid_tcq_mad_values). */
++static constexpr int8_t cptc_table[63]={-127,-109,-98,-90,-84,-78,-74,-69,-65,-61,-58,-55,-51,-48,-45,-43,-40,-37,-34,-32,-29,-27,-24,-21,-19,-16,-14,-11,-8,-6,-3,0,3,6,8,11,14,16,19,21,24,27,29,32,34,37,40,43,45,48,51,55,58,61,65,69,74,78,84,90,98,109,127};
+ inline int mad_value(uint32_t st, uint32_t a, uint32_t b) {
+     const uint32_t h = ((st & 0xFFFFFFu) * (a & 0xFFFFFFu) + b) & 0x3F3F3F3Fu;
+     return (int)((h & 0xFFu) + ((h >> 8) & 0xFFu) + ((h >> 16) & 0xFFu) + (h >> 24)) - 126;
+@@ -209,7 +224,7 @@
+         if (!std::strncmp(r, "codes", RAD_ENC_STR)) o->codes = &pl[i];
+         else if (!std::strncmp(r, "scale", RAD_ENC_STR)) o->scale = &pl[i];
+         else if (!std::strncmp(r, "scale.1", RAD_ENC_STR)) o->scale2 = &pl[i];
+-        else if (!std::strncmp(r, "trellis.mad", RAD_ENC_STR)) o->mad = &pl[i];
++        else if (!std::strncmp(r, "trellis.mad", RAD_ENC_STR) || !std::strncmp(r, "trellis.cptc", RAD_ENC_STR)) o->mad = &pl[i];
+         else if (!std::strncmp(r, "scale.col", RAD_ENC_STR)) o->colf = &pl[i];
+         else if (!std::strncmp(r, "zero", RAD_ENC_STR) || !std::strncmp(r, "table", RAD_ENC_STR) ||
+                  !std::strncmp(r, "grid", RAD_ENC_STR) || !std::strncmp(r, "trellis", RAD_ENC_STR))
+@@ -342,6 +357,32 @@
+         for (; n > 0; n -= 8, acc >>= 8) *p++ = (uint8_t)acc;
+     }
+ };
++
++// Leave the 1 KiB unit intact. Group the first 8 symbols of each of the four
++// columns in a single 16-byte vector, then the last 8 in a second plane. A
++// continuation requires just one coalesced 16-byte load from the preceding tile.
++inline uint32_t cptc_reverse(uint32_t v) {
++    v = ((v >> 1) & 0x55555555u) | ((v & 0x55555555u) << 1);
++    v = ((v >> 2) & 0x33333333u) | ((v & 0x33333333u) << 2);
++    v = ((v >> 4) & 0x0f0f0f0fu) | ((v & 0x0f0f0f0fu) << 4);
++    return __builtin_bswap32(v);
++}
++inline void cptc_arrange(uint8_t* tile, long long nkb) {
++    for (long long i = 0; i < nkb; ++i) {
++        uint32_t in[256], out[256];
++        std::memcpy(in, tile + i*1024, sizeof in);
++        for (unsigned j = 0; j < 256; ++j)
++            out[(j&1)*128 + j/2] = cptc_reverse(in[j]);
++        std::memcpy(tile + i*1024, out, sizeof out);
++    }
++}
++inline unsigned cptc_read_code(const uint8_t* data, long long bit) {
++    const long long j = bit / 32;
++    const long long src = (j & ~255ll) + (j&1)*128 + (j&255)/2;
++    uint32_t v;
++    std::memcpy(&v, data + 4*src, 4);
++    return (cptc_reverse(v) >> (bit & 31)) & 15u;
++}
+ 
+ /* Visits each code of the weight with its row-major position (row r, code column c in the codes
+  * plane) and its bit in the stored codes plane: the one definition of halo_iqr.h's order, walked
+@@ -429,6 +470,8 @@
+ #else
+                 iqr_trellis_tile(rows, rb, B, g.nkb, d + rt * g.nkb * ub);
+ #endif
++                if (f.kind == kTrellisMad && entries == 63)
++                    cptc_arrange(d + rt * g.nkb * ub, g.nkb);
+                 continue;
+             }
+             for (long long kb = 0; kb < g.nkb; ++kb) {
+@@ -473,6 +516,12 @@
+              * stored table must be that code. */
+             if (!v.mad || !v.mad->data) return RAD_E_SHAPE;
+             const uint32_t a = ((const uint32_t*)v.mad->data)[0], b = ((const uint32_t*)v.mad->data)[1];
++            if (n==63) {
++                if (a!=0x43505443u || b!=0x9282a981u || std::memcmp(t,cptc_table,63)) return RAD_E_FORMAT;
++                std::memcpy(aux,v.mad->data,8);
++                return RAD_OK;
++            }
++            if (a==0x43505443u && b==0x9282a981u) return RAD_E_FORMAT;
+             for (long long st = 0; st < n; ++st)
+                 if (mad_value((uint32_t)st, a, b) != t[st]) return RAD_E_FORMAT;
+             std::memcpy(aux, v.mad->data, 8);
+@@ -497,7 +546,9 @@
+     par_for(g.N / 16, tiles_a_thread(f, g.K), [&](long long lo, long long hi) {
+         for (long long rt = lo; rt < hi; ++rt)
+             walk_tile(f, g.K, rt, [&](long long r, long long c, long long bit) {
+-                put_bits((uint8_t*)v.codes->data + r * rb, c * B, get_bits(s, bit, B), B);
++                const unsigned code = f.kind == kTrellisMad && entries == 63
++                    ? cptc_read_code(s, bit) : get_bits(s, bit, B);
++                put_bits((uint8_t*)v.codes->data + r * rb, c * B, code, B);
+             });
+     });
+     const uint8_t* aux = s + aux_off(f, g.N, g.K);
+@@ -507,6 +558,12 @@
+             /* The table back from the constants the layout kept. */
+             uint32_t ab[2];
+             std::memcpy(ab, aux, 8);
++            if (n==63) {
++                if (ab[0]!=0x43505443u || ab[1]!=0x9282a981u || !v.mad || !v.mad->data) return RAD_E_FORMAT;
++                std::memcpy(v.aux->data,cptc_table,63);
++                std::memcpy(v.mad->data,aux,8);
++                return RAD_OK;
++            }
+             for (long long st = 0; st < n; ++st)
+                 ((int8_t*)v.aux->data)[st] = (int8_t)mad_value((uint32_t)st, ab[0], ab[1]);
+             if (v.mad && v.mad->data) std::memcpy(v.mad->data, aux, 8);
+@@ -652,13 +709,13 @@
+         int64_t entries = 0;
+         const int rc = weight_view(p, n_p, enc, sel, pl, n, &g, &f, &entries, &v);
+         if (rc != RAD_OK) return rc;
+-        lfill(out, RAD_IQR_TAG_PFX ".iqr.w", RAD_IQR_SYM(DT_IQR_W) | word(f), g.N, g.K, weight_bytes(f, g.N, g.K));
++        lfill(out, RAD_IQR_TAG_PFX ".iqr.w", RAD_IQR_SYM(DT_IQR_W) | word(f) | (rad_enc_is(enc,"cptc16q5") ? 1u<<27 : 0u), g.N, g.K, weight_bytes(f, g.N, g.K));
+         return RAD_OK;
+     }
+     if (operand == IL_BSCALE) {
+         const int rc = scale_view(p, n_p, enc, sel, pl, n, &g, &f, &v);
+         if (rc != RAD_OK) return rc;
+-        lfill(out, RAD_IQR_TAG_PFX ".iqr.s", RAD_IQR_SYM(DT_IQR_S) | word(f), g.N, g.nkb, scale_bytes(f, g.N, g.K));
++        lfill(out, RAD_IQR_TAG_PFX ".iqr.s", RAD_IQR_SYM(DT_IQR_S) | word(f) | (rad_enc_is(enc,"cptc16q5") ? 1u<<27 : 0u), g.N, g.nkb, scale_bytes(f, g.N, g.K));
+         return RAD_OK;
+     }
+     return RAD_E_UNSUPPORTED;
+--- a/libquant/lq_registry.cpp
++++ b/libquant/lq_registry.cpp
+@@ -112,6 +112,19 @@
+  * groups are runs of that order, and the reader gets the permutation ("perm", a t.perm table of one
+  * i32 per column) to undo it. It cannot combine with the grid's rotation, since an encoding carries
+  * one transform. */
++static constexpr int8_t cptc_table[63]={-127,-109,-98,-90,-84,-78,-74,-69,-65,-61,-58,-55,-51,-48,-45,-43,-40,-37,-34,-32,-29,-27,-24,-21,-19,-16,-14,-11,-8,-6,-3,0,3,6,8,11,14,16,19,21,24,27,29,32,34,37,40,43,45,48,51,55,58,61,65,69,74,78,84,90,98,109,127};
++static constexpr uint32_t cptc_tag[2]={0x43505443u,0x9282a981u};
++static inline int8_t cptc_at(unsigned i) {
++    unsigned q=0;
++    for(unsigned b=0;b<16;++b) q|=((i>>b)&1u)<<(15-b);
++    return cptc_table[(((0x9282u*q)&65535u)>>11)+(((0xa981u*q)&65535u)>>11)];
++}
++static bool cptc_form(const Grid& g) {
++    if(g.tcq_mad || g.tcq_L!=16 || g.tcq_k!=4 || !g.row_scaled() ||
++       g.tcq_rows!=128 || g.tcq_rb || g.fwht!=128 || g.tcq_lut.size()!=65536)return false;
++    for(unsigned s=0;s<65536;s++) if(g.tcq_lut[s]!=cptc_at(s))return false;
++    return true;
++}
+ int gptq_encoding(const RadParam* o, int n_o, const RadQuantWeight* w, RadEncoding* out) {
+     if (declines(w)) return RAD_E_UNSUPPORTED;
+     Grid g;
+@@ -121,6 +134,15 @@
+         return refuse(w, "tcq_code=mad16's values are wider than int8, and no reader decodes them "
+                          "yet (the 16-bit path): quantise it with gptqsim");
+     *out = grid_encoding(g);
++    if (cptc_form(g)) {
++        if(out->n_planes!=4 || !rad_enc_plane(out,"scale.col"))return RAD_E_SHAPE;
++        rad_enc_copy_str(out->scheme,"cptc16q5");
++        out->plane[2].extent[0]=63;
++        out->plane[4]=out->plane[3];
++        out->n_planes=3;
++        if(rad_enc_add_table(out,"trellis.cptc",RAD_U32,2,1)!=3)return RAD_E_SHAPE;
++        out->n_planes=5;
++    }
+     if (rad_param_geti(o, n_o, "act_order", 0)) {
+         if (g.fwht) return refuse(w, "act_order=1 and transform= are two transforms, and an "
+                                      "encoding carries one");
+@@ -144,6 +166,18 @@
+ /* gptq's one scheme the core does not decode: a trellis grid's. */
+ int gptq_decode(const RadEncoding* e, const RadQuantWeight* w, const void* const* planes,
+                 int64_t row0, int64_t rows, float* out) {
++    if(rad_enc_is(e,"cptc16q5")){
++        if(!w || !planes || e->n_planes!=5 || e->plane[2].extent[0]!=63 ||
++            std::memcmp(planes[2],cptc_table,63) || std::memcmp(planes[3],cptc_tag,8))return RAD_E_FORMAT;
++        RadEncoding plain=*e;
++        rad_enc_copy_str(plain.scheme,"trellis");
++        plain.plane[2].extent[0]=65536;
++        plain.plane[3]=plain.plane[4];plain.n_planes=4;
++        std::vector<int8_t> all(65536);
++        for(unsigned i=0;i<65536;i++)all[i]=cptc_at(i);
++        const void* p[]={planes[0],planes[1],all.data(),planes[4]};
++        return grid_tcq_decode(&plain,w->rows,w->cols,p,row0,rows,out);
++    }
+     if (!rad_enc_is(e, "trellis")) return RAD_E_UNSUPPORTED;
+     if (!w || w->rows <= 0 || w->cols <= 0) return RAD_E_SHAPE;
+     return grid_tcq_decode(e, w->rows, w->cols, planes, row0, rows, out);
+@@ -200,6 +234,15 @@
+     /* Scales come first, from the weight as it stands, and stay fixed through the loop -- or with
+      * dyn=1 each group's is chosen again as the loop reaches it (gptq_quantise). */
+     Scales sc = grid_scales(g, src, N, K, imp);
++    std::vector<int8_t> full;
++    void* temporary[4]={};
++    if(planes && cptc_form(g)){
++        std::memcpy(planes[2],cptc_table,63);
++        std::memcpy(planes[3],cptc_tag,8);
++        full.resize(65536);
++        temporary[0]=planes[0];temporary[1]=planes[1];temporary[2]=full.data();temporary[3]=planes[4];
++        planes=temporary;
++    }
+     const Planes p = planes ? grid_planes(g, K, planes) : Planes{};
+     const bool dyn = rad_param_geti(o, n_o, "dyn", 0) != 0;
+     if (dyn && !gptq_dynamic_ok(g, sc))
+--- a/libr4d/CMakeLists.txt
++++ b/libr4d/CMakeLists.txt
+@@ -183,6 +183,7 @@
+   "r4d_gemm_iqr_p2|"
+   "r4d_gemm_iqr_p3|"
+   "r4d_moe_iqr|"
++  "r4d_cptc|"
+   "r4d_moe_mxfp4|"
+   "r4d_logits_vocab|"
+   "r4d_quant_act_fp8|"
+--- a/libr4d/r4d_moe_iqr.hip
++++ b/libr4d/r4d_moe_iqr.hip
+@@ -38,6 +38,7 @@
+ 
+ #include "r4d.h"
+ #include "r4d_args.h"
++#include "r4d_cptc_args.h"
+ #include "r4d_chain.h"
+ #include "r4d_emit.h"
+ #include "r4d_fp8_wmma.h"
+@@ -86,12 +87,7 @@
+ /* One class of experts (r4d_moe.hip's MoeCls): expert e is entry e >> cshift of class
+  * e & (2^cshift - 1), each entry the expert's weight buffer and scale buffer in r4d_iqr.h's
+  * layout; `n` its rows and `k` its K on this rank. */
+-struct IqrCls {
+-    const void* const* w;
+-    const void* const* s;
+-    uint32_t n, k;
+-    uint32_t fc, pad_;   /* its rows a part: n / parts */
+-};
++using r4d_cptc::IqrCls;
+ 
+ /* Routed slot f's token, f / top_k, by the launch's reciprocal `inv_k` (0: top_k is 1): the high
+  * half of f * (2^32 / top_k + 1) is the quotient for every f below 2^32 / top_k, and a slot index
+@@ -850,20 +846,7 @@
+     return L == 16u && bits >= 3u && bits <= 6u;
+ }
+ 
+-struct Launch {
+-    const int8_t* x;
+-    const float* xs;
+-    IqrCls c[4];
+-    const int32_t *sorted, *off;
+-    uint16_t* y;
+-    uint32_t* map;
+-    uint32_t T, N, n_expert, inv_k, x_ld, xs_ld, y_ld, mode, run_tiles, inv_ft;
+-    uint32_t gx, nkb, pack_tiles;
+-    bool packed;   /* the map is the packed one, at pack_tiles token tiles a block */
+-    bool dec_map;  /* compact 16-row run map inside the decode band (c=4/c=8) */
+-    bool chain;    /* the chained form (r4d_chain.h) */
+-    bool dot_wide; /* deterministic: the one-token accumulation at every decode length */
+-};
++using r4d_cptc::Launch;
+ 
+ /* The packed map's entry bound: an expert one entry per 128 rows begun and one for its dot
+  * remainder, and the dropped slots' tail. */
+@@ -1147,6 +1130,17 @@
+     if (g.gx <= 65535u && !band)
+         g.mode |= 32u;
+ 
++    if (word_ & (1u << 27)) {
++        constexpr Form expected{kTrellisMad,4,0,16,0,kRowF32,7};
++        if (word_ != (word(expected) | (1u<<27)) || ncls != 2 ||
++            !a_sorted || parts != 1 || a_group != 128 || n_expert > 256 ||
++            Kc[0] != 256 || Kc[1] != 256 || Nc[0] != 2048 || Nc[1] != 2048)
++            return R4D_NO(RAD_E_UNSUPPORTED);
++        const int status = r4d_cptc::launch(g, stream);
++        if (status != RAD_OK) return status;
++        R4D_MOEIQR_CHK();
++        return RAD_OK;
++    }
+     int rc = R4D_NO(RAD_E_DTYPE);
+ #define R4D_MOEIQR_CASE(b_, l_)                                                                   \
+     if (fm.bits == b_ && fm.L == l_)                                                              \
+--- /dev/null
++++ b/libr4d/r4d_cptc_args.h
+@@ -0,0 +1,24 @@
++#pragma once
++namespace r4d_cptc {
++struct IqrCls {
++    const void* const* w;
++    const void* const* s;
++    uint32_t n, k;
++    uint32_t fc, pad_;   /* its rows a part: n / parts */
++};
++struct Launch {
++    const int8_t* x;
++    const float* xs;
++    IqrCls c[4];
++    const int32_t *sorted, *off;
++    uint16_t* y;
++    uint32_t* map;
++    uint32_t T, N, n_expert, inv_k, x_ld, xs_ld, y_ld, mode, run_tiles, inv_ft;
++    uint32_t gx, nkb, pack_tiles;
++    bool packed;   /* the map is the packed one, at pack_tiles token tiles a block */
++    bool dec_map;  /* compact 16-row run map inside the decode band (c=4/c=8) */
++    bool chain;    /* the chained form (r4d_chain.h) */
++    bool dot_wide; /* deterministic: the one-token accumulation at every decode length */
++};
++int launch(const Launch&, RadStream);
++}

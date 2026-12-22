@@ -62,3 +62,7 @@ python3 integrations/radiance/export_expert.py "$CPTC_MODEL" down.rcptc --layer 
 build-hip/rcptc-linear down.rcptc x.f32 rank0.bf16 --fwht128
 python3 tests/linear.py build-hip down.rcptc  # requires NumPy
 ```
+
+## Hosted Qwen4 inference
+
+[Build, convert and serve Qwen4 on two R9700s](integrations/radiance/README.md). The adapter replaces 10,230 routed MoE Down weights. Radiance supplies the other model operations, TP2, MTP3, i4r KV and HTTP server. A separate full-model runtime remains on the roadmap.

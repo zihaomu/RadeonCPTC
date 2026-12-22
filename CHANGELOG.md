@@ -15,3 +15,7 @@ Added a gfx1201 HIP C ABI with reusable routing plans, fused CPTC4 decode, dot4 
 ## 2026-12-22 · Standalone inference CLI
 
 Extracted both TP2 shards of Qwen4 block 0 expert 0 from the calibrated CPTC model. With synthetic activations at M=1,2,17,33,257 the native BF16 output had 0.165–0.228% relative L2 error against FP64 multiplication of the same quantized operands. This measures kernel arithmetic and output rounding only. It does not measure model quality against BF16 weights.
+
+## 2026-12-22 · Pinned Qwen4 adapter
+
+Added isolated stock/native builds, compact encoding validation, layout conversion, shared kernel dispatch and TP2 serving configuration. The calibrated recipe passed the 22,149-weight plan. Three actual BF16 expert re-encodes matched the archived candidate's code and scale bytes. The full evaluation uses that existing checkpoint.
