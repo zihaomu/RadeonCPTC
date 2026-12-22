@@ -83,3 +83,26 @@ python3 benchmarks/checkpoint_diff.py "$FRESH" --reference out/b.json --save out
 ```
 
 The audit first runs the deep directory and codebook checks. It hashes the logical bytes of each plane separately, so a changed offset or padding does not count as a changed weight. Payload identity and encoding descriptor identity are separate tests. File bits per element include metadata and alignment. The denominator is the sum of logical RAD tensor sizes including the draft and n-gram table. It can differ from the model name's nominal parameter count. See the [validation plan](../docs/plans/full-checkpoint-validation.md).
+
+## Paired quality
+
+Use Python 3.11+, PyYAML, NumPy and CPU PyTorch for the holdout calculation. Keep the scored material and prompts outside the source tree. All three paths must use identical target positions. The teacher directory holds `teacher.f32` (row-major full-vocabulary BF16 model log probabilities stored in FP32), `teacher.json` (ordered document names, positions, vocab, size and token hash) and the 32-document `corpus.jsonl`. A and B below refer to the existing IQR and assembled-model records. Keep an independent output path per run. Capturing C requires two allocated GPUs.
+
+```bash
+python3 benchmarks/teacher.py record "$PREFIX" "$FRESH" "$TEACHER/corpus.jsonl" out/record-C
+python3 benchmarks/teacher.py score "$TEACHER" "$RECORD_A" out/record-C \
+  --assembled "$RECORD_B" >out/holdout.json
+```
+
+The evaluator restores the 16 highest FP32 log probabilities over the FP16 tail and normalizes the full row. It rejects token hash, document, shape and score-offset mismatches. Each interval uses 5,000 paired resamples of documents stratified by family. Candidate KL is divided by control KL. Top-1 and NLL use candidate minus control.
+
+For GSM8K, point `DATA` to the local directory with the original train and test JSONL files. The script verifies both files and the five-shot prefix by digest. Run the commands below on separately allocated pairs, or sequentially on the same pair. Each server handles one request at a time. The scorer accepts one or more JSONL files per arm and rejects duplicated or missing question IDs. The strict score requires the first answer after `#### ` to match and the model to stop naturally. Only the test question and five training demonstrations are included in each prompt.
+
+```bash
+python3 benchmarks/gsm8k.py "$DATA" run "$PREFIX" "$FRESH" out/gsm-c0 --part 0 --parts 2
+python3 benchmarks/gsm8k.py "$DATA" run "$PREFIX" "$FRESH" out/gsm-c1 --part 1 --parts 2
+python3 benchmarks/gsm8k.py "$DATA" score --iqr "$GSM_A" --assembled "$GSM_B" \
+  --candidate out/gsm-c{0,1}/responses.jsonl >out/gsm.json
+```
+
+Without the two part arguments, a single invocation covers the entire split. Include the matching program digest, model SHA-256 and hardware in the report. The JSONL contains model output and should stay private.
