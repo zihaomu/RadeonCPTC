@@ -164,6 +164,15 @@ def main(args):
             assert all(name not in maps for name in ("libr4d.so","qwen4exp_fp8.so","libquant.so"))
             print(json.dumps(dict(stage="startup",seconds=time.monotonic()-start)),flush=True)
             exercise(url,args)
+            if args.traffic_log:
+                import traffic
+                body = dict(model="qwen4",prompt="The capital of France is",
+                            max_tokens=32,temperature=0,seed=0,return_token_ids=True)
+                reference = api(url,"/v1/completions",body)["choices"][0]["token_ids"]
+                traffic.exercise(url,args.traffic_log,args.bursts)
+                after = api(url,"/v1/completions",body)["choices"][0]["token_ids"]
+                assert reference and after==reference
+                print(json.dumps(dict(stage="post_traffic",replay=True)),flush=True)
         finally:
             proc.terminate()
             try:
@@ -185,4 +194,6 @@ if __name__ == "__main__":
     p.add_argument("--kv",default="i4r")
     p.add_argument("--rounds",type=int,default=0,
                    help="also run this many requests per client with mixed output limits")
+    p.add_argument("--traffic-log",type=Path,help="run scheduled SSE bursts and write a new trace")
+    p.add_argument("--bursts",type=int,default=8)
     main(p.parse_args())
