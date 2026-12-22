@@ -4,7 +4,6 @@ from pathlib import Path
 import json
 
 from run_mtp import save, request, digest
-from serve import server
 
 PROMPTS = ["The capital of France is","中国的首都是","def fibonacci(n):\n",
            "A square has sides of length seven. Its area is"]
@@ -38,6 +37,7 @@ def diff(a,b):
 
 
 def main(args):
+    from serve import server
     result = {}
     for name,build in [("builtin",args.prefix),("host",args.host)]:
         for depth in (0,3):

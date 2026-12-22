@@ -8,10 +8,26 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
 from summarize import LENGTHS, cases, compare, interval
 from kernel_summary import summary
+import depth_probe
 from acceptance import quality_checks, speed
 
 
 class ReportTest(unittest.TestCase):
+    def test_depth_margins(self):
+        def row(i):
+            return dict(id=i, logprob=-0.4, top_logprobs=[
+                dict(id=i, logprob=-0.4), dict(id=3-i, logprob=-0.5)])
+        a = ([1,1], [row(1),row(1)], 0)
+        b = ([1,2], [row(1),row(2)], 6)
+        report = depth_probe.compare(a,b)
+        self.assertEqual(report["first_difference"],1)
+        self.assertAlmostEqual(report["mtp3"]["margin"]["chosen_minus_other"],0.1)
+        for invalid in ((b[0],a[1],6),(b[0],b[1],0),([1],[row(1)],6)):
+            self.assertNotIn("margin",depth_probe.compare(a,invalid)["mtp0"])
+        self.assertIsNone(depth_probe.margin(row(1),9)["chosen_minus_other"])
+        with self.assertRaises(ValueError):
+            depth_probe.margin(dict(row(1),logprob=-0.8),2)
+
     def test_windows(self):
         self.assertEqual(LENGTHS["windows"],(8192,131072,1048256))
         observed = cases("windows",1) + cases("windows",2)

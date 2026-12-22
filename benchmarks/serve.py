@@ -15,7 +15,8 @@ CONFIG = Path(__file__).resolve().parents[1] / "integrations/radiance/qwen4.yaml
 
 
 @contextmanager
-def server(folder, build, model, *, context=1048576, depth=3, kv='i4r', deterministic=False):
+def server(folder, build, model, *, context=1048576, depth=3, kv='i4r', deterministic=False,
+           wire='wht6'):
     cfg = yaml.safe_load(CONFIG.read_text())
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -25,7 +26,8 @@ def server(folder, build, model, *, context=1048576, depth=3, kv='i4r', determin
         home = build / "radiance_home"
     cfg["server"].update({"port": port, "radiance-home": str(home)})
     cfg["models"]["qwen4"].update({"model": str(model), "max-model-len": context,
-                                   "num-speculative-tokens": depth, "kv-cache-dtype": kv})
+                                   "num-speculative-tokens": depth, "kv-cache-dtype": kv,
+                                   "tp-wire": wire})
     if deterministic:
         cfg["models"]["qwen4"]["deterministic"] = True
     config = folder / "server.yaml"
