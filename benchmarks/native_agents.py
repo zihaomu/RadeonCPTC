@@ -1,6 +1,7 @@
 """Compare three 128K independent prefills to forks of one restored history."""
 import argparse
 import json
+import time
 from pathlib import Path
 from tokenizers import Tokenizer
 from native_session import prompt
@@ -27,13 +28,16 @@ def exercise(m, root, tasks):
     point = b.checkpoint(parent)
     refs = [b.fork(point, root.scope) for _ in tasks]
     b.close(parent)
+    times = []
     answers = []
     for ref, suffix in zip(refs, tasks):
+        start = time.monotonic()
         ticket, before = b.begin(ref)
         after, ids = generate(m, before, suffix)
         if not b.commit(ticket, after):
             raise RuntimeError('commit rejected')
         answers.append(ids)
+        times.append(time.monotonic()-start)
     current = [b.begin(ref)[1] for ref in refs]
     used = physical(current)
     independent = sum(physical([v]) for v in current)
@@ -51,7 +55,15 @@ def exercise(m, root, tasks):
     b.close(refs[0])
     b.close(refs[2])
     b.release(point)
-    return dict(outputs=answers, unique_bytes=used, independent_bytes=independent)
+    return dict(outputs=answers, branch_s=times, unique_bytes=used, independent_bytes=independent)
+
+
+def suffixes(tok):
+    return [tok.encode('Paris.<|im_end|>\n<|im_start|>user\n'+text+
+                        '<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n',
+                        add_special_tokens=False).ids for text in [
+        'Write a Python addition function.', 'Review this code: return x/0.',
+        'Write an assertion for add(1,2).']]
 
 
 def main():
@@ -64,11 +76,7 @@ def main():
     args = p.parse_args()
     tok = Tokenizer.from_file(args.tokenizer)
     prefix = prompt(tok, args.size)
-    tasks = [tok.encode('Paris.<|im_end|>\n<|im_start|>user\n'+text+
-                        '<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n',
-                        add_special_tokens=False).ids for text in [
-        'Write a Python addition function.', 'Review this code: return x/0.',
-        'Write an assertion for add(1,2).']]
+    tasks = suffixes(tok)
     args.directory.mkdir(parents=True, exist_ok=True)
     key = identity(args.model, args.tokenizer)
     m = Qwen4(args.model)

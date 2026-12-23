@@ -16,6 +16,7 @@ class Request:
     stop: str = ''
     queue: deque = field(default_factory=deque)
     reused: int = 0
+    consumed_output: list = field(default_factory=list)
 
 
 class Scheduler:
@@ -48,6 +49,35 @@ class Scheduler:
                 r.state = self.cache[key]
                 self.cache.move_to_end(key)
                 r.reused = len(key[1])
+            self.live[r.ref] = r
+            return r.ref
+
+    def pause(self, ref):
+        """Detach a committed cursor after its output has been drained."""
+        from .snapshot import Frame
+        with self.driver, self.lock:
+            r = self.live[ref]
+            if r.stop or r.queue or r.pending is None:
+                raise ValueError('drain the live request after a generation step')
+            cursor = Frame(r.scope, r.prompt+tuple(r.consumed_output), r.state, r.pending, r.emitted)
+            cursor.validate(self.model.kv)
+            del self.live[ref]
+            return cursor
+
+    def resume(self, scope, frame, additional):
+        """Admit a cursor from this executor or its identity-checked Store."""
+        if frame.scope!=scope:
+            raise PermissionError('different access scope')
+        if frame.pending is None or frame.stop or additional<1 or len(frame.history)+1+additional>self.window:
+            raise ValueError('invalid continuation')
+        frame.validate(self.model.kv)
+        with self.lock:
+            if len(self.live)>=self.capacity:
+                raise BufferError('request queue full')
+            self.next_id += 1
+            r = Request(self.next_id, scope, frame.history, frame.emitted+additional,
+                        state=frame.state, emitted=frame.emitted, pending=frame.pending,
+                        reused=len(frame.history))
             self.live[r.ref] = r
             return r.ref
 
@@ -114,6 +144,8 @@ class Scheduler:
                             self.cache.popitem(last=False)
                     r.state = state
                     if token is not None:
+                        if r.pending is not None:
+                            r.consumed_output.append(r.pending)
                         r.queue.append(token)
                         r.pending = token
                         r.emitted += 1

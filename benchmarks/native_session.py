@@ -5,18 +5,25 @@ import json
 import os
 from pathlib import Path
 import time
+import uuid
 import torch
 from tokenizers import Tokenizer
 from rcptc_native.model import Qwen4
 from rcptc_native.snapshot import Frame, Store, atomic, identity
 
 
-def prompt(tokenizer, n):
+# A PID alone is ambiguous across two container invocations.
+PROCESS = uuid.uuid4().hex
+
+
+def prompt(tokenizer, n, task='city'):
     def ids(text):
         return tokenizer.encode(text, add_special_tokens=False).ids
     start = ids('<|im_start|>user\nPlease read the project notes below. The launch city is Paris.\n')
     body = ids('本次测试在 AMD Radeon 上执行，处理模型状态、队列和存储。批处理系统需要兼顾长请求和短请求，测试应记录输入和输出。\n')
-    end = ids('\nThe launch city is Paris. What is the launch city? Reply with its name only.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n')
+    question = {'city': 'The launch city is Paris. What is the launch city? Reply with its name only.',
+                'code': 'Now write a Python function that returns the sum of two integers.'}[task]
+    end = ids('\n'+question+'<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n')
     if n<len(start)+len(end):
         raise ValueError('prompt too short')
     return start+(body*(n//len(body)+1))[:n-len(start)-len(end)]+end
@@ -30,11 +37,14 @@ def main():
     p.add_argument('directory', type=Path)
     p.add_argument('--size', type=int, default=131072)
     p.add_argument('--tp', type=int, default=1)
+    p.add_argument('--task', choices=('city', 'code'), default='city')
     p.add_argument('--limit', type=int, default=8)
     args = p.parse_args()
+    if args.limit<2 or args.size+args.limit>1048576:
+        p.error('invalid generation length')
     clock = time.monotonic
     start = clock()
-    tokens = prompt(Tokenizer.from_file(args.tokenizer), args.size)
+    tokens = prompt(Tokenizer.from_file(args.tokenizer), args.size, args.task)
     key = identity(args.model, args.tokenizer, args.tp)
     store = Store(args.directory/'objects', key)
     latest = args.directory/'latest'
@@ -46,7 +56,7 @@ def main():
         return step(previous, ids, **kwargs)
     m.step = measured
     ready = clock()
-    stats = dict(pid=os.getpid(), action=args.action, size=len(tokens),
+    stats = dict(pid=os.getpid(), process=PROCESS, action=args.action, task=args.task, size=len(tokens),
                  input=hashlib.sha256(str(tokens).encode()).hexdigest(), key=key,
                  startup_s=ready-start)
     print('ready', stats, flush=True)
@@ -65,6 +75,7 @@ def main():
                 print('prefill', len(frame.history), clock()-ready, flush=True)
         frame = frame.next(m)
         stats.update(prefill_s=clock()-ready)
+    decode_start = clock()
     ids = [frame.pending]
     if args.action=='save':
         before = clock()
@@ -77,6 +88,7 @@ def main():
             if len(ids)==1:
                 stats.update(first_continuation_s=clock()-ready)
             ids.append(frame.pending)
+        stats['continuation_s'] = clock()-decode_start
     stats['executed_rows'] = sum(count for _, count in executed)
     if args.action=='resume':
         replay = sum(max(0, min(count, len(tokens)-pos)) for pos, count in executed)
@@ -84,12 +96,13 @@ def main():
         if replay or stats['executed_rows']!=len(ids)-1:
             raise ValueError('history replay or duplicate pending token')
     stats.update(ids=ids, stop=frame.stop or ('paused' if args.action=='save' else 'length'),
-                 consumed=len(frame.history), peak_bytes=torch.cuda.max_memory_allocated())
+                 consumed=len(frame.history), peak_bytes=torch.cuda.max_memory_allocated(),
+                 ranks=[torch.cuda.max_memory_allocated(d) for d in m.devices])
     print(json.dumps(stats), flush=True)
     atomic(args.directory/(args.action+'.json'), json.dumps(stats).encode())
     if args.action=='resume':
         other = json.loads((args.directory/'save.json').read_bytes())
-        if other['pid']==stats['pid'] or other['ids']!=ids[:1]:
+        if other.get('process')==PROCESS or other['ids']!=ids[:1]:
             raise ValueError('same process or duplicated initial output')
         if (args.directory/'base.json').exists():
             base = json.loads((args.directory/'base.json').read_bytes())

@@ -172,3 +172,27 @@ class Store:
         frame = Frame(scope, tuple(data['history']), state, data['pending'], data['emitted'], data['stop'])
         frame.validate(self.key['kv'])
         return frame
+
+    def save_group(self, scope, entries):
+        """The returned ID can be published atomically after a successful write."""
+        if not scope or not entries or any(not isinstance(name, str) or not name
+                                           for name in entries):
+            raise ValueError('missing group name or scope')
+        for handle in entries.values():
+            record = json.loads(self._get(handle, 32<<20))
+            if record['schema']!=1 or record['key']!=self.key or record['scope']!=scope:
+                raise ValueError('incompatible session in group')
+        data = json.dumps(dict(schema=1, key=self.key, scope=scope, entries=entries),
+                          sort_keys=True).encode()
+        if len(data)>1<<20:
+            raise ValueError('group index exceeds 1 MiB')
+        return self._put(data)
+
+    def restore_group(self, handle, scope, names, device='cuda:0'):
+        """Restore selected active siblings, sharing immutable objects in this call."""
+        record = json.loads(self._get(handle, 1<<20))
+        if record['schema']!=1 or record['scope']!=scope or record['key']!=self.key:
+            raise ValueError('incompatible session group')
+        pool = {}
+        return {name: self.restore(record['entries'][name], scope, device, pool)
+                for name in names}

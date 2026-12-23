@@ -88,3 +88,20 @@ class Tiers:
         del self.ram[key]
         self.events.append((key, 'ram', 'gpu'))
         return value
+
+    def trim(self, gpu_bytes):
+        if not 0<=gpu_bytes<=self.budget[0]:
+            raise ValueError('invalid GPU retention target')
+        while physical(self.gpu.values())>gpu_bytes:
+            self._demote()
+
+    def checkpoint(self, scope):
+        """Return a content ID only after every parked frame is durable."""
+        entries = {name: handle for (owner, name), handle in self.cold.items() if scope==owner}
+        for bank in (self.gpu, self.ram):
+            for (owner, name), frame in bank.items():
+                if owner==scope:
+                    entries[name] = self.store.save(frame)
+        if not entries or not all(type(name) is str and name for name in entries):
+            raise ValueError('expected named sessions in one scope')
+        return self.store.save_group(scope, entries)
