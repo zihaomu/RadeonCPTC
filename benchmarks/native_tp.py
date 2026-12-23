@@ -1,11 +1,13 @@
 """Compare actual sharded expert projections, transports and failure atomicity."""
 import argparse
 import json
+import tempfile
 import torch
 from tokenizers import Tokenizer
 from native_session import prompt
 from rcptc_native.model import Qwen4
-from rcptc_native.snapshot import Frame
+from rcptc_native.snapshot import Frame, Store
+from rcptc_native.scheduler import Scheduler
 
 
 def run(m, ids):
@@ -15,10 +17,12 @@ def run(m, ids):
     output = []
     for _ in range(8):
         s = s.next(m)
+        if not output:
+            first = s
         output.append(s.pending)
         if s.stop:
             break
-    return s, output
+    return first, output
 
 
 def main():
@@ -38,11 +42,26 @@ def main():
         device = saved.device
         def __call__(self, *args):
             raise RuntimeError('injected rank 1 failure')
+    scheduler = Scheduler(m)
+    if frame.stop:
+        raise ValueError('test requires a live first token')
+    # This private store never leaves the lifetime of this model instance.
+    with tempfile.TemporaryDirectory() as tmp:
+        key = dict(model='in-process-test', tp=m.tp, kv=m.kv)
+        store = Store(tmp, key)
+        name = store.save(frame)
+        try:
+            Store(tmp, dict(key, tp=1)).restore(name, frame.scope)
+            raise RuntimeError('TP1 accepted TP2 snapshot')
+        except ValueError:
+            pass
+        ref = scheduler.resume(frame.scope, store.restore(name, frame.scope), len(expected)-1)
     count = m.group.completed
-    old = frame.state[0]['gdn'].clone()
+    frame_state = scheduler.live[ref].state
+    old = frame_state[0]['gdn'].clone()
     m.layers[1][1][1] = Failed()
     try:
-        m.step(frame.state, [frame.pending])
+        scheduler.tick()
     except RuntimeError as e:
         if str(e)!='injected rank 1 failure':
             raise
@@ -51,13 +70,24 @@ def main():
     finally:
         m.layers[1][1][1] = saved
         m.sync()
-    if count!=m.group.completed or not torch.equal(old, frame.state[0]['gdn']):
+    if count!=m.group.completed or not torch.equal(old, frame_state[0]['gdn']):
         raise RuntimeError('partial commit')
+    if scheduler.drain(ref)[:2]!=([], ''):
+        raise RuntimeError('failure published an output')
+    resumed = [frame.pending]
+    for _ in expected[1:]:
+        scheduler.tick()
+        extra, stop, _ = scheduler.drain(ref)
+        resumed.extend(extra)
+        if stop:
+            break
+    if resumed!=expected:
+        raise RuntimeError('TP2 continuation changed after fault')
     m.group.path = 'host'
     _, alternate = run(m, ids)
     if alternate!=expected:
         raise RuntimeError('transport divergence')
-    print(json.dumps(dict(size=args.size, tp2=expected, host=alternate,
+    print(json.dumps(dict(size=args.size, tp2=expected, host=alternate, restored_after_fault=resumed,
                           links=m.group.links, injected='no commit',
                           allocated=[torch.cuda.max_memory_allocated(d) for d in m.devices])))
 

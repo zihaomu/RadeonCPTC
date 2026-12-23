@@ -2,6 +2,7 @@
 // Gather selected rotated i4r rows directly into the attention operand.
 // Only the caller's explicit selection is decoded, including repeated tail IDs.
 #include "wave32.cuh"
+#include "radeoncptc/hip.h"
 #include <hip/hip_fp16.h>
 
 namespace rcptc_device {
@@ -9,7 +10,10 @@ __global__ void selected(const uint8_t* cache,const int64_t* ids,uint16_t* dst,i
     size_t item=blockIdx.x;
     auto id=ids[item];
     unsigned t=threadIdx.x, head=t/128, pair=t%128;
-    if(id<0 || id>=length) return;  // internal indices are clamped by the selector
+    if(id<0 || id>=length) {
+        for(unsigned i=0; i<4; ++i) dst[item*1024+i*256+t]=0;
+        return;
+    }
     auto input=cache+(size_t(id)*2+head)*260;
     for(unsigned plane=0;plane<2;++plane) {
         float scale=__half2float(reinterpret_cast<const __half*>(input+256)[plane]);

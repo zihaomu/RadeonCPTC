@@ -37,9 +37,13 @@ def main():
     p.add_argument('directory', type=Path)
     p.add_argument('--size', type=int, default=131072)
     p.add_argument('--tp', type=int, default=1)
+    p.add_argument('--capture', action='store_true',
+                   help='also snapshot the uninterrupted base at the first output')
     p.add_argument('--task', choices=('city', 'code'), default='city')
     p.add_argument('--limit', type=int, default=8)
     args = p.parse_args()
+    if args.capture and args.action!='base':
+        p.error('--capture requires base')
     if args.limit<2 or args.size+args.limit>1048576:
         p.error('invalid generation length')
     clock = time.monotonic
@@ -75,14 +79,18 @@ def main():
                 print('prefill', len(frame.history), clock()-ready, flush=True)
         frame = frame.next(m)
         stats.update(prefill_s=clock()-ready)
-    decode_start = clock()
     ids = [frame.pending]
-    if args.action=='save':
+    if args.action=='save' or args.capture:
         before = clock()
         name = store.save(frame)
         atomic(latest, name.encode())
         stats.update(snapshot=name, save_s=clock()-before)
-    else:
+        if args.capture:
+            paused = dict(stats, action='save', ids=ids, consumed=len(frame.history),
+                          stop='paused', executed_rows=len(frame.history))
+            atomic(args.directory/'save.json', json.dumps(paused).encode())
+    if args.action!='save':
+        decode_start = clock()
         while len(ids)<args.limit and not frame.stop:
             frame = frame.next(m)
             if len(ids)==1:

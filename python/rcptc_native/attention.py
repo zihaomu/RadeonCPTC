@@ -1,6 +1,7 @@
 """QSA and a rotated 4-bit KV cache. See THIRD_PARTY.md for format provenance."""
 import torch
 from .numerics import linear, uniform
+from .paging import Page
 from .weights import hadamard, invoke, library
 
 SIGNS = (0xa80e5d37, 0xa09eeca0, 0x74da0220, 0x1e739660,
@@ -89,8 +90,10 @@ def attention(x, w, state, pos, sign, mode):
         kv = pack(kv, sign)
         q = hadamard(q*sign, 256)/16
     state['kv'] = state.get('kv', ())+ (kv,)
-    all_kv = torch.cat(state['kv'])
-    if len(all_kv) != pos+m:
+    pages = state['kv']
+    pager = pages[0].pager if isinstance(pages[0], Page) else None
+    all_kv = None if pager else torch.cat(pages)
+    if (sum(map(len, pages)) if pager else len(all_kv)) != pos+m:
         raise RuntimeError('KV cursor mismatch')
     keys = torch.cat(blocks) if blocks else None
     outputs = []
@@ -113,8 +116,13 @@ def attention(x, w, state, pos, sign, mode):
             mask = (indices//4 < visible//4) | ((indices//4 == visible//4) & (indices<visible))
             # Some rows in a tile can have fewer than 512 complete groups.
             mask[:, :2048] = body//4 < visible//4
-            indices = indices.clamp_max(len(all_kv)-1)
-        selected = gather(all_kv, indices) if mode=='i4r' else all_kv[indices]
+            indices = indices.clamp_max(pos+m-1)
+        if pager:
+            packed = pager.collect(pages, indices)
+            local = torch.arange(indices.numel(), device=device).view_as(indices)
+            selected = gather(packed, local)
+        else:
+            selected = gather(all_kv, indices) if mode=='i4r' else all_kv[indices]
         k, v = selected.unbind(2)
         query = q[sl].reshape(-1, 2, 8, 256).bfloat16()
         score = (query@k.transpose(1, 2).transpose(2, 3)).float()/16

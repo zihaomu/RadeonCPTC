@@ -10,6 +10,7 @@ import torch
 from safetensors.torch import load, save
 from .model import EOS
 from .numerics import uniform
+from .paging import Page
 
 
 def identity(model, tokenizer, tp=1, kv='i4r'):
@@ -50,6 +51,10 @@ class Frame:
     def validate(self, kv):
         if any(k in self.state for k in ('draft', 'carry', 'verify')):
             raise ValueError('MTP snapshots require a draft-aware schema')
+        if kv not in ('i4r', 'bf16'):
+            raise ValueError('unknown KV encoding')
+        if type(self.emitted) is not int or self.emitted<0 or (self.pending is None)!=(self.emitted==0):
+            raise ValueError('invalid output sequence')
         n = len(self.history)
         if not self.scope or n!=self.state['length'] or not 0<n<=1048576:
             raise ValueError('incompatible cursor')
@@ -136,6 +141,11 @@ class Store:
         def encode(t):
             if isinstance(t, tuple):
                 return [encode(v) for v in t]
+            if isinstance(t, Page):
+                if t.pager.store is not self or t.pager.scope!=frame.scope:
+                    raise ValueError('wrong page store')
+                self._get(t.name, 128<<20)
+                return t.name
             if isinstance(t, torch.Tensor):
                 return self._put(save({'x': t.detach().cpu().contiguous()}))
             if isinstance(t, int):
@@ -148,7 +158,7 @@ class Store:
                     pending=frame.pending, emitted=frame.emitted, stop=frame.stop, state=state)
         return self._put(json.dumps(data, separators=(',', ':')).encode())
 
-    def restore(self, name, scope, device='cuda:0', pool=None):
+    def restore(self, name, scope, device='cuda:0', pool=None, pager=None):
         data = json.loads(self._get(name, 32<<20))
         if data['schema']!=1 or data['key']!=self.key or data['scope']!=scope:
             raise ValueError('incompatible snapshot identity')
@@ -165,7 +175,26 @@ class Store:
                 pool[key] = value
             return value
         source = data['state']
-        state = {i: {k: decode(v) for k, v in source[str(i)].items()} for i in range(40)}
+        if pager and (pager.store is not self or pager.scope!=scope or
+                      pager.device!=torch.device(device) or pool is not None):
+            raise ValueError('incompatible demand pool')
+        def field(name, value):
+            if not pager or name!='kv':
+                return decode(value)
+            # Existing snapshot manifests keep dimensions in the safetensors
+            # headers. Only touch the header until the page is actually needed.
+            from safetensors import safe_open
+            blocks = []
+            for handle in value:
+                if not re.fullmatch('[0-9a-f]{64}', handle):
+                    raise ValueError('invalid page ID')
+                with safe_open(self.root/handle, framework='pt', device='cpu') as f:
+                    shape = f.get_slice('x').get_shape()
+                if len(shape)!=3 or shape[1:]!=[2, 260] or not 1<=shape[0]<=32768:
+                    raise ValueError('invalid page shape')
+                blocks.append(Page(pager, handle, shape[0]))
+            return tuple(blocks)
+        state = {i: {k: field(k, v) for k, v in source[str(i)].items()} for i in range(40)}
         state['length'] = len(data['history'])
         if 'logits' in source:
             state['logits'] = decode(source['logits'])

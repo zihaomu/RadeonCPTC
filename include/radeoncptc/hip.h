@@ -9,6 +9,15 @@ extern "C" {
 
 typedef struct rcptc_plan rcptc_plan;
 
+// Rotated i4r [length,2,260] to BF16 [count,2,2,256] in K/V,head order.
+// IDs outside [0,length) produce zeroes. No scaling or rotation of queries.
+int rcptc_selected_kv(const uint8_t* cache, const int64_t* ids, uint16_t* dst,
+                      int length, int count, void* stream);
+// Qwen4 scan. QK and V are [steps,4096], decay and beta [steps,32].
+// The caller owns the mutable FP32 state [32,128,128] and output [steps,4096].
+int rcptc_gdn(const float* qk, const float* v, const float* decay, const float* beta,
+              float* state, float* out, int steps, void* stream);
+
 // Device buffers on the caller's stream. Source BF16 [rows,k] or, with
 // gated=1, [rows,2*k]. Output A8 [rows,k] and FP32 [rows,k/128].
 int rcptc_transform(const uint16_t* src, int8_t* x, float* scales, uint32_t rows,

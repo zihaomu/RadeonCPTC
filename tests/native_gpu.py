@@ -56,6 +56,8 @@ def test_kv():
     assert torch.equal(a, torch.cat([pack(x[:3], sign), pack(x[3:], sign)]))
     ids = torch.tensor([[2, 4, 6], [12, 1, 1]], device=x.device)
     assert torch.equal(gather(a, ids), unpack(a).bfloat16()[ids])
+    outside = torch.tensor([[-1, len(x)]], device=x.device)
+    assert gather(a, outside).count_nonzero().item()==0
     y = hadamard(unpack(a), 256)*sign/16
     assert torch.linalg.vector_norm(x-y) < .15*torch.linalg.vector_norm(x)
 
