@@ -4,7 +4,7 @@
 
 **1.0.0-dev** runs Qwen4-35B-A3B on one or two Radeon AI PRO R9700s (gfx1201). The package links the pinned Apache-2.0 Radiance core with native CPTC4 kernels, built-in model and quantization support, and an HTTP service. It needs the system ROCm stack and model files at runtime. See [provenance](THIRD_PARTY.md).
 
-**Independent engine prototype** · [P0–P2 progress tracker (中文)](docs/native-engine/progress.md) · [Build and run](docs/native-engine/run.md) · [Eight-phase hardware report](benchmarks/results/20261223-native-engine/README.md). The standalone HIP and ROCm PyTorch path restored a 128K session and resumed three shared-prefix branches on one R9700. The performance table below covers the integrated package.
+**Independent engine prototype** · [P0–P2 progress tracker (中文)](docs/native-engine/progress.md) · [Build and run](docs/native-engine/run.md) · [Eight-phase hardware report](benchmarks/results/20261223-native-engine/README.md). The [latest tests](benchmarks/results/20261223-native-progress/README.md) cover a standalone C++ token-ID CLI, 128K resumption and local streaming. Cross-TP numerical parity remains open. The performance table below covers the integrated package.
 
 ## Qwen4-35B-A3B performance
 
