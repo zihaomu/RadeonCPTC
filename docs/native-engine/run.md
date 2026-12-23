@@ -195,7 +195,7 @@ python3 benchmarks/native_parity.py "$MODEL" "$TOKENIZER" "$RUN/det2" --determin
 
 ### 确定性 QSA、C++ 融合和原生 TP2
 
-**实验限制**　新路径在 128K 代码回归样本上逐步一致，但两种卡数都没有答对该题。原生 TP2 强制使用新路径。[复测结果](../../benchmarks/results/20261223-native-triad/README.md)
+**实验限制**　原有固定顺序 QSA 在 128K 旧模板代码样本上逐步一致，但两种卡数都没有给出函数。原生 TP2 强制固定归约。`--bf16-index` 独立控制索引舍入。详见[长输入对照](../../benchmarks/results/20261223-native-focus/README.md)与[原失败记录](../../benchmarks/results/20261223-native-triad/README.md)
 
 以下命令使用上面编译的独立程序和库。使用同一份权重和分词器，两种模式都固定 i4r、2K 分块、贪心和 32 枚输出上限。TP1 需要一张空闲的 gfx1201，TP2 需要两张双向 peer 可达的 gfx1201。先在宿主机确认物理卡与 HIP 可见序号，分别限制进程的可见卡。
 
@@ -218,6 +218,58 @@ printf '%s\n' '248045 846 198 3710 369 279 6511 314 9338 30 21134 440 799 3299 1
 - `--moe-graphs` 捕获 TP1 的单行路由专家子图。首次运行预热，下次捕获并重放。多行、受保护专家所在层走直接执行。TP2 不支持该参数。融合开关覆盖 GDN 和 PLE 卷积、QSA 的带符号旋转。
 - `--stats` 的 `prefill_us` 从收到有效 ID 到第一次取出贪心 ID，`decode_us` 覆盖之后的生成步。其余为实例累计计数，计算单次请求需取差值。`capture_us` 为主机调用图捕获和实例化的累计时间，不含预热。`direct_moe`、`replays` 按层计数。`paired_qsa_tiles` 为参与两两合并的查询块数。
 - C++ `generate` 在会话内保留分片缓存。兼容的 `batch` 接口在调用前后拆分和合并状态，适合检查与恢复。当前实验 HTTP 接口仍沿用单卡配置。
+
+### 长输入质量、TP2 传输与图重放
+
+先构建上面的原生 ATen 执行器。以下配置使用固定顺序的 QSA、2K 分块、i4r 和贪心解码。TP1 默认数值模式没有变化。文本 CLI 现在按 Qwen4 的非思考格式输出紧邻的 `<think></think>`。用户文本里的控制串按普通文本编码。旧模板可用 `--template legacy` 复现。历史 MTP 校准文件默认沿用旧模板。`--raw` 适合自己准备完整模板的场景。可选 `--template text-only` 会增加无工具系统消息，它无法可靠地阻止模拟工具调用。原生程序只输出 ID，测试脚本从不执行回答里的命令或代码。
+
+```bash
+export RUN="$(mktemp -d)"
+# 单卡
+python3 -m rcptc_native "$MODEL" "$TOKENIZER" "Write an integer addition function." \
+  --cpp --ordered-qsa --fused --moe-graphs --attention-graphs --chunk 2048 --max-new 384
+python3 benchmarks/native_focus.py "$MODEL" "$TOKENIZER" "$RUN/one.jsonl" --tp 1 --rounds 4 --steps 16
+# 双卡
+python3 -m rcptc_native "$MODEL" "$TOKENIZER" "Write an integer addition function." \
+  --cpp --tp 2 --fused --attention-graphs --coalesce --chunk 2048 --max-new 384
+python3 benchmarks/native_focus.py "$MODEL" "$TOKENIZER" "$RUN/pair.jsonl" --tp 2 --rounds 4 --steps 16
+```
+
+- `--bf16-index` 是独立的精度实验。原生文本 CLI 和 C++ ID 程序会同时启用固定顺序 QSA。索引的查询和块键在 RMSNorm 后舍入到 BF16，查询在 RoPE 后再次舍入，选块点积继续按 FP32 累加。主注意力的 i4r KV 保持原样。开启前要创建新会话，原有快照不能跨模式载入。不要与推测或跨层预读混用。
+- `--attention-graphs` 捕获单行 QSA 投影、RoPE、KV 打包及选块前的查询投影。单卡 GDN 含递归扫描，双卡捕获前段投影、卷积和门控准备。历史和位置每步更新，重放结果复制到各自请求。动态选块、KV 追加、跨卡通信、PLE 和采样仍直接执行。
+- `--coalesce` 仅适用于原生双卡。对单行的 QSA、GDN、MoE 分别合并同一阶段的跨卡拷贝。它保留完整 K 维、输出通道分片和原有数据类型。多行路径继续按原粒度传输，内部拆为单行的路径按实际行数判断。
+- 独立 `rcptc-qwen4` 同样支持上述三个选项。双卡用 `--tp2`，加 `--stats` 获取各类图数量、重放次数、捕获时间和逻辑跨卡传输次数。取差值前应区分单请求耗时与实例级累计计数。短测的 `copies` 记录已扣除重复 Prefill。
+
+#### 固定原来失败的 128K 输入
+
+保留相同的 token ID、2K 分块和 192 步输出上限。两条命令均可去掉 `--bf16-index` 并改用新目录，取得对应的原精度对照。
+
+```bash
+python3 benchmarks/native_quality.py "$MODEL" "$TOKENIZER" "$RUN/index1" \
+  --cases old --sizes 128 8192 131072 --bf16-index --attention-graphs
+python3 benchmarks/native_quality.py "$MODEL" "$TOKENIZER" "$RUN/index2" \
+  --cases old --sizes 128 8192 131072 --bf16-index --attention-graphs --tp 2 --coalesce
+python3 tests/native_batch_gpu.py --bf16-index
+python3 tests/native_batch_gpu.py --bf16-index --tp 2
+```
+
+上面的两个批处理测试从环境变量读取 MODEL。使用下节的两个外部参照，比较时提供 `"$RUN/index1" "$RUN/index2" "$RUN/control" "$RUN/iqr" --cases old`。只有原生生成命令带索引精度开关。
+
+#### 与独立运行时对照
+
+先在各自的可见卡范围内顺序执行。完整测试有十二个请求，包括四次从头处理约 128K。可在四条生成命令和对照命令中都加 `--cases equal --sizes 131072` 只复测标准模板的满长输入。生成目录必须是新路径。两个外部对照分别需要兼容的集成版和支持 IQR-V4 的参考引擎安装目录，另需配套权重和 PyYAML。日常原生推理没有这些依赖。
+
+```bash
+python3 benchmarks/native_quality.py "$MODEL" "$TOKENIZER" "$RUN/one" --attention-graphs
+python3 benchmarks/native_quality.py "$MODEL" "$TOKENIZER" "$RUN/pair" --tp 2 --attention-graphs --coalesce
+python3 benchmarks/native_reference.py "$INTEGRATED_PREFIX" "$MODEL" "$TOKENIZER" "$RUN/control"
+python3 benchmarks/native_reference.py "$REFERENCE_PREFIX" /models/qwen4-35b-a3b-iqr-v4.rad "$TOKENIZER" "$RUN/iqr"
+python3 benchmarks/native_quality_compare.py "$RUN/one" "$RUN/pair" "$RUN/control" "$RUN/iqr" --require-task
+```
+
+`old` 复刻旧提示，`tight` 只删除两个换行 token，`equal` 补足同长度的背景，`text` 在相同总长度内加入纯文本系统消息。比较脚本检查输入摘要、输出预算、ID、停止原因和不超过 256 步时的逐步 logits 指纹。可在四次生成时统一指定 `--max-new 384`，该长度只保存 ID 和文本。静态 AST 检查寻找双参数直接相加的 Python 函数。它不验证所有语义。加 `--require-task` 后，任何一个原生回答缺少该函数都会返回非零退出码。已知旧样本会触发此门槛。详见[对照报告](../../benchmarks/results/20261223-native-focus/README.md)。
+
+收据检索对照使用新目录，在同样四条生成命令后各加 `--cases recall --max-new 24`，在比较命令后加 `--cases recall`。接近背景前八分之一处插入唯一的目标记录，末尾仅询问仓库收据，不给出目标编号。去掉首尾空白后必须与完整编号一致。该控制题独立评分，用于区分远距离检索和代码生成。
 
 ### 五次独立运行的一致性检查
 

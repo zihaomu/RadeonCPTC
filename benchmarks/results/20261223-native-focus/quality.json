@@ -1,0 +1,473 @@
+{
+  "old-128": {
+    "input": "dad0dabef5c19b913cc4e80b3c34d3a38cc352cbf31b233b45404f64ddb5c805",
+    "n": 128,
+    "results": {
+      "iqr": {
+        "pass_ast": false,
+        "steps": 62,
+        "stop": "stop",
+        "first_match": null
+      },
+      "cptc": {
+        "pass_ast": true,
+        "steps": 192,
+        "stop": "length",
+        "first_match": 92
+      },
+      "native": {
+        "pass_ast": true,
+        "steps": 192,
+        "stop": "length",
+        "first_match": 124
+      },
+      "index_tp1": {
+        "pass_ast": true,
+        "steps": 192,
+        "stop": "length",
+        "first_match": 124
+      },
+      "index_tp2": {
+        "pass_ast": true,
+        "steps": 192,
+        "stop": "length",
+        "first_match": 124
+      }
+    }
+  },
+  "tight-128": {
+    "input": "ccc5fea05bee486a13eb8933bc958b3a6e5b7897f6fb704623f9db3807703ff6",
+    "n": 126,
+    "results": {
+      "iqr": {
+        "pass_ast": true,
+        "steps": 147,
+        "stop": "stop",
+        "first_match": 103
+      },
+      "cptc": {
+        "pass_ast": false,
+        "steps": 192,
+        "stop": "length",
+        "first_match": null
+      },
+      "native": {
+        "pass_ast": false,
+        "steps": 192,
+        "stop": "length",
+        "first_match": null
+      }
+    }
+  },
+  "equal-128": {
+    "input": "eaddb56a31a3559f6dcf4aa4aab4dca17ab5246da1af2452c41db14465f91e32",
+    "n": 128,
+    "results": {
+      "iqr": {
+        "pass_ast": false,
+        "steps": 192,
+        "stop": "length",
+        "first_match": null
+      },
+      "cptc": {
+        "pass_ast": false,
+        "steps": 192,
+        "stop": "length",
+        "first_match": null
+      },
+      "native": {
+        "pass_ast": true,
+        "steps": 135,
+        "stop": "eos",
+        "first_match": 96
+      }
+    }
+  },
+  "text-128": {
+    "input": "a4e987b03d627b72beb0d5debde726236926b713b118fc93104c630e0a5fa677",
+    "n": 128,
+    "results": {
+      "iqr": {
+        "pass_ast": true,
+        "steps": 128,
+        "stop": "stop",
+        "first_match": 32
+      },
+      "cptc": {
+        "pass_ast": true,
+        "steps": 192,
+        "stop": "length",
+        "first_match": 76
+      },
+      "native": {
+        "pass_ast": true,
+        "steps": 192,
+        "stop": "length",
+        "first_match": 36
+      },
+      "peer": {
+        "pass_ast": true,
+        "steps": 192,
+        "stop": "length",
+        "first_match": 36
+      }
+    }
+  },
+  "old-8192": {
+    "input": "ba5b4840505f84bfa15f25ff676e2b7a450d20c44f8b836b45061706f499bf18",
+    "n": 8192,
+    "results": {
+      "iqr": {
+        "pass_ast": true,
+        "steps": 192,
+        "stop": "length",
+        "first_match": 47
+      },
+      "cptc": {
+        "pass_ast": true,
+        "steps": 192,
+        "stop": "length",
+        "first_match": 32
+      },
+      "native": {
+        "pass_ast": true,
+        "steps": 148,
+        "stop": "eos",
+        "first_match": 73
+      },
+      "index_tp1": {
+        "pass_ast": true,
+        "steps": 170,
+        "stop": "eos",
+        "first_match": 109
+      },
+      "index_tp2": {
+        "pass_ast": true,
+        "steps": 170,
+        "stop": "eos",
+        "first_match": 109
+      }
+    }
+  },
+  "tight-8192": {
+    "input": "d3918560cd73d5a9e8df24f14e7dd6af202656b4fdc4b7395f34f102375c6215",
+    "n": 8190,
+    "results": {
+      "iqr": {
+        "pass_ast": false,
+        "steps": 192,
+        "stop": "length",
+        "first_match": null
+      },
+      "cptc": {
+        "pass_ast": true,
+        "steps": 192,
+        "stop": "length",
+        "first_match": 44
+      },
+      "native": {
+        "pass_ast": true,
+        "steps": 192,
+        "stop": "eos",
+        "first_match": 112
+      }
+    }
+  },
+  "equal-8192": {
+    "input": "194ea8dd92c8a9556267739b1418e1d7dbfc541015a1f4fcaf4b6ccdd35d1c22",
+    "n": 8192,
+    "results": {
+      "iqr": {
+        "pass_ast": true,
+        "steps": 192,
+        "stop": "length",
+        "first_match": 140
+      },
+      "cptc": {
+        "pass_ast": true,
+        "steps": 188,
+        "stop": "stop",
+        "first_match": 141
+      },
+      "native": {
+        "pass_ast": true,
+        "steps": 192,
+        "stop": "length",
+        "first_match": 99
+      }
+    }
+  },
+  "text-8192": {
+    "input": "64cc576be456d934df5931ddb56ada98f242a60dab0ad6532654809085ba1374",
+    "n": 8192,
+    "results": {
+      "iqr": {
+        "pass_ast": true,
+        "steps": 176,
+        "stop": "stop",
+        "first_match": 32
+      },
+      "cptc": {
+        "pass_ast": true,
+        "steps": 192,
+        "stop": "length",
+        "first_match": 131
+      },
+      "native": {
+        "pass_ast": true,
+        "steps": 192,
+        "stop": "length",
+        "first_match": 118
+      },
+      "peer": {
+        "pass_ast": true,
+        "steps": 192,
+        "stop": "length",
+        "first_match": 118
+      }
+    }
+  },
+  "old-131072": {
+    "input": "58da39b7d7e2a597eec041b3148a60c7e988c0c50b9c681636da05f7ad0ce95b",
+    "n": 131072,
+    "results": {
+      "iqr": {
+        "pass_ast": true,
+        "steps": 155,
+        "stop": "stop",
+        "first_match": 32
+      },
+      "cptc": {
+        "pass_ast": true,
+        "steps": 192,
+        "stop": "length",
+        "first_match": 46
+      },
+      "native": {
+        "pass_ast": false,
+        "steps": 148,
+        "stop": "eos",
+        "first_match": null
+      },
+      "index_tp1": {
+        "pass_ast": true,
+        "steps": 192,
+        "stop": "length",
+        "first_match": 46
+      },
+      "index_tp2": {
+        "pass_ast": true,
+        "steps": 192,
+        "stop": "length",
+        "first_match": 46
+      },
+      "rounded": {
+        "pass_ast": true,
+        "steps": 192,
+        "stop": "length",
+        "first_match": 46
+      }
+    }
+  },
+  "tight-131072": {
+    "input": "51ed53101c29728b15dc7ab395a5efef7584b908ade75eb2ca85d8b1e020899f",
+    "n": 131070,
+    "results": {
+      "iqr": {
+        "pass_ast": true,
+        "steps": 192,
+        "stop": "length",
+        "first_match": 110
+      },
+      "cptc": {
+        "pass_ast": true,
+        "steps": 192,
+        "stop": "length",
+        "first_match": 108
+      },
+      "native": {
+        "pass_ast": false,
+        "steps": 192,
+        "stop": "length",
+        "first_match": null
+      },
+      "tight_budget": {
+        "pass_ast": true,
+        "steps": 299,
+        "stop": "eos",
+        "first_match": 213
+      }
+    }
+  },
+  "equal-131072": {
+    "input": "c26563040024f73bffb9a4062f03fd32e4e0b1bd9e65602ec2dc3c758ce6dffe",
+    "n": 131072,
+    "results": {
+      "iqr": {
+        "pass_ast": true,
+        "steps": 192,
+        "stop": "length",
+        "first_match": 131
+      },
+      "cptc": {
+        "pass_ast": true,
+        "steps": 192,
+        "stop": "length",
+        "first_match": 139
+      },
+      "native": {
+        "pass_ast": false,
+        "steps": 192,
+        "stop": "length",
+        "first_match": null
+      },
+      "budget": {
+        "pass_ast": true,
+        "steps": 383,
+        "stop": "eos",
+        "first_match": 210
+      },
+      "peer_budget": {
+        "pass_ast": true,
+        "steps": 383,
+        "stop": "eos",
+        "first_match": 210
+      }
+    }
+  },
+  "text-131072": {
+    "input": "7a461c39208b3d0e3f38ac119b132d4f58830c7bde3af6ea4c038b508a1abd81",
+    "n": 131072,
+    "results": {
+      "iqr": {
+        "pass_ast": true,
+        "steps": 105,
+        "stop": "stop",
+        "first_match": 32
+      },
+      "cptc": {
+        "pass_ast": true,
+        "steps": 97,
+        "stop": "stop",
+        "first_match": 32
+      },
+      "native": {
+        "pass_ast": false,
+        "steps": 113,
+        "stop": "eos",
+        "first_match": null
+      },
+      "peer": {
+        "pass_ast": false,
+        "steps": 113,
+        "stop": "eos",
+        "first_match": null
+      }
+    }
+  },
+  "recall-128": {
+    "case": "recall",
+    "n": 128,
+    "input": "556c18c74e33d257cf036d627bcbabac20d3cf93015805819f8765df3da25327",
+    "limit": 24,
+    "trace": true,
+    "native_equal": true,
+    "results": {
+      "tp1": {
+        "steps": 8,
+        "stop": "eos",
+        "task_pass": true
+      },
+      "tp2": {
+        "steps": 8,
+        "stop": "eos",
+        "task_pass": true
+      },
+      "same_weights": {
+        "steps": 8,
+        "stop": "stop",
+        "task_pass": true
+      },
+      "independent": {
+        "steps": 8,
+        "stop": "stop",
+        "task_pass": true
+      },
+      "index_tp1": {
+        "steps": 8,
+        "stop": "eos",
+        "task_pass": true
+      }
+    }
+  },
+  "recall-8192": {
+    "case": "recall",
+    "n": 8192,
+    "input": "94c165f61f20552c84964eb78dbd8cdface5077b434dcde301c97c1ec1ee10da",
+    "limit": 24,
+    "trace": true,
+    "native_equal": true,
+    "results": {
+      "tp1": {
+        "steps": 8,
+        "stop": "eos",
+        "task_pass": true
+      },
+      "tp2": {
+        "steps": 8,
+        "stop": "eos",
+        "task_pass": true
+      },
+      "same_weights": {
+        "steps": 8,
+        "stop": "stop",
+        "task_pass": true
+      },
+      "independent": {
+        "steps": 8,
+        "stop": "stop",
+        "task_pass": true
+      },
+      "index_tp1": {
+        "steps": 8,
+        "stop": "eos",
+        "task_pass": true
+      }
+    }
+  },
+  "recall-131072": {
+    "case": "recall",
+    "n": 131072,
+    "input": "e6a35639a2008858f7041950de3b5fa8f6a012aaa86893fc5859c48f694c1c52",
+    "limit": 24,
+    "trace": true,
+    "native_equal": true,
+    "results": {
+      "tp1": {
+        "steps": 8,
+        "stop": "eos",
+        "task_pass": true
+      },
+      "tp2": {
+        "steps": 8,
+        "stop": "eos",
+        "task_pass": true
+      },
+      "same_weights": {
+        "steps": 8,
+        "stop": "stop",
+        "task_pass": true
+      },
+      "independent": {
+        "steps": 8,
+        "stop": "stop",
+        "task_pass": true
+      },
+      "index_tp1": {
+        "steps": 8,
+        "stop": "eos",
+        "task_pass": true
+      }
+    }
+  }
+}

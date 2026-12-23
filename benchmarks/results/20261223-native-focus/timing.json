@@ -1,0 +1,437 @@
+{
+  "graph": {
+    "baseline": {
+      "steps": 15,
+      "ms": [
+        74.97887,
+        75.90613,
+        75.52667,
+        75.82487
+      ],
+      "median_ms": 75.67577,
+      "tok_s": 13.2143,
+      "capture_ms": 0.0,
+      "moe_capture_ms": 29.251,
+      "graphs": {
+        "graphs": 35,
+        "qsa_graphs": 0,
+        "gdn_graphs": 0
+      }
+    },
+    "graphs": {
+      "steps": 15,
+      "ms": [
+        63.3334,
+        62.95193,
+        62.58953,
+        63.43587
+      ],
+      "median_ms": 63.14267,
+      "tok_s": 15.8372,
+      "capture_ms": 60.666,
+      "moe_capture_ms": 26.952,
+      "graphs": {
+        "graphs": 35,
+        "qsa_graphs": 10,
+        "gdn_graphs": 30
+      },
+      "latency_save_pct": 16.562,
+      "speed_gain_pct": 19.849
+    }
+  },
+  "graphB": {
+    "baseline": {
+      "steps": 11,
+      "ms": [
+        65.22627,
+        67.7,
+        65.84182
+      ],
+      "median_ms": 65.84182,
+      "tok_s": 15.1879,
+      "capture_ms": 0.0,
+      "moe_capture_ms": 22.815,
+      "graphs": {
+        "graphs": 35,
+        "qsa_graphs": 0,
+        "gdn_graphs": 0
+      }
+    },
+    "graphs": {
+      "steps": 11,
+      "ms": [
+        62.14809,
+        64.12155,
+        62.28855
+      ],
+      "median_ms": 62.28855,
+      "tok_s": 16.0543,
+      "capture_ms": 53.941,
+      "moe_capture_ms": 23.383,
+      "graphs": {
+        "graphs": 35,
+        "qsa_graphs": 10,
+        "gdn_graphs": 30
+      },
+      "latency_save_pct": 5.397,
+      "speed_gain_pct": 5.705
+    }
+  },
+  "dual": {
+    "baseline": {
+      "steps": 15,
+      "ms": [
+        82.4578,
+        79.1762,
+        78.7364,
+        78.90667
+      ],
+      "median_ms": 79.04143,
+      "tok_s": 12.6516,
+      "capture_ms": 0.0,
+      "moe_capture_ms": 0.0,
+      "graphs": {
+        "graphs": 0,
+        "qsa_graphs": 0,
+        "gdn_graphs": 0
+      }
+    },
+    "graphs": {
+      "steps": 15,
+      "ms": [
+        66.84007,
+        66.286,
+        66.3158,
+        65.9628
+      ],
+      "median_ms": 66.3009,
+      "tok_s": 15.0828,
+      "capture_ms": 28.759,
+      "moe_capture_ms": 0.0,
+      "graphs": {
+        "graphs": 0,
+        "qsa_graphs": 10,
+        "gdn_graphs": 0
+      },
+      "latency_save_pct": 16.119,
+      "speed_gain_pct": 19.216
+    },
+    "packet": {
+      "steps": 15,
+      "ms": [
+        76.9424,
+        75.92287,
+        76.53173,
+        76.8112
+      ],
+      "median_ms": 76.67147,
+      "tok_s": 13.0427,
+      "capture_ms": 0.0,
+      "moe_capture_ms": 0.0,
+      "graphs": {
+        "graphs": 0,
+        "qsa_graphs": 0,
+        "gdn_graphs": 0
+      },
+      "latency_save_pct": 2.998,
+      "speed_gain_pct": 3.091
+    },
+    "both": {
+      "steps": 15,
+      "ms": [
+        63.42093,
+        64.24787,
+        63.21253,
+        63.038
+      ],
+      "median_ms": 63.31673,
+      "tok_s": 15.7936,
+      "capture_ms": 29.515,
+      "moe_capture_ms": 0.0,
+      "graphs": {
+        "graphs": 0,
+        "qsa_graphs": 10,
+        "gdn_graphs": 0
+      },
+      "latency_save_pct": 19.894,
+      "speed_gain_pct": 24.835
+    }
+  },
+  "dualB": {
+    "baseline": {
+      "steps": 11,
+      "ms": [
+        77.439,
+        76.45945,
+        76.88409
+      ],
+      "median_ms": 76.88409,
+      "tok_s": 13.0066,
+      "capture_ms": 0.0,
+      "moe_capture_ms": 0.0,
+      "graphs": {
+        "graphs": 0,
+        "qsa_graphs": 0,
+        "gdn_graphs": 0
+      },
+      "copies_per_step": {
+        "qsa_copies": 50.0,
+        "gdn_copies": 150.0,
+        "moe_copies": 240.0,
+        "peer_bytes": 2355465.0
+      }
+    },
+    "graphs": {
+      "steps": 11,
+      "ms": [
+        65.06918,
+        65.28045,
+        65.13964
+      ],
+      "median_ms": 65.13964,
+      "tok_s": 15.3516,
+      "capture_ms": 28.136,
+      "moe_capture_ms": 0.0,
+      "graphs": {
+        "graphs": 0,
+        "qsa_graphs": 10,
+        "gdn_graphs": 0
+      },
+      "latency_save_pct": 15.276,
+      "speed_gain_pct": 18.03,
+      "copies_per_step": {
+        "qsa_copies": 50.0,
+        "gdn_copies": 150.0,
+        "moe_copies": 240.0,
+        "peer_bytes": 2355465.0
+      }
+    },
+    "packet": {
+      "steps": 11,
+      "ms": [
+        78.94473,
+        74.11609,
+        74.66091
+      ],
+      "median_ms": 74.66091,
+      "tok_s": 13.3939,
+      "capture_ms": 0.0,
+      "moe_capture_ms": 0.0,
+      "graphs": {
+        "graphs": 0,
+        "qsa_graphs": 0,
+        "gdn_graphs": 0
+      },
+      "latency_save_pct": 2.892,
+      "speed_gain_pct": 2.978,
+      "copies_per_step": {
+        "qsa_copies": 20.0,
+        "gdn_copies": 60.0,
+        "moe_copies": 160.0,
+        "peer_bytes": 2352905.0
+      }
+    },
+    "both": {
+      "steps": 11,
+      "ms": [
+        62.00291,
+        62.206,
+        62.66018
+      ],
+      "median_ms": 62.206,
+      "tok_s": 16.0756,
+      "capture_ms": 28.771,
+      "moe_capture_ms": 0.0,
+      "graphs": {
+        "graphs": 0,
+        "qsa_graphs": 10,
+        "gdn_graphs": 0
+      },
+      "latency_save_pct": 19.091,
+      "speed_gain_pct": 23.596,
+      "copies_per_step": {
+        "qsa_copies": 20.0,
+        "gdn_copies": 60.0,
+        "moe_copies": 160.0,
+        "peer_bytes": 2352905.0
+      }
+    }
+  },
+  "dualF": {
+    "baseline": {
+      "steps": 15,
+      "ms": [
+        81.999,
+        80.18413,
+        78.87453,
+        79.92733
+      ],
+      "median_ms": 80.05573,
+      "tok_s": 12.4913,
+      "capture_ms": 0.0,
+      "moe_capture_ms": 0.0,
+      "graphs": {
+        "graphs": 0,
+        "qsa_graphs": 0,
+        "gdn_graphs": 0
+      },
+      "copies_per_step": {
+        "qsa_copies": 50.0,
+        "gdn_copies": 150.0,
+        "moe_copies": 240.0,
+        "peer_bytes": 2355465.0
+      }
+    },
+    "graphs": {
+      "steps": 15,
+      "ms": [
+        65.9622,
+        65.97147,
+        66.02987,
+        68.69787
+      ],
+      "median_ms": 66.00067,
+      "tok_s": 15.1514,
+      "capture_ms": 51.104,
+      "moe_capture_ms": 0.0,
+      "graphs": {
+        "graphs": 0,
+        "qsa_graphs": 10,
+        "gdn_graphs": 30
+      },
+      "latency_save_pct": 17.557,
+      "speed_gain_pct": 21.295,
+      "copies_per_step": {
+        "qsa_copies": 50.0,
+        "gdn_copies": 150.0,
+        "moe_copies": 240.0,
+        "peer_bytes": 2355465.0
+      }
+    },
+    "packet": {
+      "steps": 15,
+      "ms": [
+        76.6884,
+        76.15227,
+        76.63267,
+        76.5358
+      ],
+      "median_ms": 76.58423,
+      "tok_s": 13.0575,
+      "capture_ms": 0.0,
+      "moe_capture_ms": 0.0,
+      "graphs": {
+        "graphs": 0,
+        "qsa_graphs": 0,
+        "gdn_graphs": 0
+      },
+      "latency_save_pct": 4.336,
+      "speed_gain_pct": 4.533,
+      "copies_per_step": {
+        "qsa_copies": 20.0,
+        "gdn_copies": 60.0,
+        "moe_copies": 160.0,
+        "peer_bytes": 2352905.0
+      }
+    },
+    "both": {
+      "steps": 15,
+      "ms": [
+        62.657,
+        63.02813,
+        62.17107,
+        62.02253
+      ],
+      "median_ms": 62.41403,
+      "tok_s": 16.022,
+      "capture_ms": 53.153,
+      "moe_capture_ms": 0.0,
+      "graphs": {
+        "graphs": 0,
+        "qsa_graphs": 10,
+        "gdn_graphs": 30
+      },
+      "latency_save_pct": 22.037,
+      "speed_gain_pct": 28.266,
+      "copies_per_step": {
+        "qsa_copies": 20.0,
+        "gdn_copies": 60.0,
+        "moe_copies": 160.0,
+        "peer_bytes": 2352905.0
+      }
+    }
+  },
+  "graphF": {
+    "baseline": {
+      "steps": 15,
+      "ms": [
+        71.104,
+        70.9462,
+        66.23873,
+        63.91833
+      ],
+      "median_ms": 68.59247,
+      "tok_s": 14.5789,
+      "capture_ms": 0.0,
+      "moe_capture_ms": 30.507,
+      "graphs": {
+        "graphs": 35,
+        "qsa_graphs": 0,
+        "gdn_graphs": 0
+      }
+    },
+    "graphs": {
+      "steps": 15,
+      "ms": [
+        62.3734,
+        65.10227,
+        61.38093,
+        61.11087
+      ],
+      "median_ms": 61.87717,
+      "tok_s": 16.1611,
+      "capture_ms": 62.149,
+      "moe_capture_ms": 26.482,
+      "graphs": {
+        "graphs": 35,
+        "qsa_graphs": 10,
+        "gdn_graphs": 30
+      },
+      "latency_save_pct": 9.79,
+      "speed_gain_pct": 10.853
+    }
+  },
+  "Check": {
+    "prefix_tokens": 8192,
+    "matched_outputs": 32,
+    "repeat_ms_per_step": [
+      65.70612903225806,
+      63.94783870967742,
+      63.522193548387094
+    ],
+    "median_ms": 63.94783870967742,
+    "equal": true
+  },
+  "SingleFinal": {
+    "prefix_tokens": 8192,
+    "matched_outputs": 32,
+    "repeat_ms_per_step": [
+      67.22109677419355,
+      64.48864516129032,
+      64.41925806451613
+    ],
+    "median_ms": 64.48864516129032,
+    "equal": true
+  },
+  "DualFinal": {
+    "prefix_tokens": 8192,
+    "matched_outputs": 32,
+    "repeat_ms_per_step": [
+      79.76774193548387,
+      63.78425806451613,
+      64.27496774193548
+    ],
+    "median_ms": 64.27496774193548,
+    "equal": true
+  }
+}

@@ -4,7 +4,7 @@
 
 **1.0.0-dev** runs Qwen4-35B-A3B on one or two Radeon AI PRO R9700s (gfx1201). The package links the pinned Apache-2.0 Radiance core with native CPTC4 kernels, built-in model and quantization support, and an HTTP service. It needs the system ROCm stack and model files at runtime. See [provenance](THIRD_PARTY.md).
 
-**Independent engine prototype** · [P0–P2 progress tracker (中文)](docs/native-engine/progress.md) · [Build and run](docs/native-engine/run.md) · [Eight-phase hardware report](benchmarks/results/20261223-native-engine/README.md). [Native C++ tests](benchmarks/results/20261223-native-triad/README.md) matched all 32 greedy logits hashes at 8K and 128K across TP1 and TP2. Both native paths failed the 128K coding task when run to EOS. Two GPUs sped up prefill and slowed down decode. The performance table below covers the integrated package.
+**Independent engine prototype** · [P0–P2 progress tracker (中文)](docs/native-engine/progress.md) · [Build and run](docs/native-engine/run.md) · [Eight-phase hardware report](benchmarks/results/20261223-native-engine/README.md). [Native C++ measurements](benchmarks/results/20261223-native-focus/README.md) show TP2 decode rising from 12.49 to 16.02 tok/s on a short prompt with HIP Graphs and coalesced transfers. With the original 128K coding prompt and a 192-token budget, experimental BF16 rounding of QSA index operands yielded the requested function. This is a single task result. The table below measures the integrated package.
 
 ## Qwen4-35B-A3B performance
 
