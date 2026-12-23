@@ -1,0 +1,572 @@
+--- a/arch/qwen4exp_fp8/qwen4exp_fp8.cpp
++++ b/arch/qwen4exp_fp8/qwen4exp_fp8.cpp
+@@ -302,6 +302,7 @@
+      * carries one under `draft.` and the deployment speculates. It then replaces the MTP head: one
+      * forward proposes the whole block instead of one chained forward per draft token. */
+     bool          have_df = false;
++    bool rc_tree = false;
+     Dflash2       df{};
+     Dflash2::Wire dfw{};
+     rad_kvgroup   kv_draft = 0;
+@@ -393,6 +394,7 @@
+     o.tok_embd     = m.w_tok;
+     o.head_w       = m.w_lm_head;
+     o.kv_repl_ok   = true;
++    if (m.rc_tree) o.tree = &m.rc_tree;
+     o.allow_couple = true;
+     {
+         const char* re = std::getenv("RADIANCE_DF2_REPL");
+@@ -1453,6 +1455,11 @@
+                      {}, {m.b_rope_cs = decl_b(b, nm.f("rope_cs"), RAD_F32,
+                                                {rope_table_rows(g), m.n_rot})});
+ 
++    m.rc_tree = ctx->draft_tree && m.n_taps > 0 && ctx->max_spec == 7 && std::getenv("RC_TREE");
++    if (m.rc_tree && (g.max_seqs!=1 || m.qsacfg.ratio!=4 || ctx->draft_coupling)) {
++        fprintf(stderr, "RC tree requires one sequence, QSA ratio 4, uncoupled DFlash2\n");
++        return RAD_E_UNSUPPORTED;
++    }
+     AttnGatedQ::Wire aw{};
+     aw.x = m.b_h; aw.h = m.a_x; aw.qg = m.b_qg; aw.k = m.b_k; aw.v = m.b_v;
+     aw.q = m.b_q; aw.attn = m.a_attn; aw.gate = m.b_gate;
+@@ -1662,8 +1669,13 @@
+                 qc.emit_sel = lay.attn.qsa_sel != 0;
+                 RAD_ARCH_TRY(lay.qsa.declare(b, nm, g, (int)l, qc, m.qsaw, aw.h,
+                                              &m.kv_qsa_bkey));
++                if (m.rc_tree && (!lay.qsa.op_wpt || !lay.attn.qsa_sel)) {
++                    fprintf(stderr, "RC missing QSA WPT/selection at layer %d\n", (int)l);
++                    return RAD_E_UNSUPPORTED;
++                }
+             }
+         } else {
++            lay.gdn.tree = m.rc_tree;
+             GdnQ::Src gs{};
+             gs.in_qkv   = src_l(nm, m.gguf, pre, (long long)l,
+                                 "linear_attn.in_proj_qkv.weight", "attn_qkv.weight");
+@@ -1690,6 +1702,10 @@
+             lay.gdn.ar_out_take = lay.hc_mix.ar_take();
+             RAD_ARCH_TRY(lay.gdn.declare(b, nm, g, m.gcfg, (int)l, m.kv_state, m.kv_conv, gw, gs,
+                                          false, false, kArNone, lay.hc_mix.op_ar_write != 0));
++            if (m.rc_tree && (!lay.gdn.op_cr_tree || lay.gdn.cr_tree_rows < 8)) {
++                fprintf(stderr, "RC missing GDN tree at layer %d\n", (int)l);
++                return RAD_E_UNSUPPORTED;
++            }
+         }
+ 
+         HyperConn::Src ffns{};
+@@ -2662,6 +2678,7 @@
+             const long long bs = rad_meta_geti(meta, "draft.dflash_config.block_size", 8);
+             out->draft_depth = bs > 1 ? (int)(bs - 1) : 7;
+             out->draft_depth_fixed = 1;
++            if (std::getenv("RC_TREE")) out->tree_pays = 1;
+         } else {
+             static std::atomic<bool> warned{false};
+             if (!warned.exchange(true))
+--- a/arch/common/rad_block_attn_gated_q.h
++++ b/arch/common/rad_block_attn_gated_q.h
+@@ -265,6 +265,7 @@
+     /* What this step's attention reads of the selection (QsaUse, rad_arch.h); the architecture
+      * hands it to the indexer, which runs first, and step() takes its path by the same call. */
+     int qsa_use(const RadBatch* batch) const {
++        if (batch->spec_parent && batch->draft_pass == 0) return kQsaSelect;
+         if (!qsa_sel || !qsa_sequ || op_fill || qsa_eager()) return kQsaSelect;
+         const RadKVGroupBatch* kvb = kv_batch(batch, kv);
+         /* A streamed group may be ring-bound, where every pass is sparse and the resolve rewrites
+@@ -1123,6 +1124,7 @@
+ #ifdef RAD_SEALKV_NATIVE
+                             op_seal_attn ||
+ #endif
++                            (batch->spec_parent && batch->draft_pass == 0) ||
+                             ring_bound || T == batch->n_seq || qsa_exact_to <= 0 ||
+                             reach > qsa_exact_to);
+     /* At or below the bound a step of one row a sequence has no selection (qsa_use): the sparse
+--- a/arch/qwen4exp_fp8/rad_block_ple.h
++++ b/arch/qwen4exp_fp8/rad_block_ple.h
+@@ -500,7 +500,7 @@
+                     praw(batch->cu_seqlens, RAD_I32, D + 1),
+                     RAD_W(w_mult), RAD_W(w_vsz), RAD_W(w_off),
+                     praw(tk_idx, RAD_I32, D),
+-                    praw(batch->ctx_lens, RAD_I32, D),
++                    praw(batch->spec_parent ? batch->spec_parent : batch->ctx_lens, RAD_I32, D),
+                     praw(batch->num_accepted, RAD_I32, D),
+                     brows(b_ids, DT), RAD_NONE);
+     /* The prompt following the last prefill chunk is hashed in the same launch into the rows
+@@ -597,7 +597,7 @@
+                     brows(b_gvn, DT), RAD_W(w_conv), kv_cache(kv_conv, layer_),
+                     praw(batch->cu_seqlens, RAD_I32, D + 1), brows(b_gv, DT),
+                     praw(cv_idx, RAD_I32, D),
+-                    praw(batch->ctx_lens, RAD_I32, D),
++                    praw(batch->spec_parent ? batch->spec_parent : batch->ctx_lens, RAD_I32, D),
+                     praw(batch->num_accepted, RAD_I32, D),
+                     brows(b_out, DT));
+     const int64_t ck = batch->ckpt_cut;
+--- a/libgeneric/gen_ngram_ids.hip
++++ b/libgeneric/gen_ngram_ids.hip
+@@ -91,7 +91,13 @@
+         bool cut = false;
+         for (uint32_t k = 1; k < ngram; ++k) {
+             if (cut || sh[k - 1] == eos) { cut = true; sh[k] = eos; continue; }
+-            const uint32_t q = p - k;
++            // Qwen4 B1 verify: a negative history marker identifies the parent vector.
++            uint32_t q = p - k;
++            if (nacc && hini && hini[0] == -1 && gridDim.y==1 && slen<=8) {
++                int a = (int)lt;
++                for (uint32_t j=0;j<k;++j) a=a>0 ? hini[a] : a-1;
++                q=(uint32_t)((int)ctx+a);
++            }
+             sh[k] = q < ctx ? prev[q] : (long long)tok[bos + (q - ctx)];
+         }
+ 
+--- a/libgeneric/gen_ple_conv_bf16.hip
++++ b/libgeneric/gen_ple_conv_bf16.hip
+@@ -126,7 +126,12 @@
+ #pragma unroll
+         for (uint32_t j = 0; j < kPcMaxW; ++j) {
+             if (j < wid) {
+-                const int32_t src = t - (int32_t)hist + (int32_t)(j * dil);
++                const int lag = (int)hist - (int)(j*dil);
++                int src = t - lag;
++                if (nacc && hini && hini[0]==-1 && dil>1 && slen<=8) {
++                    src=t;
++                    for (int z=0;z<lag;++z) src=src>0 ? hini[src] : src-1;
++                }
+                 const float v = src >= 0 ? bf16_to_f32(xc[(size_t)src * xld])
+                                          : (hc ? bf16_to_f32(hc[(src + (int32_t)hist) * cs_tok]) : 0.0f);
+                 float tap = wt[j];
+--- a/libr4d/r4d_qsa_work_bkey_tail_bf16.hip
++++ b/libr4d/r4d_qsa_work_bkey_tail_bf16.hip
+@@ -95,7 +95,7 @@
+         const int sl = sidx[(size_t)s * sidx_ld];
+         if (sl < 0 || sl >= slots) continue;
+         const size_t src_off = (size_t)t * k_ld;
+-        const size_t dst_off = (size_t)sl * s_slot + (size_t)(pos[t] % ring) * s_row;
++        const size_t dst_off = (size_t)sl * s_slot + (size_t)((pos[t0] + t - t0) % ring) * s_row;
+         state[dst_off + c] = k[src_off + c];
+     }
+ 
+@@ -109,7 +109,7 @@
+             for (int j = 0; j < ncomp; ++j) bpos[(size_t)w * bstep + j] = 0;
+         }
+         for (int i = g0; i < seqs && i < kMaxSeq && i < wend; ++i)
+-            nc[i] = cu[i + 1] > cu[i] ? (pos[cu[i + 1] - 1] + 1) / kRatio : 0;
++            nc[i] = cu[i + 1] > cu[i] ? (pos[cu[i]] + cu[i + 1] - cu[i]) / kRatio : 0;
+ #pragma unroll
+         for (int g = 0; g < GPW; ++g) {
+             pw[g] = -1;
+@@ -125,7 +125,7 @@
+         for (int i = 0; i < seqs && i < kMaxSeq; ++i) {
+             const int t0 = cu[i], t1 = cu[i + 1];
+             if (t1 <= t0) continue;
+-            const int p0 = pos[t0], p1 = pos[t1 - 1];
++            const int p0 = pos[t0], p1 = p0 + t1 - t0 - 1;
+             const int lo = p0 / kRatio;
+             const int hi = (p1 + 1) / kRatio - 1;
+             for (int b = lo; b <= hi; ++b) {
+--- a/libgeneric/gen_qsa_select_bf16.hip
++++ b/libgeneric/gen_qsa_select_bf16.hip
+@@ -283,7 +283,8 @@
+         /* Above topk blocks the table is full (ties fill it), unless topk or fewer are live:
+          * then T is 0, every live key was emitted, and the slots past them hold nothing. */
+         uint32_t out = (n <= topk || T == 0u) ? sh_out : (uint32_t)topk;
+-        const int32_t part = (n < nb && (p + 1) % ratio != 0) ? tb[n] : -1;
++        const int32_t part = (n < nb && (p + 1) % ratio != 0)
++            ? tb[n + (pos && nseq==1 && ratio==4 && pos[0]+m==p+4 ? 1 : 0)] : -1;
+         if (part >= 0) ou[out++] = part;
+         for (uint32_t i = out; i < (uint32_t)(topk + 1); ++i) ou[i] = -1;
+         nsel[m] = (int32_t)out;
+@@ -767,7 +768,8 @@
+     /* ---- the partial page, appended last, as above. */
+     if (t == 0) {
+         uint32_t out = (n <= topk || T == 0u) ? sh_out : (uint32_t)topk;
+-        const int32_t part = (n < nb && (p + 1) % ratio != 0) ? tb[n] : -1;
++        const int32_t part = (n < nb && (p + 1) % ratio != 0)
++            ? tb[n + (pos && nseq==1 && ratio==4 && pos[0]+m==p+4 ? 1 : 0)] : -1;
+         if (part >= 0) ou[out++] = part;
+         for (uint32_t i = out; i < (uint32_t)(topk + 1); ++i) ou[i] = -1;
+         nsel[m] = (int32_t)out;
+@@ -1148,7 +1150,8 @@
+          * padding loop overwrite ties with -1. The exception is the same as there: topk or
+          * fewer live blocks, all of them emitted. */
+         uint32_t out = all ? n_hi : (uint32_t)topk;
+-        const int32_t part = (n < nb && (p + 1) % ratio != 0) ? tb[n] : -1;
++        const int32_t part = (n < nb && (p + 1) % ratio != 0)
++            ? tb[n + (pos && nseq==1 && ratio==4 && pos[0]+m==p+4 ? 1 : 0)] : -1;
+         if (part >= 0) ou[out++] = part;
+         for (uint32_t i = out; i < (uint32_t)(topk + 1); ++i) ou[i] = -1;
+         nsel[m] = (int32_t)out;
+--- a/arch/common/rad_block_dflash2.h
++++ b/arch/common/rad_block_dflash2.h
+@@ -325,6 +325,7 @@
+      * and the selector strides by it, so each has an op of its own; every other op is per row. */
+     rad_op op_aconv_lo[MAX_LAYERS] = {}, op_fconv_lo[MAX_LAYERS] = {}, op_sel_lo = 0;
+     int64_t block_lo = 0;
++    bool rc_fused = false;
+     int64_t sel_lo_nodes = 0;   /* a tree's nodes at the short block (op_sel_lo) */
+     rad_op op_qrope = 0, op_krope = 0, op_store = 0, op_attn = 0;
+     /* LiLiCorr: the attention with each layer's sinks, a weight, so one op a layer. */
+@@ -1170,9 +1171,13 @@
+         cfg.tree = false;
+     }
+     if (cfg.tree) {
++        rc_fused = std::getenv("RC_FUSE") && std::getenv("RC_TREE") && g.world==2 &&
++                   cfg.nodes()==7 && cfg.steps()==7 && cfg.sel_topk==16 && top_w==32 &&
++                   dhead.topk.sharded && w.dgath && !block_lo;
++        if (rc_fused) fprintf(stderr,"RC fused TP2 merge, lattice selector and branch proposals\n");
+         op_sel = dflash_decl_tree(b, g, cfg.steps(), cfg.sel_topk, cfg.sel_rank, cfg.block,
+                                   cfg.nodes(), cfg.tree_temp, w_pred, w_succ,
+-                                  {w.cand, w.unary, w.hp}, w.tokens, w.parents);
++                                  {w.cand, rc_fused ? w.dgath : w.unary, w.hp}, w.tokens, w.parents);
+         if (!op_sel) {
+             rad_note(b, "DFlash2: no library serves dflash_tree here; the drafter proposes its "
+                         "selector's chain");
+@@ -1186,7 +1191,7 @@
+         sel_lo_nodes = std::min<int64_t>(cfg.nodes(), block_lo - 1);
+         op_sel_lo = dflash_decl_tree(b, g, block_lo - 1, cfg.sel_topk, cfg.sel_rank, block_lo,
+                                      sel_lo_nodes, cfg.tree_temp, w_pred, w_succ,
+-                                     {w.cand, w.unary, w.hp}, w.tokens, w.parents);
++                                     {w.cand, rc_fused ? w.dgath : w.unary, w.hp}, w.tokens, w.parents);
+         if (!op_sel_lo) {
+             rad_note(b, "DFlash2: no library serves dflash_tree at the short block; the tree keeps "
+                         "its own block under load");
+@@ -1499,7 +1504,13 @@
+     dhead.step_logits(c, S, w.sel_h, w.dq, w.ds, w.dsum, w.dlog, w_thead);
+     if (op_dpad) RAD_ISSUE_N(c, op_dpad, S, bcol(w.dlog, pad_lo, pad_n, S));
+     if (op_dcap) RAD_ISSUE_N(c, op_dcap, S, brows(w.dlog, S), brows(w.dlog, S));
+-    dhead.step_topk_rerank_merge(c, S, w.sel_h, w.dlog, w.cand, w.unary, w.dpair, w.dgath, w_lm);
++    if (rc_fused) {
++        dhead.topk.step_topk(c, S, w.dlog, w.cand, w.unary, w.dpair);
++        if (dhead.op_drerank)
++            RAD_ISSUE_N(c, dhead.op_drerank, S, brows(w.sel_h, S), RAD_W(w_lm), brows(w.cand, S),
++                        brows(w.cand, S), brows(w.unary, S), brows(w.dpair, S));
++        RAD_ISSUE(c, dhead.topk.op_gather, brows(w.dpair, S), brows(w.dgath, S));
++    } else dhead.step_topk_rerank_merge(c, S, w.sel_h, w.dlog, w.cand, w.unary, w.dpair, w.dgath, w_lm);
+ 
+     RAD_ISSUE_N(c, op_hp, S, brows(w.sel_h, S), RAD_W(w_selp), brows(w.hp, S));
+     /* A tree's outputs as views exactly its nodes wide, at the buffers' row pitch: at the short
+@@ -1507,7 +1518,7 @@
+     const int64_t nn = lo ? sel_lo_nodes : cfg.nodes();
+     if (cfg.tree)
+         RAD_ISSUE_N(c, lo ? op_sel_lo : op_sel, batch->n_seq, bcol(w.cand, 0, cfg.sel_topk, S),
+-                    bcol(w.unary, 0, cfg.sel_topk, S), brows(w.hp, S),
++                    rc_fused ? brows(w.dgath, S) : bcol(w.unary, 0, cfg.sel_topk, S), brows(w.hp, S),
+                     praw(batch->token_ids, RAD_I32, T), RAD_W(w_pred), RAD_W(w_succ),
+                     bcol(w.tokens, 0, nn, batch->n_seq), bcol(w.parents, 0, nn, batch->n_seq));
+     else
+@@ -1746,6 +1757,12 @@
+     if (o.tree && *o.tree) {
+         dc.tree      = true;
+         dc.tree_temp = 1.25;
++        if (std::getenv("RC_TREE") && dc.tree_nodes==7) {
++            const char* mode=std::getenv("RC_TREE");
++            dc.tree_temp=!std::strcmp(mode,"always") ? 100000.f :
++                         !std::strcmp(mode,"chain") ? 1e-6f : 1.75f;
++            fprintf(stderr,"RC tree enabled: B1 QSA page fork, gap %.6f\n",dc.tree_temp);
++        }
+         dw.parents   = decl_b(b, nm.f("dflash_parents"), RAD_I32, {dg.max_seqs, nodes});
+         if (o.short_half_on_tree16 && dc.block >= 16 && (dc.block & (dc.block - 1)) == 0) {
+             dc.short_block = 1;
+--- a/libgeneric/gen_dflash_tree_bf16.hip
++++ b/libgeneric/gen_dflash_tree_bf16.hip
+@@ -1,3 +1,5 @@
++#include <cstdlib>
++#include <cstring>
+ #include "gen_common.h"
+ // DFlash2's candidate lattice grown best-first into a tree (rad_drafter_tree), one workgroup per
+ // sequence. docs/OPS.md, `dflash_tree`, is the contract; libref's ref_dflash_tree the reference.
+@@ -41,6 +43,164 @@
+     int* __restrict__ tok_out, int* __restrict__ par_out, int steps, int K, int R, int V, int N,
+     float inv_temp, int cand_ld, int hp_ld, int out_ld, int anchor_stride)
+ {
++  // The host reserves negative inverse temperatures for this geometry.
++  // Positive temperatures retain the general selector below.
++  if (inv_temp<0 && N==7 && steps==7 && K==16 && R==256 && gridDim.x==1) {
++  // One wave per position. Sort each rank's local candidates and retain the
++  // upper half of their bitonic merge directly in LDS for the selector.
++  __shared__ int ids[7*16];
++  __shared__ float scores[7*16];
++  const bool merged=cand_ld<0;
++  if (merged) {
++    const unsigned l=threadIdx.x&31u, w=threadIdx.x>>5;
++    if (w<7) {
++      using Key=unsigned long long;
++      auto load=[&](unsigned j)->Key {
++        int id=__float_as_int(unary[128*w+2*j]);
++        if (id<0) return 0;
++        unsigned u=__float_as_uint(unary[128*w+2*j+1]);
++        u=(u&0x80000000u) ? ~u : (u|0x80000000u);
++        return ((Key)u<<32) | (0xffffffffu-(unsigned)id);
++      };
++      auto flip=[&](Key x,int j)->Key {
++        return ((Key)__shfl_xor((unsigned)(x>>32),j,32)<<32) | __shfl_xor((unsigned)x,j,32);
++      };
++      Key a=load(l), b=load(l+32);
++      #pragma unroll
++      for(int k=2;k<=32;k*=2) {
++        #pragma unroll
++        for(int j=k/2;j>0;j/=2) {
++          const Key x=flip(a,j),y=flip(b,j);
++          const bool hi=!!(l&k)==!!(l&j);
++          a=hi ? (a>x?a:x) : (a<x?a:x);
++          b=hi ? (b>y?b:y) : (b<y?b:y);
++        }
++      }
++      b=flip(b,31);
++      a=a>b?a:b;
++      #pragma unroll
++      for(int j=16;j>0;j/=2) {
++        const Key x=flip(a,j);
++        a=(l&j)?(a<x?a:x):(a>x?a:x);
++      }
++      if(l<16) {
++        unsigned u=(unsigned)(a>>32);
++        ids[w*16+l]=a ? (int)(0xffffffffu-(unsigned)a) : -1;
++        scores[w*16+l]=a ? __uint_as_float((u&0x80000000u)?(u&0x7fffffffu):~u) : -INFINITY;
++      }
++    }
++    __syncthreads();
++    cand=ids; unary=scores; cand_ld=16;
++  }
++  const int s    = blockIdx.x;
++  const int tid  = threadIdx.x;
++  const int lane = tid & (DTR_WAVE - 1);
++  const int wave = tid / DTR_WAVE;
++
++  // a[r] = pred[pid][r] * hp[r]: the candidate-independent half, computed once per step.
++  __shared__ float sa[DTR_MAX_R];
++  __shared__ float ssc[DTR_MAX_K];
++  __shared__ int   spid;            // the token the previous step chose: this step's predecessor
++
++  // Candidates per wave, at most: c = wave, wave + DTR_WAVES, ...
++  constexpr int CPW = (DTR_MAX_K + DTR_WAVES - 1) / DTR_WAVES;
++
++  // Seven primary edges and the conditional continuation of each eligible fork.
++  // Scratch in the parent output is consumed only by ADV_BTAKE, before dispatch.
++  __shared__ int alt[3];
++  // Diagnostics compare equal-length paths with a duplicate or a poisoned sibling.
++  const int test = inv_temp<=-3.f ? (int)(-inv_temp)-2 : 0;
++  inv_temp=-inv_temp;
++  if (tid==0) {
++    par_out[3]=par_out[4]=par_out[5]=-1;
++    par_out[6]=test ? 0x524351+test : (merged ? 0x524351 : 0x524350);
++  }
++  for (int iter = 0; iter < 10; ++iter) {
++    const int side = iter<7 ? -1 : iter==9 ? 1 : 0;
++    const int l = iter<7 ? iter : iter==7 ? 1 : 2;
++    if (iter==7) { if (tid==0) spid=alt[0]; __syncthreads(); }
++    if (iter==9) { if (tid==0) spid=alt[1]; __syncthreads(); }
++    if (side>=0 && alt[side]<0) continue;
++    const long row = (long)s * steps + l;
++    // Candidate ids and unary scores do not depend on the predecessor, so load them first,
++    // overlapping the codebook row fetch. A wave past K re-reads the last candidate and scores
++    // nothing.
++    int   cid[CPW];
++    float un[CPW];
++#pragma unroll
++    for (int i = 0; i < CPW; ++i) {
++      const int c = wave + i * DTR_WAVES;
++      const long at = row * cand_ld + (c < K ? c : K - 1);
++      cid[i] = cand[at];
++      un[i]  = unary[at];
++    }
++    // Step 0's predecessor is the committed anchor; later steps use the previous pick, left in
++    // LDS by thread 0 before the barrier that ended that step.
++    const int pid = (l == 0) ? anchor[(long)s * anchor_stride] : spid;
++    const bool pid_ok = pid >= 0 && pid < V;
++
++    const gen_u16* __restrict__ prow = pred + (long)(pid_ok ? pid : 0) * R;
++    /* hp absent means ones: the predecessor's row is used as is, without reading a plane. */
++    if (!pid_ok) {
++      for (int r = tid; r < R; r += DTR_THREADS) sa[r] = 0.0f;
++    } else if (hp) {
++      const gen_u16* __restrict__ hrow = hp + row * hp_ld;
++      for (int r = tid; r < R; r += DTR_THREADS)
++        sa[r] = gen_bf2f(prow[r]) * gen_bf2f(hrow[r]);
++    } else {
++      for (int r = tid; r < R; r += DTR_THREADS)
++        sa[r] = gen_bf2f(prow[r]);
++    }
++    __syncthreads();
++
++    // One wave per candidate. R is a multiple of the wave size, so the reduction is a barrier-free
++    // xor butterfly. An out-of-range candidate reads row 0 and drops the sum, keeping the loads
++    // out of a branch.
++#pragma unroll
++    for (int i = 0; i < CPW; ++i) {
++      const int c = wave + i * DTR_WAVES;
++      if (c < K) {
++        const bool ok = cid[i] >= 0 && cid[i] < V;
++        const gen_u16* __restrict__ srow = succ + (long)(ok ? cid[i] : 0) * R;
++        float acc = 0.0f;
++#pragma unroll 8
++        for (int r = lane; r < R; r += DTR_WAVE) acc += sa[r] * gen_bf2f(srow[r]);
++        acc = gen_wave_sum32(ok ? acc : 0.0f);
++        if (lane == 0) ssc[c] = acc + un[i];
++      }
++    }
++    __syncthreads();
++
++    // K <= 32 and the walk is serial, so one thread does the argmax. Ties go to the lower index
++    // (row_topk's rule, the more likely candidate). Seeded at -inf, as in ref, so a NaN in the
++    // first slot cannot win by position.
++    if (tid == 0) {
++      int   best = 0;
++      float bv   = -INFINITY;
++      for (int c = 0; c < K; ++c)
++        if (ssc[c] > bv) { bv = ssc[c]; best = c; }
++      const int tok = cand[row * cand_ld + best];
++      spid = tok;
++      if (side<0) {
++        tok_out[l]=tok;
++        if (l<3) {
++          float next=-INFINITY;
++          int id=-1;
++          for (int c=0;c<K;++c) {
++            int t=cand[row*cand_ld+c];
++            if (c!=best && t>=0 && t<V && t!=tok && ssc[c]>next) {
++                id=t; next=ssc[c];
++            }
++          }
++          par_out[l]=alt[l]=(inv_temp<2.f && id>=0 && (bv-next)*inv_temp < 1.0f) ? id : -1;
++        }
++      } else par_out[iter-4]=tok;
++    }
++    // The next step reads spid and overwrites sa, which other threads may still be reading.
++    __syncthreads();
++  }
++  return;
++  }
+   const int s    = blockIdx.x;
+   const int tid  = threadIdx.x;
+   const int lane = tid & (DTR_WAVE - 1);
+@@ -231,7 +391,20 @@
+ 
+     const long long rows    = M * steps;
+     const long long cand_ld = dt_plane(cand, RAD_I32, K, rows);
+-    const long long un_ld   = dt_plane(un,   RAD_F32, K, rows);
++    const char* mode=std::getenv("RC_TREE");
++    const bool rc=mode && M==1 && N==7 && steps==7 && K==16 && R==256;
++    float policy=(float)(1.0/temp);
++    if(rc) {
++        if(!std::strcmp(mode,"control")) policy=-3.f;
++        else if(!std::strcmp(mode,"mirror")) policy=-4.f;
++        else if(!std::strcmp(mode,"poison")) policy=-5.f;
++        else if(!std::strcmp(mode,"chain")) policy=-2.f;
++        else policy=-policy;
++    }
++    const bool merged=rc && un->rank==3 && un->dtype==RAD_F32 && un->shape[0]==7 &&
++                      un->shape[1]==64 && un->shape[2]==2 && gen_contig(un) &&
++                      M==1 && N==7 && steps==7 && K==16 && R==256;
++    const long long un_ld   = merged ? cand_ld : dt_plane(un, RAD_F32, K, rows);
+     const long long out_ld  = dt_plane(tok,  RAD_I32, N, M);
+     const long long par_ld  = dt_plane(par,  RAD_I32, N, M);
+     const bool      has_hp  = hp && hp->data;
+@@ -253,6 +426,6 @@
+                        has_hp ? (const gen_u16*)hp->data : nullptr, (const int*)anc->data,
+                        (const gen_u16*)pr->data, (const gen_u16*)sc->data,
+                        (int*)tok->data, (int*)par->data, (int)steps, (int)K, (int)R, (int)V, (int)N,
+-                       (float)(1.0 / temp), (int)cand_ld, (int)hp_ld, (int)out_ld, (int)astr);
++                       policy, merged ? -1 : (int)cand_ld, (int)hp_ld, (int)out_ld, (int)astr);
+     return GEN_RAW((int)hipGetLastError());
+ }
+--- a/core/sched/advance_impl.h
++++ b/core/sched/advance_impl.h
+@@ -385,6 +385,37 @@
+             S.tok[1 + j] = a.src[(int64_t)i * a.src_pitch + j];
+         if (a.par) {
+             for (int32_t j = 0; j < a.round; ++j) S.par[j] = a.par[(int64_t)i * a.src_pitch + j];
++            // A page fork carries three runner-ups, three continuations and
++            // a selector tag. Consume the scratch before any parent lookup.
++            // par[29] is outside this seven-node tree and survives host readback.
++            // 0/1 = separate/fused selector, 2/3/4 = control/mirror/poison.
++            static_assert(RAD_SCHED_MAX_SPEC > 29);
++            if (a.round==7 && (S.par[6]>=0x524350 && S.par[6]<=0x524354)) {
++                S.par[29]=S.par[6];
++                const int first=(4-(S.ctx&3))&3;
++                const int32_t side=first ? S.par[first-1] : -1;
++                const int second=first==1 ? S.par[3] : S.par[5];
++                const int third=S.par[4];
++                for (int j=0;j<7;++j) S.par[j]=j;
++                if (first && (S.par[29]==0x524353 || S.par[29]==0x524354)) {
++                    S.par[first+3]=first-1;
++                    for (int j=first+4;j<=7;++j)
++                        S.tok[j]=S.par[29]==0x524353 ? S.tok[j-4] : 0;
++                }
++                if (S.par[29]>=0x524352) {
++                    // The control path is 3 tokens long. Mirror forces the alternate by
++                    // poisoning the original sibling. Leave the CPU verifier unchanged.
++                    int limit=first && S.par[29]!=0x524352 ? first+4 : 8;
++                    int pad=first && S.par[29]==0x524353 ? first : 4;
++                    for (int j=pad;j<limit;++j) S.tok[j]=0;
++                } else if (side>=0) {
++                    const int at=first+4;
++                    S.par[at-1]=first-1;
++                    S.tok[at]=side;
++                    if (first<3) S.tok[at+1]=second;
++                    if (first<2) S.tok[at+2]=third;
++                }
++            }
+             S.ntree = a.round;
+         } else {
+             S.ntree = 0;
+@@ -451,6 +482,19 @@
+     const int32_t slot = adv_i32(a, e.slot_off)[k];
+     if (slot < 0) return;
+ 
++    if (P.kind == 3) {
++        // Raw QSA keys live in a ring. The secondary page is always partial,
++        // so it has no compressed block key to copy.
++        const int base=S.head-S.acc;
++        auto* keys=reinterpret_cast<uint16_t*>(lay)+(int64_t)slot*P.n_ent*P.n_chan;
++        for(int t=0;t<np;++t) {
++            const int from=S.path[t], to=t+1;
++            if (from==to) continue;
++            for(int ch=c0;ch<P.n_chan;ch+=cstep)
++                keys[((base+to)%P.n_ent)*P.n_chan+ch]=keys[((base+from)%P.n_ent)*P.n_chan+ch];
++        }
++        return;
++    }
+     if (P.kind == ADV_POOL_CONV) {
+         /* Work item h: channels [h * kAdvConvChunk, +kAdvConvChunk), a thread per channel. */
+         const int32_t ch0 = h * kAdvConvChunk;
+--- a/core/engine_draft.cpp
++++ b/core/engine_draft.cpp
+@@ -362,6 +362,8 @@
+         const Program& p = rk.program;
+         for (size_t g = 1; g < p.kv_groups.size() && (int)g < a.n_groups; ++g) {
+             const RadKVGroupDecl& d = p.kv_groups[g].decl;
++            const auto& nm=p.kv_groups[g].name;
++            if (nm=="kv_qsa_bkey" || nm=="kv_draft") continue;
+             const int kind = d.kind;
+             if (kind != RAD_KV_FULL && kind != RAD_KV_WINDOW && kind != RAD_KV_CONV &&
+                 kind != RAD_KV_LINEAR)
+@@ -381,7 +383,14 @@
+             q.layer_stride = b->layer_stride;
+             q.n_layers     = layers;
+             q.grp          = (int32_t)g;
+-            if (kind == RAD_KV_FULL || kind == RAD_KV_WINDOW) {
++            if (nm=="kv_qsa_tail") {
++                if (bits!=16 || b->rank!=4 || b->shape[1]!=1 || b->shape[2]!=11 || b->shape[3]!=128) {
++                   RAD_ERR("RC tail layout %d/%d/%lld/%lld/%lld",bits,b->rank,
++                     (long long)b->shape[1],(long long)b->shape[2],(long long)b->shape[3]);
++                   return RAD_E_UNSUPPORTED;
++                }
++                q.kind=3; q.n_head=1; q.n_ent=b->shape[2]; q.n_chan=b->shape[3];
++            } else if (kind == RAD_KV_FULL || kind == RAD_KV_WINDOW) {
+                 if (b->rank != 4) continue;
+                 const int64_t row = bits > 0 ? b->shape[3] * bits / 8 : 0;
+                 if (row <= 0 || row % 4 || (bits != 8 && bits != 16 && bits != 32) ||
+@@ -1339,6 +1348,15 @@
+     draft_out_.assign((size_t)block_rows_ * (size_t)steps, 0);
+     for (int i = 0; i < block_rows_; ++i) {
+         const StepSlot& S = slots_host_[block_row_[(size_t)i].card];
++        if (tree_ && steps==7 && std::getenv("RC_TREE")) {
++            if (S.par[29]<0x524352 && S.par[29]!=(std::getenv("RC_FUSE") ? 0x524351 : 0x524350)) { RAD_ERR("RC missing tree selector"); return RAD_E_STATE; }
++            static thread_local long n=0,forks=0,hits=0,tokens=0,deep=0;
++            int f=0,alt=0;
++            for(int j=0;j<7;++j) f+=S.par[j]!=j;
++            for(int j=0;j<S.npath;++j) alt+=S.path[j]!=j+1;
++            n++; forks+=f; hits+=alt>0; tokens+=alt; deep+=alt>=2;
++            if(n==1 || n%16==0) RAD_INFO("RC tree steps=%ld fork=%ld hit=%ld side=%ld deep=%ld",n,forks,hits,tokens,deep);
++        }
+         for (int j = 0; j < steps; ++j)
+             draft_out_[(size_t)i * (size_t)steps + (size_t)j] = S.tok[1 + j];
+     }
