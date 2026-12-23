@@ -6,6 +6,8 @@
 
 ## 独立引擎实施顺序
 
+[独立引擎进度跟踪](docs/native-engine/progress.md)按 P0、P1、P2 列出九项工作、验收条件、当前问题和最近提交。
+
 [八阶段实施计划](docs/native-engine/README.md)列出共用接口、任务编号和验收方法。[独立原型](docs/native-engine/run.md)已在单张 32 GiB R9700 上完成 128K 进程重启和三分支独立对照。下表是各阶段的目标，具体完成度见[实验报告](benchmarks/results/20261223-native-engine/README.md)。
 
 | 阶段 | 交付物 | 在新引擎上验证的结果 |
