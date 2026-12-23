@@ -6,7 +6,7 @@ import unittest
 
 root = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(root/'python'), str(root/'benchmarks')]
-from native_quality import addition
+from native_quality import addition, passed, recall, RECEIPT
 from native_quality_compare import compare
 from rcptc_native.chat import render
 
@@ -57,12 +57,21 @@ class ChatTest(unittest.TestCase):
         b = dict(row,tp=2)
         report = compare(a,b,row,row)
         self.assertTrue(report['native_equal'])
-        self.assertFalse(report['results']['tp1']['direct_addition'])
+        self.assertFalse(report['results']['tp1']['task_pass'])
         self.assertFalse(compare(a,dict(b,logits=['c']),row,row)['native_equal'])
         with self.assertRaises(ValueError):
             compare(a,b,dict(row,input='b'),row)
         with self.assertRaises(ValueError):
             compare(a,b,row,dict(row,limit=384))
+
+    def test_recall(self):
+        ids = recall(Tokenizer(), 2048)
+        self.assertEqual(len(ids),2048)
+        text = ''.join(map(chr,ids))
+        self.assertEqual(text.count(RECEIPT),1)
+        self.assertLess(text.index(RECEIPT),len(text)//4)
+        self.assertTrue(passed('recall', RECEIPT+'\n'))
+        self.assertFalse(passed('recall', 'Guess '+RECEIPT))
 
     def test_grade(self):
         self.assertTrue(addition('def add(x: int, y: int): return y+x'))

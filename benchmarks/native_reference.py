@@ -6,7 +6,7 @@ from pathlib import Path
 import struct
 
 from tokenizers import Tokenizer
-from native_quality import CASES, addition, fixture
+from native_quality import CASES, CODE_CASES, passed, fixture
 from run_mtp import request
 from serve import server
 
@@ -39,7 +39,7 @@ def main():
     p.add_argument('model', type=Path)
     p.add_argument('tokenizer')
     p.add_argument('folder', type=Path)
-    p.add_argument('--cases', nargs='+', choices=CASES, default=list(CASES))
+    p.add_argument('--cases', nargs='+', choices=CASES, default=list(CODE_CASES))
     p.add_argument('--sizes', nargs='+', type=int, default=[128,8192,131072])
     p.add_argument('--max-new', type=int, default=192)
     args = p.parse_args()
@@ -56,10 +56,10 @@ def main():
                 text = tok.decode(ids)
                 row = dict(input=hashlib.sha256(struct.pack(f'<{len(x)}q',*x)).hexdigest(),
                            n=len(x),case=case,ids=ids,stop=stop,text=text,
-                           limit=args.max_new,direct_addition=addition(text))
+                           limit=args.max_new,task_pass=passed(case, text))
                 with (args.folder/f'{case}-{n}.json').open('x') as f:
                     json.dump(row, f, ensure_ascii=False)
-                print(case, len(x), stop, row['direct_addition'], flush=True)
+                print(case, len(x), stop, row['task_pass'], flush=True)
 
 
 if __name__=='__main__':

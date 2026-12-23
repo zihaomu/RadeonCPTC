@@ -2,7 +2,7 @@
 import argparse
 import json
 from pathlib import Path
-from native_quality import addition, CASES
+from native_quality import passed, CASES, CODE_CASES
 
 
 def compare(native, peer, control, reference):
@@ -21,7 +21,7 @@ def compare(native, peer, control, reference):
     match = all(native[k]==peer[k] for k in keys)
     scores = {}
     for name,r in zip(('tp1','tp2','same_weights','independent'),rows,strict=True):
-        scores[name] = dict(steps=len(r['ids']),stop=r['stop'],direct_addition=addition(r['text']))
+        scores[name] = dict(steps=len(r['ids']),stop=r['stop'],task_pass=passed(r['case'],r['text']))
     return dict(case=native['case'],n=native['n'],input=native['input'],limit=native['limit'],
                 trace=trace,native_equal=match,results=scores)
 
@@ -30,9 +30,9 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ('tp1','tp2','control','reference'):
         p.add_argument(name,type=Path)
-    p.add_argument('--cases',nargs='+',choices=CASES,default=list(CASES))
+    p.add_argument('--cases',nargs='+',choices=CASES,default=list(CODE_CASES))
     p.add_argument('--sizes',nargs='+',type=int,default=[128,8192,131072])
-    p.add_argument('--require-addition',action='store_true')
+    p.add_argument('--require-task',action='store_true')
     args = p.parse_args()
     folders = (args.tp1,args.tp2,args.control,args.reference)
     failed = False
@@ -44,8 +44,8 @@ def main():
                 raise ValueError(f'wrong fixture in {filename}')
             print(json.dumps(report))
             failed |= not report['native_equal']
-            if args.require_addition:
-                failed |= not all(report['results'][k]['direct_addition'] for k in ('tp1','tp2'))
+            if args.require_task:
+                failed |= not all(report['results'][k]['task_pass'] for k in ('tp1','tp2'))
     if failed:
         raise SystemExit(1)
 

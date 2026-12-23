@@ -7,13 +7,43 @@ import re
 
 from rcptc_native.chat import wrap, encode_text
 
-CASES = ('old', 'tight', 'equal', 'text')
+CODE_CASES = ('old', 'tight', 'equal', 'text')
+CASES = CODE_CASES + ('recall',)
+RECEIPT = 'MINT-4073'
 QUESTION = 'Now write a Python function that returns the sum of two integers.'
+
+
+def recall(tok, size):
+    # A held-out retrieval control. Neither the question nor a suffix
+    # repeats the answer. All distractors have different receipt codes.
+    start = encode_text(tok, 'Read this warehouse register.\n')
+    target = encode_text(tok, f'Warehouse Birch: receipt {RECEIPT}.\n')
+    end = encode_text(tok, '\nWhat is the receipt code for warehouse Birch? Reply with the code only.')
+    budget = size-len(wrap(tok, start+target+end))
+    if budget < 32:
+        raise ValueError('input too short for the retrieval control')
+    lines = []
+    i = 0
+    placed = False
+    while True:
+        if not placed and len(lines) >= budget//8:
+            lines.extend(target)
+            placed = True
+        if placed and len(lines) >= budget+len(target):
+            break
+        i += 1
+        lines.extend(encode_text(tok, f'Warehouse D{i:05d}: receipt PINE-{(i*9973)%10000:04d}.\n'))
+    x = wrap(tok, start+lines[:budget+len(target)]+end)
+    if len(x)!=size:
+        raise RuntimeError('wrong register budget')
+    return x
 
 
 def fixture(tok, case, size):
     if case not in CASES:
         raise ValueError(case)
+    if case == 'recall':
+        return recall(tok, size)
     start = encode_text(tok, 'Please read the project notes below. The launch city is Paris.\n')
     body = encode_text(tok, '本次测试在 AMD Radeon 上执行，处理模型状态、队列和存储。批处理系统需要兼顾长请求和短请求，测试应记录输入和输出。\n')
     end = encode_text(tok, '\n'+QUESTION)
@@ -58,6 +88,10 @@ def addition(text):
     return False
 
 
+def passed(case, text):
+    return text.strip() == RECEIPT if case == 'recall' else addition(text)
+
+
 def main():
     from tokenizers import Tokenizer
     import torch
@@ -70,7 +104,7 @@ def main():
     p.add_argument('model')
     p.add_argument('tokenizer')
     p.add_argument('folder',type=Path)
-    p.add_argument('--cases',nargs='+',choices=CASES,default=list(CASES))
+    p.add_argument('--cases',nargs='+',choices=CASES,default=list(CODE_CASES))
     p.add_argument('--sizes',nargs='+',type=int,default=[128,8192,131072])
     p.add_argument('--max-new', type=int, default=192)
     p.add_argument('--tp',type=int,choices=[1,2],default=1)
@@ -109,11 +143,11 @@ def main():
                 row = trial(runner,x,args.max_new)
             text = tok.decode(row['ids'])
             row.update(n=len(x), case=case, input=fingerprint(torch.tensor(x)),
-                       text=text, direct_addition=addition(text), tp=args.tp, limit=args.max_new,
+                       text=text, task_pass=passed(case,text), tp=args.tp, limit=args.max_new,
                        attention_graphs=args.attention_graphs, coalesce=args.coalesce)
             with (args.folder/f'{case}-{n}.json').open('x') as f:
                 json.dump(row,f,ensure_ascii=False)
-            print(case,len(x),len(row['ids']),row['stop'],row['direct_addition'],flush=True)
+            print(case,len(x),len(row['ids']),row['stop'],row['task_pass'],flush=True)
 
 
 if __name__=='__main__':
