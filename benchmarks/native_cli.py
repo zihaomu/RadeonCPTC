@@ -1,11 +1,12 @@
 """Validate a separate C++ RAD loader and generator against the TP1 eager oracle."""
 import argparse
 import json
+from pathlib import Path
 import subprocess
 from tokenizers import Tokenizer
 from native_session import prompt
 from rcptc_native.model import Qwen4
-from rcptc_native.numerics import uniform
+from rcptc_native.numerics import uniform, ordered_qsa
 from rcptc_native.snapshot import Frame
 
 
@@ -14,19 +15,51 @@ def main():
     parser.add_argument('binary')
     parser.add_argument('model')
     parser.add_argument('tokenizer')
+    parser.add_argument('--mode',choices=('legacy','combined','tp2','fused'),default='legacy')
+    parser.add_argument('--prefix',type=Path,help='repeat the 8K prefix with 32 outputs against native_parity')
     args=parser.parse_args()
+    ordered_qsa.set(args.mode!='legacy')
+    flags=[] if args.mode=='legacy' else ['--ordered-qsa','--fused','--stats']
+    if args.mode in ('combined','tp2'):
+        flags.append('--tp2' if args.mode=='tp2' else '--moe-graphs')
     uniform.set(True)
     tok=Tokenizer.from_file(args.tokenizer)
     cases=[('code',128),('city',96),('code',2112),('code',128)]
-    inputs=[prompt(tok,n,task) for task,n in cases]
+    if args.prefix:
+        import torch
+        from native_parity import fingerprint
+        ref=json.loads(args.prefix.read_text())
+        query=prompt(tok,131072,'code')[:8192]
+        if (not flags or not ref.get('ordered_qsa') or ref['input']!=fingerprint(torch.tensor(query))
+                or len(ref['ids'])!=32):
+            parser.error('expected ordered 8K prefix and 32 outputs')
+        cases=[('prefix',8192)]*3
+        inputs=[query]*len(cases)
+    else:
+        inputs=[prompt(tok,n,task) for task,n in cases]
     requests=''.join(' '.join(map(str,ids))+'\n' for ids in inputs)
     # The binary runs first and exits to release its own model and device context.
-    proc=subprocess.run([args.binary,args.model,'8','2048'],input=requests,
+    proc=subprocess.run([args.binary,args.model,'32' if args.prefix else '8','2048',*flags],input=requests,
                         text=True,stdout=subprocess.PIPE,check=True)
     rows=[json.loads(line) for line in proc.stdout.splitlines()]
     if len(rows)!=len(cases):
         raise RuntimeError('unexpected response count')
     print(json.dumps({'cli':rows}),flush=True)
+    if args.mode=='combined' and (rows[-1]['graphs']!=35 or rows[-1]['replays']<=rows[0]['replays']):
+        raise RuntimeError('no graph reuse')
+    if args.mode=='tp2' and not all(rows[-1][k]>rows[0][k] for k in (
+            'peer_qsa_tiles','peer_gdn','peer_moe')):
+        raise RuntimeError('incomplete TP2 execution')
+    if args.prefix:
+        for row in rows:
+            if row['input_tokens']!=8192 or any(row[k]!=ref[k] for k in ('ids','stop')):
+                raise RuntimeError('prefix mismatch with eager')
+            if args.mode=='tp2' and not row['paired_qsa_tiles']:
+                raise RuntimeError('did not exercise paired sparse tiles')
+        print(json.dumps(dict(equal=True,requests=len(rows),mode=args.mode)),flush=True)
+        return
+    if flags:
+        rows=[{k:r[k] for k in ('input_tokens','ids','stop')} for r in rows]
     model=Qwen4(args.model)
     failures=[]
     for i,(ids,row) in enumerate(zip(inputs,rows,strict=True)):

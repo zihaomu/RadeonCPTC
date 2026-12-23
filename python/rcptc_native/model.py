@@ -195,6 +195,15 @@ class Qwen4:
                 results[-1]['tp_layout']=self.group.layout
             ids.extend(tokens)
         h = self.embed[torch.tensor(ids, device=self.embed.device)][:, None, :].expand(-1, 4, -1)
+        # In the strict oracle keep the reference shapes independent of batch
+        # neighbours, including protected BF16 experts. C++ can share the
+        # quantized expert dispatch while retaining these per-request shapes.
+        isolate = ordered_qsa.get() and len(sizes)>1
+        def read(hidden, weights, prefix):
+            if not isolate:
+                return read_hc(hidden, weights, prefix)
+            parts = [read_hc(part, weights, prefix) for part in hidden.split(sizes)]
+            return tuple(torch.cat(group) for group in zip(*parts))
         taps = [[] for _ in work] if self.dflash else None
         for i, (w, shards) in enumerate(self.layers):
             states = []
@@ -210,7 +219,7 @@ class Qwen4:
                     item = self.lookahead.predict(i, row, chunk, prev, self.layers, read_hc)
                     if item is not None:
                         forecasts[item.target, row] = item
-            x, gate = read_hc(h, w, 'attn_')
+            x, gate = read(h, w, 'attn_')
             if self.dflash and i in self.dflash.taps:
                 for dst, part in zip(taps, x.split(sizes)):
                     dst.append(part)
@@ -226,8 +235,11 @@ class Qwen4:
                     y = delta(chunk, w, state, self.source.lib)
                 rows.append(y)
             h = (h+gate*torch.cat(rows)[:, None, :]).bfloat16()
-            x, gate = read_hc(h, w, 'ffn_')
-            y = self.graphs.run(i,x,w,shards) if self.graphs else self.moe(x,w,shards)
+            x, gate = read(h, w, 'ffn_')
+            if isolate:
+                y = torch.cat([self.moe(part, w, shards) for part in x.split(sizes)])
+            else:
+                y = self.graphs.run(i,x,w,shards) if self.graphs else self.moe(x,w,shards)
             h = (h+gate*y[:, None, :]).bfloat16()
             if trace:
                 trace(i, h, y)

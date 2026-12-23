@@ -11,7 +11,7 @@ from .lookahead import add_options, from_options
 from .model import EOS, Qwen4
 from .policy import Profile, select, calibrated
 from .snapshot import Frame, identity
-from .numerics import uniform
+from .numerics import uniform, ordered_qsa
 from .mtp import Draft, advance
 
 
@@ -29,7 +29,8 @@ def run(stack):
     p.add_argument('--tp-layout',choices=('input','output'),default='input',
                    help='input or output channel split of the routed TP2 Down projections')
     p.add_argument('--tp-overlap', action='store_true', help='submit TP2 transfers before independent projections')
-    p.add_argument('--cpp',action='store_true',help='TP1 C++ ATen greedy generation')
+    p.add_argument('--ordered-qsa',action='store_true',help='fixed-order HIP sparse index scores')
+    p.add_argument('--cpp',action='store_true',help='native C++ ATen greedy generation')
     p.add_argument('--moe-graphs',action='store_true',help='capture eligible TP1 Decode projections')
     p.add_argument('--fused',action='store_true',help='HIP convolution and FWHT256')
     p.add_argument('--kv', choices=('i4r', 'bf16'), default='i4r')
@@ -57,19 +58,24 @@ def run(stack):
     speculative = bool(args.mtp or args.calibration)
     if speculative and (args.tp!=1 or args.kv!='i4r' or args.profiles):
         p.error('draft controls require TP1 and fixed i4r')
+    if args.cpp and args.tp==2:
+        args.tp_layout='output'
+        args.ordered_qsa=True
     if args.tp_layout=='output' and (args.tp!=2 or args.profiles):
         p.error('output split requires TP2 and fixed configuration')
     if args.tp_overlap and args.tp_layout!='output':
         p.error('--tp-overlap requires --tp 2 --tp-layout output')
     if args.moe_graphs and args.tp!=1:
         p.error('MoE graphs require TP1')
-    if args.cpp and (args.tp!=1 or args.kv!='i4r' or args.profiles or speculative or
-                     args.moe_graphs or args.fused or experiment):
-        p.error('C++ mode uses TP1 i4r and no optional eager controls')
+    if args.cpp and (args.kv!='i4r' or args.profiles or speculative or experiment):
+        p.error('C++ mode requires fixed i4r without speculation or lookahead')
+    if args.ordered_qsa and (experiment or args.profiles or speculative):
+        p.error('ordered QSA requires fixed greedy inference without lookahead')
+    stack.callback(ordered_qsa.reset, ordered_qsa.set(args.ordered_qsa))
     if args.fused:
         from .accelerate import fused
         stack.callback(fused.reset, fused.set(True))
-    stack.callback(uniform.reset, uniform.set(args.uniform or speculative or args.cpp))
+    stack.callback(uniform.reset, uniform.set(args.uniform or speculative or args.cpp or args.ordered_qsa))
     policy = None
     if args.calibration:
         policy = calibrated(json.loads(args.calibration.read_text()),
@@ -88,10 +94,11 @@ def run(stack):
     model.group.overlap=args.tp_overlap
     if args.cpp:
         from .executor import Executor
-        runner=Executor(model)
+        runner=Executor(model,fused=args.fused,graphs=args.moe_graphs)
         ready=time.monotonic()
         generated,_=runner.generate(tokens,args.max_new,args.chunk)
-        print(json.dumps(dict(kv=args.kv,tp=1,executor='cpp',input_tokens=len(tokens),
+        print(json.dumps(dict(kv=args.kv,tp=args.tp,executor='cpp',fused=args.fused,
+                              ordered_qsa=args.ordered_qsa,**runner.stats(),input_tokens=len(tokens),
                               output=tokenizer.decode(generated),ids=generated,
                               stop='eos' if generated[-1] in EOS else 'length',
                               load_s=ready-start,prefill_and_decode_s=time.monotonic()-ready),
@@ -146,7 +153,7 @@ def run(stack):
     print(json.dumps(dict(kv=args.kv, tp=args.tp, input_tokens=len(tokens), output=tokenizer.decode(generated),
                           ids=generated, stop='eos' if generated[-1] in EOS else 'length',
                           **({'lookahead':experiment.summary()} if experiment else {}),
-                          tp_layout=args.tp_layout, tp_overlap=args.tp_overlap, fused=args.fused,
+                          tp_layout=args.tp_layout, tp_overlap=args.tp_overlap, ordered_qsa=args.ordered_qsa, fused=args.fused,
                           graph_replays=model.graphs.replayed if model.graphs else 0,
                           uniform=uniform.get(), fallback=fallback, rounds=rounds,
                           load_s=ready-start, ttft_s=first-ready, generation_s=end-first,

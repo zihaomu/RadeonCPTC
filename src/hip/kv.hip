@@ -81,7 +81,7 @@ extern "C" int rcptc_qsa_scores(const float* q,const uint16_t* keys,float* out,
 
 extern "C" int rcptc_selected_head(const uint8_t* cache,const int64_t* ids,uint16_t* dst,
                                    int length,int count,void* stream) {
-    if(!cache || !ids || !dst || length<1 || length>1048576 || count<1 || count>64*2051)
+    if(!cache || !ids || !dst || length<1 || length>1048576 || count<1 || count>128*2051)
         return hipErrorInvalidValue;
     rcptc_device::selected<1><<<count,128,0,static_cast<hipStream_t>(stream)>>>
         (cache,ids,dst,length);

@@ -1,8 +1,8 @@
 """CPU-only target oracle for branch choice, rejection, EOS and rollback."""
 import unittest
-from rcptc_native.snapshot import Frame
+from rcptc_native.snapshot import Frame, identity
 from rcptc_native.dflash import verify_paths
-from rcptc_native.numerics import uniform
+from rcptc_native.numerics import uniform, ordered_qsa
 
 
 class Oracle:
@@ -17,6 +17,18 @@ class Verification(unittest.TestCase):
     def setUp(self):
         self.addCleanup(uniform.reset,uniform.set(True))
         self.frame=Frame('a',(5,6),{'consumed':(5,6)},pending=7,emitted=1)
+
+    def test_snapshot_math_and_layout(self):
+        legacy=identity(__file__,__file__)
+        self.assertNotIn('tp_layout',legacy)
+        self.assertEqual(legacy['path'],'qwen4-hc-bf16-a8-v1-uniform-v2')
+        self.addCleanup(ordered_qsa.reset,ordered_qsa.set(True))
+        self.assertNotEqual(identity(__file__,__file__),legacy)
+        key=identity(__file__,__file__,tp=2,tp_layout='output')
+        self.assertEqual(key['tp_layout'],'output')
+        self.assertTrue(key['path'].endswith('-qsa-fma1'))
+        with self.assertRaises(ValueError):
+            identity(__file__,__file__,tp_layout='output')
 
     def test_multiple_tiles_and_rollback(self):
         trial,ids,n,winner=verify_paths(Oracle(),self.frame,[[55,56,57,58,59],[8,9,10,11,12,99,100]])

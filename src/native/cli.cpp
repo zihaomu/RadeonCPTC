@@ -78,7 +78,7 @@ T dense(const Record& r) {
 }
 
 void experts(const rcptc::Rad& rad,Bank& bank,const std::string& src,
-             const std::string& dst,const T& cptc) {
+             const std::string& dst,const T& cptc,bool dual) {
     for(bool down:{false,true}) {
         int n=down?2048:1024, k=down?512:2048;
         T code=at::zeros({256,n,k/2},at::kByte);
@@ -111,14 +111,25 @@ void experts(const rcptc::Rad& rad,Bank& bank,const std::string& src,
                 else TORCH_CHECK(!std::memcmp(table.data_ptr(),p[2].data,65536));
             }
         }
-        std::string prefix=dst+(down?"down":"gu");
-        bank.insert(prefix+"0",code.to(gpu));
-        bank.insert(prefix+"1",scale.to(gpu));
-        bank.insert(prefix+"2",down?cptc:table.to(gpu));
+        for(int rank=0;rank<(dual?2:1);rank++) {
+            c10::Device device(at::kCUDA,rank);
+            std::string prefix=dst+(rank?"peer.":"")+(down?"down":"gu");
+            auto shard=[&](const T& t) {
+                if(!dual) return t;
+                auto rows=t.view({256,down?1:2,down?2048:512,-1});
+                return rows.chunk(2,2)[rank].contiguous().view({256,n/2,-1});
+            };
+            T scales=scale;
+            if(dual) scales=at::cat({shard(scale.narrow(1,0,n)).squeeze(2),
+                                     scale.narrow(1,n,k/128)},1);
+            bank.insert(prefix+"0",shard(code).to(device));
+            bank.insert(prefix+"1",scales.to(device));
+            bank.insert(prefix+"2",(down?cptc:table).to(device));
+        }
     }
 }
 
-Bank load(const rcptc::Rad& rad) {
+Bank load(const rcptc::Rad& rad,bool dual) {
     Bank bank;
     bank.insert("embed",dense(rad.get("token_embd.weight")));
     bank.insert("lm_head",dense(rad.get("output.weight")));
@@ -131,7 +142,7 @@ Bank load(const rcptc::Rad& rad) {
     bank.insert("sign",sign.to(gpu));
     T cptc=at::empty({65536},at::kChar);
     for(int i=0;i<65536;i++) cptc.data_ptr<int8_t>()[i]=rcptc::level(i);
-    cptc=cptc.to(gpu);
+
     auto& ple=rad.get("blk.1.ple_ngram.weight");
     TORCH_CHECK(ple.scheme=="affine" && ple.planes.size()==2 && ple.planes[0].type==4);
     bank.insert("table",view(ple.planes[0]).view(at::kByte).view({-1,128}));
@@ -160,7 +171,7 @@ Bank load(const rcptc::Rad& rad) {
         }
         if(i==1) for(auto k:{"ple_conv","ple_key","ple_value","ple_norm_key","ple_norm_query",
                             "ple_norm_conv"}) add(k);
-        experts(rad,bank,src,dst,cptc);
+        experts(rad,bank,src,dst,cptc,dual);
     }
     return bank;
 }
@@ -177,19 +188,34 @@ int64_t number(std::string_view text,int min,int max) {
 
 int main(int argc,char** argv) try {
     bool help=argc==2 && std::string_view(argv[1])=="--help";
-    if(help || argc<2 || argc>4) {
+    if(help || argc<2) {
         std::cerr<<"Usage: rcptc-qwen4 MODEL.rad [max-new=16] [chunk=2048]\n"
+                    "  [--ordered-qsa] [--fused] [--moe-graphs] [--tp2] [--stats]\n"
                     "Read whitespace-separated token IDs, one request per line.\n";
         return help?0:2;
     }
-    auto limit=argc>2?number(argv[2],1,1048576):16;
-    auto chunk=argc>3?number(argv[3],1,32768):2048;
+    bool ordered=false,fused=false,graphs=false,dual=false,stats=false;
+    int limit=16,chunk=2048,pos=0;
+    for(int i=2;i<argc;i++) {
+        std::string_view arg(argv[i]);
+        if(arg=="--ordered-qsa") ordered=true;
+        else if(arg=="--fused") fused=true;
+        else if(arg=="--moe-graphs") graphs=true;
+        else if(arg=="--tp2") dual=true;
+        else if(arg=="--stats") stats=true;
+        else if(pos++==0) limit=number(arg,1,1048576);
+        else if(pos==2) chunk=number(arg,1,32768);
+        else throw std::invalid_argument("too many CLI arguments");
+    }
+    if(dual && graphs) throw std::invalid_argument("graph capture supports TP1 only");
     c10::InferenceMode inference;
-    hipDeviceProp_t props{};
-    TORCH_CHECK(hipGetDeviceProperties(&props,0)==hipSuccess &&
-                std::string_view(props.gcnArchName).starts_with("gfx1201"),"gfx1201 required");
+    for(int i=0;i<(dual?2:1);i++) {
+        hipDeviceProp_t props{};
+        TORCH_CHECK(hipGetDeviceProperties(&props,i)==hipSuccess &&
+                    std::string_view(props.gcnArchName).starts_with("gfx1201"),"gfx1201 required");
+    }
     rcptc::Rad file(argv[1]);
-    Bank weights=load(file);
+    rcptc_native::Runner runner(load(file,dual),ordered||dual,fused,graphs);
     std::string line;
     while(std::getline(std::cin,line)) {
         std::istringstream in(line);
@@ -199,12 +225,22 @@ int main(int argc,char** argv) try {
             if(ids.size()>=size_t(1048576-limit)) throw std::length_error("context limit");
             ids.push_back(number(field,0,248319));
         }
-        auto [out,logits]=rcptc_native::generate(weights,at::tensor(ids,at::kLong),limit,chunk);
+        auto [out,logits]=runner.run(at::tensor(ids,at::kLong),limit,chunk,false);
         auto data=out.data_ptr<int64_t>();
         auto last=data[out.numel()-1];
         std::cout<<"{\"input_tokens\":"<<ids.size()<<",\"ids\":[";
         for(int i=0;i<out.numel();i++) std::cout<<(i?",":"")<<data[i];
-        std::cout<<"],\"stop\":\""<<((last==248044 || last==248046)?"eos":"length")<<"\"}"<<std::endl;
+        std::cout<<"],\"stop\":\""<<((last==248044 || last==248046)?"eos":"length")<<"\"";
+        if(stats) {
+            auto counters=runner.stats();
+            const char* names[]={"graphs","replays","prefill_us","decode_us",
+                                 "peer_qsa_tiles","peer_gdn","peer_moe",
+                                 "capture_us","direct_moe","paired_qsa_tiles"};
+            TORCH_CHECK(counters.size()==std::size(names),"counter layout mismatch");
+            for(size_t i=0;i<counters.size();++i)
+                std::cout<<",\""<<names[i]<<"\":"<<counters[i];
+        }
+        std::cout<<"}"<<std::endl;
     }
     return 0;
 } catch(const std::exception& e) {

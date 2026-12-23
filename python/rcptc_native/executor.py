@@ -1,13 +1,18 @@
-"""TP1 C++ generation. Python prepares the tensor bank once, outside the token loop."""
+"""TP1 and TP2 C++ generation. Python prepares the tensor bank once, outside the token loop."""
 from pathlib import Path
 import os
 import torch
+from .numerics import ordered_qsa
 
 
 class Executor:
-    def __init__(self, model, library=None):
-        if model.tp!=1 or model.kv!='i4r' or model.draft or model.lookahead:
-            raise ValueError('C++ generator requires TP1, i4r, no draft and no lookahead')
+    def __init__(self, model, library=None, *, fused=False, graphs=False):
+        if model.kv!='i4r' or model.draft or model.dflash or model.lookahead:
+            raise ValueError('C++ generator requires i4r, no draft and no lookahead')
+        self.ordered=ordered_qsa.get()
+        if model.tp==2 and (model.group.layout!='output' or model.group.path!='peer'
+                            or not self.ordered or graphs):
+            raise ValueError('C++ TP2 requires peer output partition and ordered QSA without graphs')
         if library is None:
             library = Path(os.environ['RCPTC_HIP_LIB']).with_name('librcptc_executor.so')
         torch.ops.load_library(str(library))
@@ -15,19 +20,29 @@ class Executor:
         self.bank = {k:getattr(model, k) for k in ('embed','sign','lm_head','table','mult','offset','vocab')}
         self.bank['ple_scale'] = torch.tensor(model.ple_scale, dtype=torch.float32)
         self.bank.update(model.final)
-        for i, (weights, (part,)) in enumerate(model.layers):
+        for i, (weights, shards) in enumerate(model.layers):
             row = dict(weights)
-            for name, items in zip(('gu','down'),part.banks,strict=True):
-                row.update({name+str(j):t for j,t in enumerate(items)})
-            for e, (gu, down) in part.protected.items():
+            for rank,part in enumerate(shards):
+                prefix='peer.' if rank else ''
+                for name, items in zip(('gu','down'),part.banks,strict=True):
+                    row.update({prefix+name+str(j):t for j,t in enumerate(items)})
+            for e, (gu, down) in shards[0].protected.items():
                 row['p'+str(e)] = gu
                 row['d'+str(e)] = down
             self.bank.update({f'{i}.{k}':v for k,v in row.items()})
 
+        self.runner=torch.classes.rcptc_native.Runner(self.bank,self.ordered,fused,graphs)
+
+    def stats(self):
+        keys=('graphs','replays','prefill_us','decode_us','peer_qsa_tiles','peer_gdn','peer_moe',
+              'capture_us','direct_moe','paired_qsa_tiles')
+        return dict(zip(keys,self.runner.stats(),strict=True))
+
     @torch.inference_mode()
-    def generate(self, tokens, limit, chunk=2048):
-        ids, logits = torch.ops.rcptc_native.generate(self.bank, torch.tensor(tokens, dtype=torch.long),
-                                                       limit, chunk)
+    def generate(self, tokens, limit, chunk=2048, *, trace=False):
+        if trace and limit>256:
+            raise ValueError('full logit traces are limited to 256 steps')
+        ids, logits=self.runner.run(torch.tensor(tokens,dtype=torch.long),limit,chunk,trace)
         return ids.tolist(), logits
 
     kv='i4r'
@@ -39,6 +54,9 @@ class Executor:
         inputs=[]
         heads=[]
         for previous,tokens,head in work:
+            if previous and (previous.get('tp_layout','input')!=self.model.group.layout or
+                             previous.get('ordered_qsa',False)!=self.ordered):
+                raise ValueError('incompatible attention or sharding history')
             if type(head) is not bool or any(type(t) is not int for t in tokens):
                 raise ValueError('expected integer tokens and a boolean head selector')
             if any(k in previous for k in ('dflash','carry','draft','verify')):
@@ -55,11 +73,15 @@ class Executor:
             inputs.append(torch.tensor(tokens,dtype=torch.long))
             heads.append(int(head))
             positions.append(previous.get('length',0))
-        outputs=torch.ops.rcptc_native.batch(self.bank,inputs,states,positions,heads)
+        outputs=self.runner.batch(inputs,states,positions,heads)
         self.model.sync()
         result=[]
         for pos,ids,output in zip(positions,inputs,outputs,strict=True):
             state={'length':pos+len(ids)}
+            if self.model.tp==2:
+                state['tp_layout']='output'
+            if self.ordered:
+                state['ordered_qsa']=True
             for key,value in output.items():
                 if key=='logits':
                     state[key]=value
