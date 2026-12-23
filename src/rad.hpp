@@ -9,6 +9,7 @@ namespace rcptc {
 struct Plane {
     const unsigned char* data;
     size_t bytes;
+    uint32_t type;
 };
 struct Record {
     std::string scheme, transform;

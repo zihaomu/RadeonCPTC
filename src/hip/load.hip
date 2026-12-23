@@ -24,3 +24,27 @@ extern "C" int rcptc_load_matrix(const char* path,uint32_t n,uint32_t k,uint32_t
 } catch(...) {
     return hipErrorInvalidValue;
 }
+
+// Private interface to the Python ROCm executor. A record borrows the mapping,
+// so callers copy all device weights before releasing their Rad handle.
+#include "../rad.hpp"
+#include <cstring>
+extern "C" rcptc::Rad* rcptc_rad_open(const char* path) try {
+    return path ? new rcptc::Rad(path) : nullptr;
+} catch(...) { return nullptr; }
+extern "C" void rcptc_rad_close(rcptc::Rad* handle) { delete handle; }
+extern "C" int rcptc_rad_view(const rcptc::Rad* handle,const char* key,uint64_t* shape,
+                              rcptc::Plane* planes,char* scheme,char* basis) try {
+    if(!handle || !key || !shape || !planes || !scheme || !basis) return -1;
+    const auto& r=handle->get(key);
+    std::copy(r.shape.begin(),r.shape.end(),shape);
+    std::copy(r.planes.begin(),r.planes.end(),planes);
+    std::strcpy(scheme,r.scheme.c_str());
+    std::strcpy(basis,r.transform.c_str());
+    return int(r.planes.size());
+} catch(...) { return -1; }
+extern "C" int rcptc_book(int8_t* out) {
+    if (!out) return -1;
+    for(unsigned s=0;s<65536;++s) out[s]=rcptc::level(s);
+    return 0;
+}

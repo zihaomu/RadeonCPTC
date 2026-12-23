@@ -74,7 +74,7 @@ void Rad::parse() {
             auto p=data_+h(14)+16*index;
             auto first=read(p),n=read(p+8);
             require(n && first>=prev && first<=pos+len && n<=pos+len-first,"bad RAD plane");
-            r.planes.push_back({data_+first,n});
+            r.planes.push_back({data_+first,n,read<uint32_t>(descriptor+56+64*j+24)});
             prev=first+n;
         }
         prev=pos+len;

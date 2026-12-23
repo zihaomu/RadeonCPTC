@@ -1,0 +1,168 @@
+"""Qwen4-35B-A3B text trunk. Experimental eager ROCm executor."""
+import torch
+import torch.nn.functional as F
+from .weights import Weights, Experts, invoke
+from .attention import norm, signs, attention
+
+EOS = (248044, 248046)
+HC = ('hc_norm', 'hc_down', 'hc_up')
+FF = ('ffn_gate_inp', 'ffn_gate_shexp', 'ffn_gate_up_shexp', 'ffn_down_shexp')
+QSA = ('attn_qg', 'attn_k', 'attn_v', 'attn_k_norm', 'attn_q_norm', 'attn_output',
+       'qsa_k_norm', 'qsa_q_norm', 'qsa_qk')
+GDN = ('ssm_ab', 'ssm_conv1d', 'ssm_inz', 'ssm_norm', 'ssm_out')
+PLE = ('ple_conv', 'ple_key', 'ple_value', 'ple_norm_key', 'ple_norm_query', 'ple_norm_conv')
+
+
+def read_hc(h, w, prefix):
+    z = norm(h, w[prefix+'hc_norm'].view(4, 2048))
+    flat = z.flatten(1).bfloat16()
+    mix = F.silu((flat@w[prefix+'hc_down'].T)/4)@w[prefix+'hc_up'].T
+    x = (mix.view_as(z).float().sigmoid()*z).mean(1).bfloat16()
+    if prefix == 'output_':
+        return x
+    inject = 2*((flat@w[prefix+'hc_inject'].T).float()/4).sigmoid()
+    return x, inject[:, :, None]
+
+
+def convolution(x, w, state, name, stride):
+    history = state.get(name)
+    if history is None:
+        history = x.new_zeros((3*stride, x.shape[-1]))
+    data = torch.cat((history, x))
+    state[name] = data[-3*stride:].clone()
+    return F.silu(sum(data[i*stride:i*stride+len(x)].float()*w[:, 0, i] for i in range(4)))
+
+
+def delta(x, w, state, lib):
+    z = x@w['ssm_inz'].T
+    a, b = (x@w['ssm_ab'].T).float().chunk(2, -1)
+    conv = convolution(z[:, :8192], w['ssm_conv1d'], state, 'conv', 1)
+    q, k, v = conv.split([2048, 2048, 4096], -1)
+    def unit(t):
+        t = t.reshape(len(t), 16, 128)
+        return (t*torch.rsqrt(t.square().sum(2, keepdim=True)+1.e-6)).flatten(1)
+    qk = torch.cat((unit(q)*(128**-0.5), unit(k)), 1)
+    d = torch.exp(-w['ssm_a_log'].float().exp()*F.softplus(a+w['ssm_dt.bias']))
+    prev = state.get('gdn')
+    # Preserve the committed recurrent state until the entire step succeeds.
+    current = q.new_zeros((32, 128, 128)) if prev is None else prev.clone()
+    o = q.new_empty((len(x), 4096))
+    invoke(lib.rcptc_gdn, [qk, v.contiguous(), d, b.sigmoid(), current, o], len(x))
+    state['gdn'] = current
+    o = o.view(-1, 32, 128)
+    o = o*torch.rsqrt(o.square().mean(-1, keepdim=True)+1.e-6)*w['ssm_norm']
+    return (o.flatten(1)*z[:, 8192:].float().sigmoid()).bfloat16()@w['ssm_out'].T
+
+
+class Qwen4:
+    def __init__(self, path, tp=1, kv='i4r'):
+        if tp not in (1, 2) or kv not in ('bf16', 'i4r'):
+            raise ValueError('unsupported Qwen4 configuration')
+        if not torch.version.hip or torch.cuda.device_count()<tp:
+            raise RuntimeError('ROCm GPU unavailable')
+        self.devices = [torch.device('cuda', i) for i in range(tp)]
+        for d in self.devices:
+            if not torch.cuda.get_device_properties(d).gcnArchName.startswith('gfx1201'):
+                raise RuntimeError(f'{d} requires gfx1201')
+        self.kv, self.tp = kv, tp
+        self.source = Weights(path)
+        dev = self.devices[0]
+        self.sign = signs(dev)
+        def dense(key):
+            return self.source.dense(key, dev)
+        self.embed = dense('token_embd.weight')
+        self.lm_head = dense('output.weight')
+        self.final = {'output_'+k: dense('output_'+k+'.weight') for k in HC}
+        self.layers = []
+        for i in range(40):
+            pre = f'blk.{i}.'
+            names = list(FF)+list(QSA if i%4==3 else GDN)
+            names.extend(p+k for p in ('attn_', 'ffn_') for k in (*HC, 'hc_inject'))
+            if i==1:
+                names.extend(PLE)
+                _, scheme, _, planes = self.source.read(pre+'ple_ngram.weight')
+                if scheme!=b'affine' or planes[0].dtype != torch.float8_e4m3fn:
+                    raise ValueError('unsupported PLE table')
+                self.table = planes[0].view(torch.uint8).reshape(-1, 128)
+                self.ple_scale = planes[1].float().item()
+                self.mult, self.vocab, self.offset = [
+                    self.source.dense(pre+'ple_'+k, 'cpu') for k in ('mult', 'vocab_sizes', 'offsets')]
+            w = {key: dense(pre+key+'.weight') for key in names}
+            if i%4!=3:
+                for key in ('ssm_a_log', 'ssm_dt.bias'):
+                    w[key] = dense(pre+key)
+            shards = [Experts(self.source, i, device, r, tp) for r, device in enumerate(self.devices)]
+            self.layers.append((w, shards))
+        self.sync()
+
+    def sync(self):
+        for d in self.devices:
+            torch.cuda.synchronize(d)
+
+    def ple(self, h, w, state, tokens):
+        seq = torch.tensor(state.get('tokens', (EOS[0], EOS[0]))+tuple(tokens), dtype=torch.long)
+        state['tokens'] = tuple(seq[-2:].tolist())
+        mixed, addresses = 0, []
+        cut = torch.zeros(len(tokens), dtype=torch.bool)
+        for j in range(3):
+            ids = torch.where(cut, EOS[0], seq[2-j:2-j+len(tokens)])
+            cut |= ids==EOS[0]
+            mixed = mixed ^ (ids*self.mult[j])
+            if j:
+                sl = slice((j-1)*8, j*8)
+                addresses.append(mixed[:, None]%self.vocab[sl]+self.offset[sl])
+        rows = self.table[torch.cat(addresses, 1)]
+        z = (rows.view(torch.float8_e4m3fn).float()*self.ple_scale).reshape(-1, 2048).bfloat16().to(h.device)
+        k = norm((z@w['ple_key'].T).view_as(h), w['ple_norm_key'].view(4, -1))
+        q = norm(h, w['ple_norm_query'].view(4, -1))
+        score = (k*q).sum(2, keepdim=True)*(2048**-0.5)
+        gate = (score.sign()*score.abs().clamp_min(1.e-6).sqrt()).sigmoid()
+        value = gate*(z@w['ple_value'].T)[:, None, :]
+        gvn = norm(value, w['ple_norm_conv'].view(4, -1)).flatten(1)
+        conv = convolution(gvn, w['ple_conv'], state, 'ple', 3)
+        return (h+value+conv.view_as(h)).bfloat16()
+
+    def moe(self, x, w, shards):
+        logits = (x@w['ffn_gate_inp'].T).float()
+        best, ids = logits.topk(8, dim=1)
+        order = ids.flatten().argsort(stable=True)
+        # Fixed histogram size avoids synchronizing on a dynamic bincount length.
+        ends = torch.zeros(256, device=x.device, dtype=torch.int32)
+        ends.scatter_add_(0, ids.flatten(), torch.ones_like(order, dtype=torch.int32))
+        ends = ends.cumsum(0, dtype=torch.int32)
+        partials = [part(x, ids, order, ends) for part in shards]
+        total = sum(p.to(x.device).float() for p in partials)
+        routed = total[order.argsort()].view(-1, 8, 2048)
+        y = (best.softmax(1)[:, :, None]*routed).sum(1)
+        gate, up = (x@w['ffn_gate_up_shexp'].T).chunk(2, -1)
+        shared = (F.silu(gate)*up)@w['ffn_down_shexp'].T
+        return y+shared*(x@w['ffn_gate_shexp'].T).float().sigmoid()
+
+    @torch.inference_mode()
+    def step(self, previous, tokens, *, logits=True, trace=None):
+        pos = previous.get('length', 0)
+        if not 0<len(tokens)<=32768 or pos+len(tokens)>1048576 or not all(
+                type(t) is int and 0<=t<248320 for t in tokens):
+            raise ValueError('invalid model input')
+        h = self.embed[torch.tensor(tokens, device=self.embed.device)][:, None, :].expand(-1, 4, -1)
+        result = {'length': pos+len(tokens)}
+        for i, (w, shards) in enumerate(self.layers):
+            state = result[i] = previous.get(i, {}).copy()
+            if i==1:
+                h = self.ple(h, w, state, tokens)
+            x, gate = read_hc(h, w, 'attn_')
+            if i%4==3:
+                y = attention(x, w, state, pos, self.sign, self.kv)
+            else:
+                y = delta(x, w, state, self.source.lib)
+            h = (h+gate*y[:, None, :]).bfloat16()
+            x, gate = read_hc(h, w, 'ffn_')
+            y = self.moe(x, w, shards)
+            h = (h+gate*y[:, None, :]).bfloat16()
+            if trace:
+                trace(i, h, y)
+        if logits:
+            last = read_hc(h[-1:], self.final, 'output_')
+            result['logits'] = (last@self.lm_head.T).flatten().float()
+        self.sync()
+        return result
