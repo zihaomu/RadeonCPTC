@@ -2,6 +2,10 @@
 
 [上一阶段 · Agent 分支](phase-06-agent-fork.md) · [总览](README.md) · [下一阶段 · 自适应推理](phase-08-adaptive-inference.md)
 
+**首版实测** · [260fdbf](https://github.com/zihaomu/RadeonCPTC/commit/260fdbf26d26ef3bc40fd31599cd590f3c460e22) · [交付记录与边界](../../benchmarks/results/20261223-native-engine/README.md) · [复现](run.md)
+
+路由专家在两张 R9700 分片，实际支持双向 peer 和强制经主机暂存。QSA、GDN 及状态仍在 rank 0，尚未验证全模型分片、跨进程故障和 1M。
+
 **交付目标**是在两张 R9700 上用自有执行器和调度器完成 Qwen4 TP2 推理。先以同权重、关闭推测、无损通信和固定归约顺序建立参考，再分别检查通信重叠和压缩。沿用 Phase 6 的会话语义。
 
 ## 架构设计

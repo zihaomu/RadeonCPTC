@@ -2,6 +2,10 @@
 
 [上一阶段 · 原生 TP2](phase-07-native-tp2.md) · [总览](README.md) · [质量评估](../../ROADMAP.md#量化质量如何判断)
 
+**首版实测** · [4e49bc8](https://github.com/zihaomu/RadeonCPTC/commit/4e49bc8dd0668fba3346ed3b602d46fe151b8d1d) · [交付记录与边界](../../benchmarks/results/20261223-native-engine/README.md) · [复现](run.md)
+
+已有同一权重下的 KV 预算选择、MTP1/3、逐轮深度决策和分歧记录。短输入对齐不足以支持默认开启。尚未实现独立 DFlash2 树、自动切换权重或完整质量验收。
+
 **交付目标**是根据可用资源、任务约束和实测收益，为会话选择可用的量化配方，并在安全提交点决定是否推测及推测深度。保持关闭推测和固定策略作为可运行对照。评估重点是完成同一任务的时间、质量、内存和交互尾延迟。
 
 ## 架构设计

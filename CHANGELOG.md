@@ -1,5 +1,9 @@
 # Milestones
 
+## Standalone native engine prototype · 2026-12-23
+
+[Build instructions](docs/native-engine/run.md) and [hardware checks](benchmarks/results/20261223-native-engine/README.md) cover the first implementations of P1 through P8. The eager executor runs 40 Qwen4 layers, batches requests, persists committed cursors, migrates paused sessions and restores shared branches. Tensor parallelism currently covers routed experts. KV selection and MTP remain experimental. The integrated package, default decode policy and model format are unchanged.
+
 ## Native engine implementation plans · 2026-12-23
 
 The [eight implementation plans](docs/native-engine/README.md) define 32 tasks and their acceptance tests. The first end-to-end demonstration will restore a 128K session after process exit on one R9700, then fork three agents from the same prefix. This documentation update leaves runtime behavior and experimental weights unchanged.

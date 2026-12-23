@@ -6,7 +6,7 @@
 
 ## 独立引擎实施顺序
 
-[八阶段实施计划](docs/native-engine/README.md)列出共用接口、任务编号和验收方法。首个端到端演示面向单张 32 GiB R9700，目标是恢复已退出进程的 128K 会话，再让三个 Agent 共享历史并独立生成。先验证输出、历史重算量和分支隔离，再评估容量、延迟和吞吐。
+[八阶段实施计划](docs/native-engine/README.md)列出共用接口、任务编号和验收方法。[独立原型](docs/native-engine/run.md)已在单张 32 GiB R9700 上完成 128K 进程重启和三分支独立对照。下表是各阶段的目标，具体完成度见[实验报告](benchmarks/results/20261223-native-engine/README.md)。
 
 | 阶段 | 交付物 | 在新引擎上验证的结果 |
 |---|---|---|

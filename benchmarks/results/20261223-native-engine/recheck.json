@@ -1,0 +1,712 @@
+[
+  [
+    {
+      "ids": [
+        8160,
+        579,
+        264,
+        4145,
+        12654,
+        5089,
+        709,
+        25,
+        271,
+        71093,
+        12305,
+        198,
+        727,
+        884,
+        2784,
+        11
+      ],
+      "steps": 15,
+      "proposed": 0,
+      "accepted": 0,
+      "decisions": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "seconds": 1.4284505089744925
+    },
+    {
+      "ids": [
+        16,
+        13,
+        220,
+        98116,
+        198,
+        17,
+        13,
+        220,
+        98817,
+        198,
+        18,
+        13,
+        220,
+        103705,
+        248046
+      ],
+      "steps": 14,
+      "proposed": 0,
+      "accepted": 0,
+      "decisions": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "seconds": 1.3305432009510696
+    },
+    {
+      "ids": [
+        16,
+        11,
+        220,
+        17,
+        11,
+        220,
+        18,
+        11,
+        220,
+        19,
+        11,
+        220,
+        20,
+        11,
+        220,
+        21
+      ],
+      "steps": 15,
+      "proposed": 0,
+      "accepted": 0,
+      "decisions": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "seconds": 1.4470637480262667
+    }
+  ],
+  {
+    "depth": 1,
+    "case": 0,
+    "same": true,
+    "ids": [
+      8160,
+      579,
+      264,
+      4145,
+      12654,
+      5089,
+      709,
+      25,
+      271,
+      71093,
+      12305,
+      198,
+      727,
+      884,
+      2784,
+      11
+    ],
+    "steps": 8,
+    "proposed": 7,
+    "accepted": 7,
+    "decisions": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0
+    ],
+    "seconds": 1.2696128839161247
+  },
+  {
+    "depth": 1,
+    "case": 1,
+    "same": true,
+    "ids": [
+      16,
+      13,
+      220,
+      98116,
+      198,
+      17,
+      13,
+      220,
+      98817,
+      198,
+      18,
+      13,
+      220,
+      103705,
+      248046
+    ],
+    "steps": 7,
+    "proposed": 7,
+    "accepted": 7,
+    "decisions": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "seconds": 1.1665520130190998
+  },
+  {
+    "depth": 1,
+    "case": 2,
+    "same": true,
+    "ids": [
+      16,
+      11,
+      220,
+      17,
+      11,
+      220,
+      18,
+      11,
+      220,
+      19,
+      11,
+      220,
+      20,
+      11,
+      220,
+      21
+    ],
+    "steps": 8,
+    "proposed": 8,
+    "accepted": 7,
+    "decisions": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "seconds": 1.4313940370921046
+  },
+  {
+    "depth": 3,
+    "case": 0,
+    "same": true,
+    "ids": [
+      8160,
+      579,
+      264,
+      4145,
+      12654,
+      5089,
+      709,
+      25,
+      271,
+      71093,
+      12305,
+      198,
+      727,
+      884,
+      2784,
+      11
+    ],
+    "steps": 5,
+    "proposed": 13,
+    "accepted": 10,
+    "decisions": [
+      3,
+      3,
+      3,
+      3,
+      1
+    ],
+    "seconds": 2.0147012958768755
+  },
+  {
+    "depth": 3,
+    "case": 1,
+    "same": true,
+    "ids": [
+      16,
+      13,
+      220,
+      98116,
+      198,
+      17,
+      13,
+      220,
+      98817,
+      198,
+      18,
+      13,
+      220,
+      103705,
+      248046
+    ],
+    "steps": 5,
+    "proposed": 14,
+    "accepted": 10,
+    "decisions": [
+      3,
+      3,
+      3,
+      3,
+      2
+    ],
+    "seconds": 2.440295300912112
+  },
+  {
+    "depth": 3,
+    "case": 2,
+    "same": true,
+    "ids": [
+      16,
+      11,
+      220,
+      17,
+      11,
+      220,
+      18,
+      11,
+      220,
+      19,
+      11,
+      220,
+      20,
+      11,
+      220,
+      21
+    ],
+    "steps": 5,
+    "proposed": 14,
+    "accepted": 10,
+    "decisions": [
+      3,
+      3,
+      3,
+      3,
+      2
+    ],
+    "seconds": 1.7223817019257694
+  },
+  {
+    "depth": 1,
+    "case": "holdout",
+    "same": true,
+    "ids": [
+      248068,
+      760,
+      1156,
+      16561,
+      310,
+      1103,
+      2943,
+      9944,
+      4947,
+      13,
+      8722,
+      4087,
+      13,
+      271,
+      31241,
+      4947
+    ],
+    "steps": 10,
+    "proposed": 9,
+    "accepted": 5,
+    "decisions": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0
+    ],
+    "seconds": 1.999094715807587
+  },
+  {
+    "depth": 3,
+    "case": "holdout",
+    "same": true,
+    "ids": [
+      248068,
+      760,
+      1156,
+      16561,
+      310,
+      1103,
+      2943,
+      9944,
+      4947,
+      13,
+      8722,
+      4087,
+      13,
+      271,
+      31241,
+      4947
+    ],
+    "steps": 8,
+    "proposed": 18,
+    "accepted": 7,
+    "decisions": [
+      3,
+      3,
+      3,
+      3,
+      3,
+      2,
+      1,
+      0
+    ],
+    "seconds": 2.7971860158722848
+  },
+  {
+    "control": {
+      "ids": [
+        248068,
+        760,
+        1156,
+        16561,
+        310,
+        1103,
+        2943,
+        9944,
+        4947,
+        13,
+        8722,
+        4087,
+        13,
+        271,
+        31241,
+        4947
+      ],
+      "steps": 15,
+      "proposed": 0,
+      "accepted": 0,
+      "decisions": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "seconds": 1.448168819071725
+    },
+    "adaptive": {
+      "ids": [
+        248068,
+        760,
+        1156,
+        16561,
+        310,
+        1103,
+        2943,
+        9944,
+        4947,
+        13,
+        8722,
+        4087,
+        13,
+        271,
+        31241,
+        4947
+      ],
+      "steps": 13,
+      "proposed": 3,
+      "accepted": 2,
+      "decisions": [
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0
+      ],
+      "seconds": 1.6049083669204265
+    },
+    "banned": [],
+    "same": true
+  },
+  {
+    "kv": "i4r",
+    "tp": 1,
+    "input_tokens": 18,
+    "output": "Here's a simple Python addition function:\n\n```python\n",
+    "ids": [
+      8160,
+      579,
+      264,
+      4145,
+      12654,
+      5089,
+      709,
+      25,
+      271,
+      71093,
+      12305,
+      198
+    ],
+    "stop": "length",
+    "uniform": true,
+    "fallback": "",
+    "rounds": [
+      {
+        "depth": 0,
+        "proposed": 0,
+        "accepted": 0,
+        "committed": 1,
+        "seconds": 0.1016837670467794
+      },
+      {
+        "depth": 0,
+        "proposed": 0,
+        "accepted": 0,
+        "committed": 1,
+        "seconds": 0.1018299211282283
+      },
+      {
+        "depth": 0,
+        "proposed": 0,
+        "accepted": 0,
+        "committed": 1,
+        "seconds": 0.1007354820612818
+      },
+      {
+        "depth": 1,
+        "proposed": 1,
+        "accepted": 1,
+        "committed": 2,
+        "seconds": 0.17007056414149702
+      },
+      {
+        "depth": 1,
+        "proposed": 1,
+        "accepted": 1,
+        "committed": 2,
+        "seconds": 0.16610293998382986
+      },
+      {
+        "depth": 1,
+        "proposed": 1,
+        "accepted": 1,
+        "committed": 2,
+        "seconds": 0.16540507297031581
+      },
+      {
+        "depth": 1,
+        "proposed": 1,
+        "accepted": 1,
+        "committed": 2,
+        "seconds": 0.16860522609204054
+      }
+    ],
+    "load_s": 35.09451440884732,
+    "ttft_s": 1.9336571861058474,
+    "generation_s": 0.9746616389602423,
+    "peak_bytes": [
+      23933094400
+    ]
+  },
+  {
+    "kv": "i4r",
+    "tp": 1,
+    "input_tokens": 18,
+    "output": "Here's a simple Python addition function:\n\n```python\n",
+    "ids": [
+      8160,
+      579,
+      264,
+      4145,
+      12654,
+      5089,
+      709,
+      25,
+      271,
+      71093,
+      12305,
+      198
+    ],
+    "stop": "length",
+    "uniform": true,
+    "fallback": "",
+    "rounds": [
+      {
+        "depth": 3,
+        "proposed": 3,
+        "accepted": 2,
+        "committed": 3,
+        "seconds": 0.5291927200742066
+      },
+      {
+        "depth": 3,
+        "proposed": 3,
+        "accepted": 3,
+        "committed": 4,
+        "seconds": 0.2967274838592857
+      },
+      {
+        "depth": 3,
+        "proposed": 3,
+        "accepted": 2,
+        "committed": 3,
+        "seconds": 0.5147953240666538
+      },
+      {
+        "depth": 0,
+        "proposed": 0,
+        "accepted": 0,
+        "committed": 1,
+        "seconds": 0.10436478303745389
+      }
+    ],
+    "load_s": 8.547976489877328,
+    "ttft_s": 1.9201478259637952,
+    "generation_s": 1.4451116311829537,
+    "peak_bytes": [
+      23997861888
+    ]
+  },
+  {
+    "kv": "i4r",
+    "tp": 1,
+    "input_tokens": 18,
+    "output": "Here's a simple Python addition function:\n\n```python\n",
+    "ids": [
+      8160,
+      579,
+      264,
+      4145,
+      12654,
+      5089,
+      709,
+      25,
+      271,
+      71093,
+      12305,
+      198
+    ],
+    "stop": "length",
+    "uniform": true,
+    "fallback": "",
+    "rounds": [],
+    "load_s": 8.919294747058302,
+    "ttft_s": 1.7510824711062014,
+    "generation_s": 1.1958556037861854,
+    "peak_bytes": [
+      22214813184
+    ]
+  },
+  {
+    "pos": 3,
+    "mismatch": [
+      null,
+      null
+    ],
+    "max_logit_delta": 0.0
+  },
+  {
+    "pos": 4,
+    "mismatch": [
+      null,
+      null
+    ],
+    "max_logit_delta": 0.0
+  },
+  {
+    "pos": 7,
+    "mismatch": [
+      null,
+      null
+    ],
+    "max_logit_delta": 0.0
+  },
+  {
+    "pos": 8,
+    "mismatch": [
+      null,
+      null
+    ],
+    "max_logit_delta": 0.0
+  },
+  {
+    "pos": 9,
+    "mismatch": [
+      null,
+      null
+    ],
+    "max_logit_delta": 0.0
+  },
+  {
+    "pos": 10,
+    "mismatch": [
+      null,
+      null
+    ],
+    "max_logit_delta": 0.0
+  }
+]
