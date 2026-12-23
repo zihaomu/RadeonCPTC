@@ -1,5 +1,9 @@
 # Milestones
 
+## Native engine implementation plans · 2026-12-23
+
+The [eight implementation plans](docs/native-engine/README.md) define 32 tasks and their acceptance tests. The first end-to-end demonstration will restore a 128K session after process exit on one R9700, then fork three agents from the same prefix. This documentation update leaves runtime behavior and experimental weights unchanged.
+
 ## Independent runtime proposal · 2026-12-23
 
 The [design](docs/native-runtime.md) and [roadmap](ROADMAP.md#独立引擎实施顺序) describe a standalone HIP kernel library, a C++ model runner, FreeToken-style scheduling and session recovery across VRAM, host memory and NVMe. Checkpoints and quantization recipes remain experimental. This milestone covers documentation only. Published timings still describe the integrated development build.
