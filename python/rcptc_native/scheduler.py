@@ -2,6 +2,7 @@
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from threading import Lock
+from .prefix import PrefixCache
 
 
 @dataclass
@@ -29,7 +30,7 @@ class Scheduler:
         self.prefixes, self.window = prefixes, window
         self.lock, self.driver = Lock(), Lock()
         self.next_id = 0
-        self.cache, self.live = OrderedDict(), OrderedDict()
+        self.cache, self.live = PrefixCache(prefixes), OrderedDict()
 
     def submit(self, scope, prompt, limit):
         tokens = tuple(prompt)
@@ -41,14 +42,10 @@ class Scheduler:
             self.next_id += 1
             r = Request(self.next_id, scope, tokens, limit)
             # The cache is per executor. Only complete hybrid states enter it.
-            key = max((k for k in self.cache if k[0]==scope and
-                       len(k[1])<=len(tokens) and k[1]==tokens[:len(k[1])] and
-                       (len(k[1])<len(tokens) or 'logits' in self.cache[k])),
-                      key=lambda k:len(k[1]), default=None)
-            if key:
-                r.state = self.cache[key]
-                self.cache.move_to_end(key)
-                r.reused = len(key[1])
+            hit = self.cache.match(scope, tokens)
+            if hit is not None:
+                r.state = hit
+                r.reused = hit['length']
             self.live[r.ref] = r
             return r.ref
 
@@ -137,11 +134,7 @@ class Scheduler:
                     if self.live.get(r.ref) is not r or r.stop:
                         continue
                     if self.prefixes and r.pending is None:
-                        key = (r.scope, r.prompt[:state['length']])
-                        self.cache[key] = state
-                        self.cache.move_to_end(key)
-                        while len(self.cache)>self.prefixes:
-                            self.cache.popitem(last=False)
+                        self.cache.insert(r.scope, r.prompt[:state['length']], state)
                     r.state = state
                     if token is not None:
                         if r.pending is not None:
