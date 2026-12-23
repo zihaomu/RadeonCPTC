@@ -18,7 +18,7 @@ def identity(model, tokenizer, tp=1, kv='i4r'):
         with open(path, 'rb') as f:
             return hashlib.file_digest(f, 'sha256').hexdigest()
     return dict(model=digest(model), tokenizer=digest(tokenizer), tp=tp, kv=kv,
-                path='qwen4-hc-bf16-a8-v1'+('-uniform' if uniform.get() else ''), template='qwen4-no-think-v1',
+                path='qwen4-hc-bf16-a8-v1'+('-uniform-v2' if uniform.get() else ''), template='qwen4-no-think-v1',
                 torch=torch.__version__, hip=torch.version.hip)
 
 

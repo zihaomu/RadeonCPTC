@@ -6,6 +6,7 @@ import time
 from tokenizers import Tokenizer
 from native_agents import suffixes
 from native_session import PROCESS
+from rcptc_native.numerics import uniform
 from rcptc_native.branches import Branches
 from rcptc_native.model import Qwen4
 from rcptc_native.snapshot import Frame, Store, atomic, identity
@@ -86,7 +87,9 @@ def main():
     p.add_argument('model')
     p.add_argument('tokenizer')
     p.add_argument('directory', type=Path)
+    p.add_argument('--uniform', action='store_true', help='match stable QSA and router path')
     args = p.parse_args()
+    uniform.set(args.uniform)
     store = Store(args.directory/'objects', identity(args.model, args.tokenizer))
     model = Qwen4(args.model)
     manifest = args.directory/'siblings.json'

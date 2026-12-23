@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import time
 import torch
+from rcptc_native.numerics import uniform
 from rcptc_native.model import Qwen4
 from rcptc_native.paging import Pager
 from rcptc_native.snapshot import Store, identity
@@ -41,7 +42,9 @@ def main():
     p.add_argument('directory', type=Path)
     p.add_argument('--limit', type=int, default=2)
     p.add_argument('--pool-mib', type=int, default=8)
+    p.add_argument('--uniform', action='store_true', help='match stable QSA and router path')
     args = p.parse_args()
+    uniform.set(args.uniform)
     if args.limit<1:
         p.error('expected a positive continuation limit')
     store = Store(args.directory/'objects', identity(args.model, args.tokenizer))

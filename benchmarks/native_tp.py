@@ -5,6 +5,7 @@ import tempfile
 import torch
 from tokenizers import Tokenizer
 from native_session import prompt
+from rcptc_native.numerics import uniform
 from rcptc_native.model import Qwen4
 from rcptc_native.snapshot import Frame, Store
 from rcptc_native.scheduler import Scheduler
@@ -30,7 +31,9 @@ def main():
     p.add_argument('model')
     p.add_argument('tokenizer')
     p.add_argument('--size', type=int, default=96)
+    p.add_argument('--uniform', action='store_true', help='match stable QSA and router path')
     args = p.parse_args()
+    uniform.set(args.uniform)
     ids = prompt(Tokenizer.from_file(args.tokenizer), args.size)
     m = Qwen4(args.model, tp=2)
     print('links', m.group.links, 'path', m.group.path, flush=True)

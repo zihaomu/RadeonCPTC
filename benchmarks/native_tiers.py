@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+from rcptc_native.numerics import uniform
 from rcptc_native.snapshot import Store, identity
 from rcptc_native.tiers import Tiers, physical
 
@@ -30,6 +31,8 @@ if __name__=='__main__':
     p.add_argument('model')
     p.add_argument('tokenizer')
     p.add_argument('directory', type=Path)
+    p.add_argument('--uniform', action='store_true', help='match stable QSA and router path')
     args = p.parse_args()
+    uniform.set(args.uniform)
     store = Store(args.directory/'objects', identity(args.model, args.tokenizer))
     print(json.dumps(exercise(store, (args.directory/'latest').read_text(), 'experiment')))

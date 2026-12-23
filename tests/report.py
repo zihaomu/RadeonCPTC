@@ -9,10 +9,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
 from summarize import LENGTHS, cases, compare, interval
 from kernel_summary import summary
 import depth_probe
+import native_diff
 from acceptance import evaluate, quality_checks, speed
 
 
 class ReportTest(unittest.TestCase):
+    def test_native_snapshot_diff(self):
+        def state(handle):
+            layers = {str(i): {} for i in range(40)}
+            layers['3']['kv'] = ['first', handle]
+            return dict(state=layers, pending=1, emitted=1, stop='', history=[1, 2],
+                        scope='test', key=dict(tp=1))
+        result = native_diff.compare(state('left'), state('right'))
+        self.assertEqual(result['first_page'], {'3.kv': 1})
+        self.assertEqual(result['changed_layers'], [dict(layer=3, fields=['kv'])])
+        self.assertTrue(result['cursor_equal'])
+        with self.assertRaises(ValueError):
+            native_diff.compare(state('a'), dict(state('b'), history=[3, 4]))
+
     def test_depth_margins(self):
         def row(i):
             return dict(id=i, logprob=-0.4, top_logprobs=[

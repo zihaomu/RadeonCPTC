@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 from tokenizers import Tokenizer
 from native_session import prompt
+from rcptc_native.numerics import uniform
 from rcptc_native.model import Qwen4
 from rcptc_native.branches import Branches
 from rcptc_native.snapshot import Frame, Store, identity, atomic
@@ -73,7 +74,9 @@ def main():
     p.add_argument('directory', type=Path)
     p.add_argument('--size', type=int, default=131072)
     p.add_argument('--reference', type=int, choices=range(3))
+    p.add_argument('--uniform', action='store_true', help='match stable QSA and router path')
     args = p.parse_args()
+    uniform.set(args.uniform)
     tok = Tokenizer.from_file(args.tokenizer)
     prefix = prompt(tok, args.size)
     tasks = suffixes(tok)

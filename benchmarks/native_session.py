@@ -9,6 +9,7 @@ import uuid
 import torch
 from tokenizers import Tokenizer
 from rcptc_native.model import Qwen4
+from rcptc_native.numerics import uniform
 from rcptc_native.snapshot import Frame, Store, atomic, identity
 
 
@@ -37,11 +38,13 @@ def main():
     p.add_argument('directory', type=Path)
     p.add_argument('--size', type=int, default=131072)
     p.add_argument('--tp', type=int, default=1)
+    p.add_argument('--uniform', action='store_true', help='use stable QSA and MoE tie breaking')
     p.add_argument('--capture', action='store_true',
                    help='also snapshot the uninterrupted base at the first output')
     p.add_argument('--task', choices=('city', 'code'), default='city')
     p.add_argument('--limit', type=int, default=8)
     args = p.parse_args()
+    uniform.set(args.uniform)
     if args.capture and args.action!='base':
         p.error('--capture requires base')
     if args.limit<2 or args.size+args.limit>1048576:
