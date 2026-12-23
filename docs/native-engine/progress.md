@@ -8,7 +8,9 @@
 
 **最近发现**　固定 QSA 选块归约和分头矩阵乘法形状后，8K 与 128K 在两次独立 TP1、一次 TP2 参考运行及 C++ 单卡、双卡运行中，32 步完整 logits 摘要、ID 和停止原因全部对齐。128K 输入时，原生双卡 Prefill 为 880.03 tok/s，单卡为 595.36 tok/s。Decode 分别为 12.84 和 14.52 tok/s。该结论限本次固定输入、i4r、2K 分块、贪心、关闭推测的独立引擎。
 
-**下一步**　优先测双卡 Decode 每层的传输和同步等待，减少小消息并让批接口复用卡上状态。图捕获仍限单卡单行 MoE，继续检查分页、长会话和故障恢复。近 1M 双卡尚未验收。
+**质量回归样本**　同一 128K 加法函数请求延长到 192 枚上限，两个 C++ 配置的 148 步完整 logits、ID 和 EOS 相同，但均只生成了模拟工具操作，没给出函数。01 只验收固定样本的数值一致性。TP1 仍默认使用旧路径，原生 TP2 限实验。[长回答记录](../../benchmarks/results/20261223-native-triad/continuation.json)
+
+**下一步**　加入独立质量对照，检查长输入下的任务正确率。同时测双卡 Decode 每层的传输和同步等待，减少小消息并让批接口复用卡上状态。图捕获仍限单卡单行 MoE，继续检查分页、长会话和故障恢复。近 1M 双卡尚未验收。
 
 ## 九项任务
 
@@ -78,6 +80,7 @@
 
 | 日期 | 涉及任务 | 变化与结论 | 证据 |
 |---|---|---|---|
+| 2026-12-23 | 01、06 | 延长到自然停止，单卡、双卡 148 步相同。两者均未完成加法函数任务，保留失败样本。 | [逐步记录](../../benchmarks/results/20261223-native-triad/continuation.json) |
 | 2026-12-23 | 01、03–06 | 新增固定累加顺序、原生 C++ 图重放与 QSA、GDN 双卡分片。8K 和 128K 回归通过，双卡加速集中在 Prefill。 | [内核](https://github.com/zihaomu/RadeonCPTC/commit/258073d) · [执行器](https://github.com/zihaomu/RadeonCPTC/commit/f9ffce8) · [实测报告](../../benchmarks/results/20261223-native-triad/README.md) |
 | 2026-12-23 | 02、08 | 记录长短请求混批的计划、批执行和提交时间，补充各任务构建命令。 | [混批测量](../../benchmarks/results/20261223-native-progress/schedule.json) · [运行步骤](run.md) |
 | 2026-12-23 | 03、04、05 | 安装后的 C++ CLI 通过 4 条 ID 和停止原因对照，补充 128K 保存点复测。范围为 TP1、i4r、贪心，HTTP 调度仍使用 Python。 | [执行记录](../../benchmarks/results/20261223-native-progress/standalone.json) |

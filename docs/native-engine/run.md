@@ -195,6 +195,8 @@ python3 benchmarks/native_parity.py "$MODEL" "$TOKENIZER" "$RUN/det2" --determin
 
 ### 确定性 QSA、C++ 融合和原生 TP2
 
+**实验限制**　新路径在 128K 代码回归样本上逐步一致，但两种卡数都没有答对该题。原生 TP2 强制使用新路径。[复测结果](../../benchmarks/results/20261223-native-triad/README.md)
+
 以下命令使用上面编译的独立程序和库。使用同一份权重和分词器，两种模式都固定 i4r、2K 分块、贪心和 32 枚输出上限。TP1 需要一张空闲的 gfx1201，TP2 需要两张双向 peer 可达的 gfx1201。先在宿主机确认物理卡与 HIP 可见序号，分别限制进程的可见卡。
 
 ```bash
