@@ -1,10 +1,27 @@
 # RadeonCPTC
 
-[中文快速开始](README.zh-CN.md) · [Install and serve](docs/runtime.md) · [Runtime evaluation](benchmarks/results/20261222-runtime/README.md) · [Roadmap](ROADMAP.md) · [Milestones](CHANGELOG.md)
+[中文快速开始](README.zh-CN.md) · [Install and serve](docs/runtime.md) · [Benchmarks](benchmarks/results/20261223-tp1/README.md) · [Roadmap](ROADMAP.md) · [Milestones](CHANGELOG.md)
 
 **1.0.0-dev** runs Qwen4-35B-A3B on one or two Radeon AI PRO R9700s (gfx1201). The package links the pinned Apache-2.0 Radiance core with native CPTC4 kernels, built-in model and quantization support, and an HTTP service. It needs the system ROCm stack and model files at runtime. See [provenance](THIRD_PARTY.md).
 
-The model path keeps MAD for Gate/Up, converts 10,230 routed Down experts and defaults to i4r KV and MTP0. The standalone [MoE library](docs/torch.md) also supports CPTC4 Gate/Up. Changing speculative depth may change greedy outputs. The release criteria for model quality and all-window performance remain open.
+## Qwen4-35B-A3B performance
+
+**TP1** uses one Radeon AI PRO R9700 (32 GiB). **TP2** uses two. Both runs used batch 1, MTP3, i4r KV and the same checkpoint with CPTC4 Down and MAD Gate/Up. TP2 used WHT6.
+
+| Context | GPUs | Prefill | Decode | TTFT | End-to-end |
+|---|---|---:|---:|---:|---:|
+| 8K | TP1 | 9.75K tok/s | 227.01 tok/s | 0.84 s | 1.48 s |
+| 8K | TP2 | 16.85K tok/s | 281.51 tok/s | 0.49 s | 0.95 s |
+| 128K | TP1 | 8.95K tok/s | 212.67 tok/s | 14.68 s | 15.57 s |
+| 128K | TP2 | 15.29K tok/s | 268.74 tok/s | 8.61 s | 9.17 s |
+| Near 1M | TP1 | 6.86K tok/s | 85.58 tok/s | 153.05 s | 155.36 s |
+| Near 1M | TP2 | 10.07K tok/s | 94.33 tok/s | 104.26 s | 106.84 s |
+
+Each configuration ran 16 requests at 8K, 16 at 128K and 4 at 1,048,256 input tokens. The table shows medians with prefix reuse disabled. In the longest group, 1 of 4 TP1 responses and 3 of 4 TP2 responses reached the 256-token output cap. [Measurement details](benchmarks/results/20261223-tp1/README.md) · [Quality checks](benchmarks/results/20261222-full/quality.md)
+
+## Quick start
+
+The runtime defaults to i4r KV and MTP0. To reproduce the benchmark settings, use `--mtp 3 --kv i4r --context 1048576` with `--tp 1` on one card or `--tp 2 --wire wht6` on two. Changing MTP depth can change greedy outputs.
 
 ```bash
 # From the repository root, with ROCm, the build dependencies and local weights.
@@ -19,33 +36,7 @@ HIP_VISIBLE_DEVICES=0 radeoncptc generate "$MODEL" "What is the capital of Franc
 HIP_VISIBLE_DEVICES=0,1 radeoncptc serve "$MODEL" --tp 2 --context 131072 --port 8000
 ```
 
-## Serving the freshly converted model on two R9700s
-
-The [full checkpoint evaluation](benchmarks/results/20261222-full/README.md) compares a newly encoded model with stock Radiance IQR-V4. Serving used TP2, batch 1, WHT6, i4r, MTP3, a 1M window and no prefix reuse. Each request stopped naturally or at 256 output tokens. Absolute values are candidate medians. Percentages are medians of per-prompt speed ratios.
-
-| Input | Pairs | Prefill tok/s | Decode tok/s | TTFT | Wall | Prefill / decode / end-to-end speed |
-|---|---:|---:|---:|---:|---:|---:|
-| 8K | 16 | 16.85K | 281.51 | 0.49 s | 0.95 s | 101.81% / 100.73% / 104.91% |
-| 128K | 16 | 15.29K | 268.74 | 8.61 s | 9.17 s | 101.81% / 102.25% / 102.12% |
-| Near 1M | 4 | 10.07K | 94.33 | 104.26 s | 106.84 s | 100.90% / 106.54% / 100.63% |
-
-Decode intervals at 8K and 128K include parity. Three of the four candidate completions at 1,048,256 input tokens reached the output cap. [KL and GSM8K](benchmarks/results/20261222-full/quality.md) met their budgets. The initial Top-1 interval was inconclusive. A separate 128-document Top-1 check met the same noninferiority threshold. See the [previous cache-assembled model](benchmarks/results/20261222-runtime/installed.md) for separate measurements.
-
-Research background includes [Computed Permutation Trellis Coding](https://arxiv.org/abs/2611.22019), [QTIP](https://arxiv.org/abs/2406.11235) and [SealKV](https://github.com/Dao-AILab/sealkv-kv-quant-inference).
-
-## Earlier hosted results
-
-On two R9700s, the Qwen4 host with CPTC Down was close to stock Radiance IQR-V4. The table shows **paired median speed** relative to stock. Settings were TP2, batch 1, MTP3, i4r KV, no prefix reuse and natural EOS with a 256-token cap. Higher is faster.
-
-| Input | Pairs | Prefill | Decode | End to end |
-|---|---:|---:|---:|---:|
-| 8K | 16 | 100.51% | 99.73% | 102.81% |
-| 128K | 16 | 101.31% | 100.34% | 101.47% |
-| Near 1M | 2 | 100.47% | 102.58% | 100.25% |
-
-Decode intervals at 8K and 128K include 100%. Two near-1M pairs are exploratory. Completion lengths varied between quantizations. These data do not establish a consistent full-model speedup.
-
-The **standalone** HIP library measured 1.085×, 1.027×, 1.270× and 1.117× of stock W4NL Down on GPU0 at 1, 4, 257 and 2048 tokens using recorded expert routes with synthetic operands. Uniform routing at 4 tokens measured 0.995×. See [absolute timings, controls and confidence intervals](benchmarks/results/20261222/README.md).
+The model uses CPTC4 for 10,230 routed Down projections. The standalone [MoE library](docs/torch.md) also supports CPTC4 Gate/Up.
 
 ## CPU quick start
 
@@ -94,7 +85,7 @@ OMP_NUM_THREADS=8 build-hip/rcptc encode 2048 256 4 w.f32 layer.rcptc
 build-hip/rcptc-linear layer.rcptc x.f32 y.bf16
 ```
 
-For an existing **CPTC16Q5** Qwen4 checkpoint, extract a rank-local expert without requantizing. The stored expert is in the rotated basis. Pass `--fwht128` with its corresponding rank's unrotated activation slice. Each rank produces a partial sum. Protected BF16 experts and stock IQR weights are rejected.
+For an existing **CPTC16Q5** Qwen4 checkpoint, extract a rank-local expert without requantizing. The stored expert is in the rotated basis. Pass `--fwht128` with its corresponding rank's unrotated activation slice. Each rank produces a partial sum. Protected BF16 experts and IQR weights are rejected.
 
 ```bash
 python3 integrations/radiance/export_expert.py "$CPTC_MODEL" down.rcptc --layer 0 --expert 0 --rank 0
@@ -104,10 +95,14 @@ python3 tests/linear.py build-hip down.rcptc  # requires NumPy
 
 ## Hosted Qwen4 inference
 
-[Build, convert and serve Qwen4 on two R9700s](integrations/radiance/README.md). The adapter replaces 10,230 routed MoE Down weights. Radiance supplies the other model operations, TP2, MTP3, i4r KV and HTTP server. A separate full-model runtime remains on the roadmap.
+[Build, convert and serve Qwen4 on two R9700s](integrations/radiance/README.md). The adapter replaces 10,230 routed MoE Down weights. Radiance supplies the other model operations, TP2, MTP3, i4r KV and HTTP server.
 
-[Reproduce the operator and paired service benchmarks](benchmarks/README.md). Use fixed-route microseconds for the Down projection and paired prompt results for model speed.
+[Reproduce the operator and paired service benchmarks](benchmarks/README.md). Use fixed-route timings for individual projections and request timings for end-to-end inference.
 
 ## Optional PyTorch integration
 
 [Use the native layer on a ROCm PyTorch stream](docs/torch.md). The binding accepts device-side expert offsets, supports HIP graph replay and reuses the native file loader.
+
+## Research background
+
+[Computed Permutation Trellis Coding](https://arxiv.org/abs/2611.22019), [QTIP](https://arxiv.org/abs/2406.11235) and [SealKV](https://github.com/Dao-AILab/sealkv-kv-quant-inference).
