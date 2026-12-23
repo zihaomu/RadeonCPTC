@@ -58,6 +58,36 @@ class Storage(unittest.TestCase):
         with self.assertRaises(KeyError):
             self.q.poll(a)
 
+    def test_owner_admits_once(self):
+        class Scheduler:
+            full=True
+            commits=[]
+            def resume(self,scope,frame,additional):
+                if self.full:
+                    raise BufferError('capacity')
+                self.commits.append((scope,frame.scope,additional))
+                return 11
+        owner=Scheduler()
+        ticket=self.q.restore('s',self.frame,'private',8)
+        self.q.pending[ticket][3].result(timeout=2)
+        self.assertIsNone(self.q.admit(ticket,owner,3,device='cpu'))
+        self.assertEqual(self.q.stats['read_bytes'],8)
+        owner.full=False
+        self.assertEqual(self.q.admit(ticket,owner,3,device='cpu'),11)
+        with self.assertRaises(KeyError):
+            self.q.admit(ticket,owner,3,device='cpu')
+        ticket=self.q.restore('s',self.frame,'other',8)
+        self.q.pending[ticket][3].result(timeout=2)
+        with self.assertRaises(PermissionError):
+            self.q.admit(ticket,owner,3,device='cpu')
+        ticket=self.q.restore('s',self.frame,'private',8)
+        self.q.pending[ticket][3].result(timeout=2)
+        self.assertTrue(self.q.cancel(ticket))
+        with self.assertRaises(KeyError):
+            self.q.admit(ticket,owner,3,device='cpu')
+        self.assertEqual(owner.commits,[('private','private',3)])
+        self.assertEqual(self.q.stats['read_bytes'],0)
+
     def test_failures_release(self):
         self.store.release.set()
         with self.assertRaises(BufferError):

@@ -4,6 +4,8 @@ from http.client import HTTPConnection
 import json
 from threading import Thread
 import time
+import socket
+import struct
 import unittest
 import sys
 from pathlib import Path
@@ -52,6 +54,23 @@ class Service(unittest.TestCase):
         self.assertEqual(request([1]*8),8)
         self.assertEqual(request([-1]),400)
         self.assertEqual(request([True]),400)
+        # Reset an actual client after its first streaming response. A slow stub
+        # and a long limit rule out natural completion during the test.
+        with socket.create_connection(('127.0.0.1',http.server_port),timeout=5) as sock:
+            body=json.dumps(dict(input_ids=[8,9],max_new_tokens=5000)).encode()
+            sock.sendall(b'POST /generate HTTP/1.0\r\nContent-Length: '+str(len(body)).encode()
+                         +b'\r\n\r\n'+body)
+            data=b''
+            while b'"ids"' not in data:
+                more=sock.recv(4096)
+                self.assertTrue(more)
+                data+=more
+            sock.setsockopt(socket.SOL_SOCKET,socket.SO_LINGER,struct.pack('ii',1,0))
+        until=time.monotonic()+3
+        while sched.live and time.monotonic()<until:
+            time.sleep(.005)
+        self.assertFalse(sched.live)
+        self.assertEqual(request([1]*8),8)
         stream=driver.stream('other',[1]*8,99)
         self.assertEqual(next(stream)['reused'],0)
         stream.close()

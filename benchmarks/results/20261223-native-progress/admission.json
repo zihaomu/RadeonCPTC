@@ -1,0 +1,36 @@
+{
+  "handoff": {
+    "other_tokens": 6,
+    "other_s": 0.6949821908492595,
+    "wait_and_transfer_s": 0.41024795011617243,
+    "continuation_s": 0.6202197310049087,
+    "reused": 131072,
+    "steps": 8,
+    "equal": true,
+    "remaining": 0,
+    "charged_bytes": 0
+  },
+  "http": {
+    "http": [
+      {
+        "equal": true,
+        "steps": 6,
+        "stop": "length",
+        "reused": 0
+      },
+      {
+        "equal": true,
+        "steps": 2,
+        "stop": "eos",
+        "reused": 0
+      },
+      {
+        "equal": true,
+        "steps": 6,
+        "stop": "length",
+        "reused": 128
+      }
+    ],
+    "live": 0
+  }
+}

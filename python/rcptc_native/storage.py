@@ -6,7 +6,7 @@ the worker finishes. Read and write lanes have independent quotas.
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from threading import RLock
-from .tiers import map_state, physical
+from .tiers import map_state, move, physical
 
 
 class SnapshotQueue:
@@ -91,6 +91,33 @@ class SnapshotQueue:
                 return future.result()
             finally:
                 self._release(ticket)
+
+    def admit(self,ticket,scheduler,additional,*,device='cuda:0'):
+        """Owner-thread handoff. Keep a ready read charged while admission is full.
+
+        Call with the scheduler corresponding to the Store's model identity.
+        File I/O stays on a worker. Device transfer is synchronous on admission.
+        """
+        with self.lock:
+            key,lane,_,future=self.pending[ticket]
+            if lane!='read' or self.active.get(key)!=ticket:
+                raise KeyError('expected active restore ticket')
+            if not future.done():
+                return None
+            retry=False
+            try:
+                frame=future.result()
+                if frame.scope!=key[0]:
+                    raise PermissionError('different access scope')
+                candidate=move(frame,device)
+                try:
+                    return scheduler.resume(key[0],candidate,additional)
+                except BufferError:
+                    retry=True
+                    return None
+            finally:
+                if not retry:
+                    self._release(ticket)
 
     def close(self):
         with self.lock:
