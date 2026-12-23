@@ -86,5 +86,32 @@ if(RCPTC_NATIVE_ATEN)
   target_link_libraries(rcptc_executor PRIVATE rcptc_hip torch_cpu c10 c10_hip amdhip64)
   target_compile_options(rcptc_executor PRIVATE -O2 -Wall -Wextra)
   set_target_properties(rcptc_executor PROPERTIES BUILD_RPATH_USE_ORIGIN TRUE INSTALL_RPATH "$ORIGIN")
-  install(TARGETS rcptc_executor)
+  add_executable(rcptc-qwen4 src/native/cli.cpp)
+  target_compile_features(rcptc-qwen4 PRIVATE cxx_std_20)
+  target_compile_definitions(rcptc-qwen4 PRIVATE __HIP_PLATFORM_AMD__ USE_ROCM)
+  target_include_directories(rcptc-qwen4 SYSTEM PRIVATE "${torch_dir}/include" "${CMAKE_HIP_COMPILER_ROCM_ROOT}/include")
+  target_link_directories(rcptc-qwen4 PRIVATE "${torch_dir}/lib" "${CMAKE_HIP_COMPILER_ROCM_ROOT}/lib")
+  target_link_libraries(rcptc-qwen4 PRIVATE rcptc_executor rcptc_codec torch_cpu c10 c10_hip amdhip64
+                        "-Wl,--no-as-needed" torch_hip "-Wl,--as-needed")
+  # Some ROCm wheels preload their own BLAS via Python. Link the same SONAME
+  # explicitly when running outside the interpreter.
+  find_library(RCPTC_OPENBLAS NAMES rocm-openblas librocm-openblas.so.0
+               HINTS "${CMAKE_HIP_COMPILER_ROCM_ROOT}/lib/host-math/lib"
+                     "${torch_dir}/../_rocm_sdk_core/lib/host-math/lib")
+  if(RCPTC_OPENBLAS)
+    target_link_libraries(rcptc-qwen4 PRIVATE "-Wl,--no-as-needed" "${RCPTC_OPENBLAS}" "-Wl,--as-needed")
+  endif()
+  target_compile_options(rcptc-qwen4 PRIVATE -O2 -Wall -Wextra)
+  set_target_properties(rcptc-qwen4 PROPERTIES BUILD_RPATH_USE_ORIGIN TRUE
+    INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")
+  if(BUILD_TESTING)
+    add_test(NAME native_cli_usage COMMAND rcptc-qwen4 --help)
+    add_test(NAME native_cli_limit COMMAND rcptc-qwen4 no.rad 0)
+    set_tests_properties(native_cli_limit PROPERTIES WILL_FAIL TRUE)
+    add_test(NAME native_storage COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native_storage.py)
+    add_test(NAME native_verify COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native_verify.py)
+    set_tests_properties(native_storage native_verify PROPERTIES
+                         ENVIRONMENT "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/python")
+  endif()
+  install(TARGETS rcptc_executor rcptc-qwen4)
 endif()

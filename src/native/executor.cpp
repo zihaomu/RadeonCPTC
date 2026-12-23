@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Independent TP1 Qwen4 executor. The caller prepares a trusted tensor bank once.
 // All decode steps, including sparse selection and sampling, run in C++.
-#include <ATen/ATen.h>
+#include "generate.hpp"
 #include <torch/library.h>
 #include <c10/hip/HIPStream.h>
 #include <c10/core/DeviceGuard.h>
@@ -94,6 +94,12 @@ struct Layer {
         return at::silu(result);
     }
     T ple(const T& h,const T& ids,const Map& global) {
+        if(ids.size(0)>1 && ids.size(0)<=4) {
+            std::vector<T> rows;
+            for(int i=0;i<ids.size(0);i++)
+                rows.push_back(ple(h.narrow(0,i,1),ids.narrow(0,i,1),global));
+            return at::cat(rows);
+        }
         T history=state.count("tokens")?state.at("tokens"):at::full({2},248044,ids.options());
         T seq=at::cat({history,ids});
         state["tokens"]=seq.slice(0,-2).clone();
@@ -369,7 +375,9 @@ std::vector<Bank> batch(Bank bank,std::vector<T> inputs,std::vector<Bank> prev,
     return result;
 }
 
-std::tuple<T,T> generate(Bank bank,T prompt,int64_t limit,int64_t chunk) {
+}
+
+std::tuple<T,T> rcptc_native::generate(Bank bank,T prompt,int64_t limit,int64_t chunk) {
     c10::InferenceMode inference;
     TORCH_CHECK(prompt.device().is_cpu() && prompt.dtype()==at::kLong && prompt.dim()==1 &&
                 prompt.numel()>0 && limit>0 && limit<=1048576 && chunk>0 && chunk<=32768 &&
@@ -395,8 +403,7 @@ std::tuple<T,T> generate(Bank bank,T prompt,int64_t limit,int64_t chunk) {
     }
     return {at::tensor(out,prompt.options()),logits};
 }
-}
 TORCH_LIBRARY(rcptc_native,m) {
     m.def("batch(Dict(str, Tensor) weights, Tensor[] inputs, Dict(str, Tensor)[] states, int[] positions, int[] heads) -> Dict(str, Tensor)[]",&batch);
-    m.def("generate(Dict(str, Tensor) weights, Tensor prompt, int limit, int chunk) -> (Tensor, Tensor)",&generate);
+    m.def("generate(Dict(str, Tensor) weights, Tensor prompt, int limit, int chunk) -> (Tensor, Tensor)",&rcptc_native::generate);
 }

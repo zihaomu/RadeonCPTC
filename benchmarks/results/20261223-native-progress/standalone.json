@@ -1,0 +1,204 @@
+{
+  "installed_cli": [
+    {
+      "input_tokens": 128,
+      "ids": [
+        760,
+        2313,
+        8129,
+        488,
+        5904,
+        7276,
+        264,
+        6937
+      ],
+      "stop": "length"
+    },
+    {
+      "input_tokens": 96,
+      "ids": [
+        57590,
+        248046
+      ],
+      "stop": "eos"
+    },
+    {
+      "input_tokens": 2112,
+      "ids": [
+        40,
+        2908,
+        1301,
+        279,
+        8129,
+        13,
+        561,
+        11173
+      ],
+      "stop": "length"
+    },
+    {
+      "input_tokens": 128,
+      "ids": [
+        760,
+        2313,
+        8129,
+        488,
+        5904,
+        7276,
+        264,
+        6937
+      ],
+      "stop": "length"
+    }
+  ],
+  "eager_comparison": [
+    {
+      "case": [
+        "code",
+        128
+      ],
+      "expected": [
+        760,
+        2313,
+        8129,
+        488,
+        5904,
+        7276,
+        264,
+        6937
+      ],
+      "stop": "length",
+      "equal": true
+    },
+    {
+      "case": [
+        "city",
+        96
+      ],
+      "expected": [
+        57590,
+        248046
+      ],
+      "stop": "eos",
+      "equal": true
+    },
+    {
+      "case": [
+        "code",
+        2112
+      ],
+      "expected": [
+        40,
+        2908,
+        1301,
+        279,
+        8129,
+        13,
+        561,
+        11173
+      ],
+      "stop": "length",
+      "equal": true
+    },
+    {
+      "case": [
+        "code",
+        128
+      ],
+      "expected": [
+        760,
+        2313,
+        8129,
+        488,
+        5904,
+        7276,
+        264,
+        6937
+      ],
+      "stop": "length",
+      "equal": true
+    }
+  ],
+  "ctest_passed": 19,
+  "libpython_linked": false,
+  "resume_recheck": [
+    {
+      "mode": "eager",
+      "context": 131072,
+      "steps": 8,
+      "equal": true,
+      "logits_equal": true,
+      "seconds": 0.8116853600367904,
+      "captured": 0,
+      "replays": 0
+    },
+    {
+      "mode": "cpp",
+      "context": 131072,
+      "steps": 8,
+      "equal": true,
+      "logits_equal": true,
+      "seconds": 0.6113586400169879,
+      "captured": 0,
+      "replays": 0
+    },
+    {
+      "mode": "fused",
+      "context": 131072,
+      "steps": 8,
+      "equal": true,
+      "logits_equal": true,
+      "seconds": 0.7764659598469734,
+      "captured": 0,
+      "replays": 0
+    },
+    {
+      "mode": "capture",
+      "context": 131072,
+      "steps": 8,
+      "equal": true,
+      "logits_equal": true,
+      "seconds": 0.9755938819143921,
+      "captured": 35,
+      "replays": 245
+    },
+    {
+      "mode": "graph",
+      "context": 131072,
+      "steps": 8,
+      "equal": true,
+      "logits_equal": true,
+      "seconds": 0.6774222599342465,
+      "captured": 35,
+      "replays": 525
+    },
+    {
+      "mode": "eager",
+      "context": 131072,
+      "steps": 8,
+      "equal": true,
+      "logits_equal": true,
+      "seconds": 0.8114274151157588,
+      "captured": 35,
+      "replays": 525
+    }
+  ],
+  "wrapper_recheck": [
+    {
+      "size": 128,
+      "rows": 8,
+      "equal": true,
+      "max_logits": 0.0,
+      "reference_s": 1.0527757951058447,
+      "cpp_s": 0.8854521040339023
+    },
+    {
+      "size": 2112,
+      "rows": 8,
+      "equal": true,
+      "max_logits": 0.0,
+      "reference_s": 3.7918293718248606,
+      "cpp_s": 3.611034963047132
+    }
+  ]
+}

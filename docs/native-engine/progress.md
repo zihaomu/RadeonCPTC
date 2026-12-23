@@ -2,7 +2,7 @@
 
 [九项任务](#九项任务) · [验收清单](#验收清单) · [真机基线](#真机基线) · [进展记录](#进展记录) · [八阶段计划](README.md) · [构建与复现](run.md)
 
-**2026-12-23 更新** · **0 / 9 项通过完整验收** · [本轮实现与真机记录](../../benchmarks/results/20261223-native-progress/README.md)
+**2026-12-23 更新** · **1 / 9 项通过本页验收** · [本轮实现与真机记录](../../benchmarks/results/20261223-native-progress/README.md)
 
 本阶段的目标是让独立引擎接管 Qwen4 的执行、调度、状态管理和对外服务。当前独立原型已能运行完整 40 层并恢复 128K 会话，本机实验服务已接入 C++ 批执行，生产接口与安装包仍待验收。
 
@@ -18,7 +18,7 @@
 |---|---|---|---|---|
 | 01 | P0 | TP1、TP2 数值一致性 | 已定位部分差异 | TP1 同进程 128K 重复一致。跨 TP 的首个不同摘要落在第二块 QSA。确定性选项仍未消除差异。 |
 | 02 | P0 | 完整性能分析 | 已测算子组 | 已记录单卡、双卡主机与设备流时间线。补充低扰动的内核和服务调度归因。 |
-| 03 | P0 | C++ 原生 Executor | 部分验证 | TP1 C++ 已执行分块 Prefill、40 层计算、贪心和连续 Decode，恢复后 8 步 logits 一致。冷加载仍用 Python。 |
+| 03 | P0 | C++ 原生 Executor | 已通过（TP1 贪心） | 独立进程加载 RAD 并执行 40 层、分块 Prefill、贪心 Decode 和停止。4 条请求通过，批接口恢复后两轮各 8 步 logits 一致。 |
 | 04 | P0 | HIP Graph | 部分验证 | 单卡 35 层单行 MoE 可重放，5 层回退。128K 恢复后 8 步 logits 一致，待扩展捕获范围。 |
 | 05 | P1 | QSA、GDN、PLE 内核融合 | 部分验证 | GDN、PLE 卷积与 QSA 旋转融合已运行，短请求和 128K 续写 logits 对齐。补充分项消融和长窗 Prefill。 |
 | 06 | P1 | 完整 TP2 | 部分验证 | 输出通道分片、提前提交双卡传输和 rank 1 故障恢复已短测。待验证模型其他模块及长窗加速。 |
@@ -34,7 +34,7 @@
 
 - [ ] **01 · 数值一致性**　固定权重、输入、i4r 和贪心解码，关闭推测并使用无损通信。复测 128K 失败样本，记录修复前后逐层差异、输出 token 与停止原因。相同路径重复运行的确定性对照须一致，跨 TP 差异按实验前声明的容差判定。[双卡对照](../../benchmarks/native_tp.py) · [重复 Prefill](../../benchmarks/native_repeat.py)
 - [ ] **02 · 性能分析**　提交 TP1 和 TP2 的逐算子时间表、主机与 GPU 时间线及无跟踪对照。报告调用次数、耗时、重叠区间、未归因时间和主要瓶颈，避免重复累计并行操作。[测量规则](../../ROADMAP.md#共同验收规则)
-- [ ] **03 · C++ Executor**　独立构建后由 C++ 执行加载、Prefill、Decode、采样和停止。验证逐 token 热路径无需 Python 调度，保留现有参考实现核对输出、游标和状态恢复。[执行器计划](phase-02-qwen4-executor.md)
+- [x] **03 · C++ Executor**　独立构建后由 C++ 执行加载、Prefill、Decode、采样和停止。验证逐 token 热路径无需 Python 调度，保留现有参考实现核对输出、游标和状态恢复。[执行器计划](phase-02-qwen4-executor.md) · [独立程序与恢复复测](../../benchmarks/results/20261223-native-progress/standalone.json)
 - [ ] **04 · HIP Graph**　对比相同输入下的直接执行与图重放。覆盖输入和专家路由变化、跨页、形状变化与回退，核对输出和状态。分别报告捕获成本、每步提交次数及稳态延迟。[原生内核计划](phase-01-native-kernels.md)
 
 ### P1 · 算子、多卡与存储
@@ -67,6 +67,7 @@
 
 | 日期 | 涉及任务 | 变化与结论 | 证据 |
 |---|---|---|---|
+| 2026-12-23 | 03、04、05 | 安装后的 C++ CLI 通过 4 条 ID 和停止原因对照，补充 128K 保存点复测。范围为 TP1、i4r、贪心，HTTP 调度仍使用 Python。 | [执行记录](../../benchmarks/results/20261223-native-progress/standalone.json) |
 | 2026-12-23 | 01、06 | 增加确定性选项和 8K 前缀对照。128K 输出相同，8K 仍有 1 枚不同。 | [补充对照](../../benchmarks/results/20261223-native-progress/determinism.json) |
 | 2026-12-23 | 07、08 | 在另一请求运行时异步恢复 128K 游标。补充调度器容量、取消和 TCP 断连测试。 | [恢复和服务](../../benchmarks/results/20261223-native-progress/admission.json) |
 | 2026-12-23 | 01、06 | 记录 128K 跨卡分歧和双卡调度对照，保留默认布局。 | [一致性](../../benchmarks/results/20261223-native-progress/parity.json) · [通信](../../benchmarks/results/20261223-native-progress/overlap.json) |
