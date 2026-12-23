@@ -1,0 +1,23 @@
+{
+  "trunk": {
+    "trunk_count": 21608,
+    "bytes_checked": 41391156484,
+    "logical_digest": "a3324d398aa538f0f99798c6b6b763d81dd90e84bc339bbea594959430b52ab5",
+    "added": 77,
+    "removed": 541
+  },
+  "mtp": "b5f2c17e681020c5d3ca88e9cfd86eee15b0bd9f24d832680a9359877d6c40be",
+  "dflash2": "2c452c2f986d4567cf18aed812c938abd6a9b8be8f337927fcad842c0dfa7fe9",
+  "engine_sha256": {
+    "C": "49fc862e7e6787559f24a97321aa7cd06c6bcbc4415f265230c23b9d7509af40",
+    "D": "bb0e1347569ac54374f5c604d47b889384b7655cc41473f0dbe2665e8a50e00f",
+    "AB": "4ab2e72524adf35f8a35d08639f07dbfeac8c4b6712355e2019f32387ffece3d"
+  },
+  "model_source": "RadixArk/Qwen4-35B-A3B-Dflash2@162f0a55c9d0649a91eaf7d4514df15f6c5c95c8",
+  "draft_sha256": "50dd263ecee4e8e8ec26c1a7c3d3b9630450305483c35cad2f4b60cb7ad3dc9d",
+  "betterbench": "GGZ14/BetterBench@9690bc07f5030221b7bdd40b9ff63a5f1d827a15",
+  "nonce_seed": 20261223,
+  "core": "5a82446fe12c2f2e0b0cd4c9d87d6bc9dbd713c9",
+  "runtime": "ROCm 10.1",
+  "project_image_sha256": "81ecc42c4215f48f19da0afd96deff692ee6da6799c907a3172d5dbc967d4298"
+}

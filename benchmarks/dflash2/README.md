@@ -1,5 +1,7 @@
 # Qwen4 speculative decoding experiment
 
+[实测报告与逐条数据](../results/20261223-dflash2/README.md)
+
 This benchmark keeps the RadeonCPTC Qwen4-35B-A3B trunk, including the 10,230 CPTC4 Down experts and ten protected Down experts. Each service uses two gfx1201 cards, one sequence, i4r KV, no prefix cache, a 1,048,576-token allocation and a 2,048-token prefill chunk. The experimental engines stay outside release packaging. Use them only with this Qwen4 model and these options.
 
 | Arm | Weights | Proposal | Selector | WHT6 threshold |
