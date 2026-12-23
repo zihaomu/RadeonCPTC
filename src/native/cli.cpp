@@ -190,11 +190,11 @@ int main(int argc,char** argv) try {
     bool help=argc==2 && std::string_view(argv[1])=="--help";
     if(help || argc<2) {
         std::cerr<<"Usage: rcptc-qwen4 MODEL.rad [max-new=16] [chunk=2048]\n"
-                    "  [--ordered-qsa] [--fused] [--moe-graphs] [--attention-graphs] [--tp2] [--coalesce] [--stats]\n"
+                    "  [--ordered-qsa] [--bf16-index] [--fused] [--moe-graphs] [--attention-graphs] [--tp2] [--coalesce] [--stats]\n"
                     "Read whitespace-separated token IDs, one request per line.\n";
         return help?0:2;
     }
-    bool ordered=false,fused=false,graphs=false,attention=false,coalesce=false,dual=false,stats=false;
+    bool ordered=false,bf16_index=false,fused=false,graphs=false,attention=false,coalesce=false,dual=false,stats=false;
     int limit=16,chunk=2048,pos=0;
     for(int i=2;i<argc;i++) {
         std::string_view arg(argv[i]);
@@ -202,6 +202,7 @@ int main(int argc,char** argv) try {
         else if(arg=="--fused") fused=true;
         else if(arg=="--moe-graphs") graphs=true;
         else if(arg=="--attention-graphs") attention=true;
+        else if(arg=="--bf16-index") bf16_index=true;
         else if(arg=="--coalesce") coalesce=true;
         else if(arg=="--tp2") dual=true;
         else if(arg=="--stats") stats=true;
@@ -218,7 +219,8 @@ int main(int argc,char** argv) try {
                     std::string_view(props.gcnArchName).starts_with("gfx1201"),"gfx1201 required");
     }
     rcptc::Rad file(argv[1]);
-    rcptc_native::Runner runner(load(file,dual),ordered||dual,fused,graphs);
+    rcptc_native::Runner runner(load(file,dual),ordered||dual||bf16_index,fused,graphs);
+    if(bf16_index) runner.enable_bf16_index();
     runner.configure(attention,coalesce);
     std::string line;
     while(std::getline(std::cin,line)) {

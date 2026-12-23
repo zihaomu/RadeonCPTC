@@ -4,6 +4,7 @@ import torch.nn.functional as F
 
 uniform = ContextVar('uniform', default=False)
 ordered_qsa = ContextVar('ordered_qsa', default=False)
+bf16_index = ContextVar('bf16_index', default=False)
 
 
 def linear(x, weight):

@@ -9,7 +9,7 @@ import tempfile
 import torch
 from safetensors.torch import load, save
 from .model import EOS
-from .numerics import uniform, ordered_qsa
+from .numerics import uniform, ordered_qsa, bf16_index
 from .paging import Page
 
 
@@ -23,6 +23,10 @@ def identity(model, tokenizer, tp=1, kv='i4r', *, tp_layout='input'):
                 path='qwen4-hc-bf16-a8-v1'+('-uniform-v2' if uniform.get() else '')+
                      ('-qsa-fma1' if ordered_qsa.get() else ''), template='qwen4-no-think-v1',
                 torch=torch.__version__, hip=torch.version.hip)
+    if bf16_index.get():
+        if not ordered_qsa.get():
+            raise ValueError('BF16 index requires ordered QSA')
+        key['bf16_index']=True
     if tp_layout=='output':
         key['tp_layout']=tp_layout
     return key
@@ -146,6 +150,8 @@ class Store:
         frame.validate(self.key['kv'])
         if frame.state.get('ordered_qsa',False)!=self.key.get('path','').endswith('-qsa-fma1'):
             raise ValueError('incompatible QSA reduction')
+        if frame.state.get('bf16_index',False)!=self.key.get('bf16_index',False):
+            raise ValueError('incompatible QSA index precision')
         if frame.state.get('tp_layout','input')!=self.key.get('tp_layout','input'):
             raise ValueError('incompatible snapshot layout')
         def encode(t):
@@ -218,6 +224,8 @@ class Store:
         state['length'] = len(data['history'])
         if self.key.get('path','').endswith('-qsa-fma1'):
             state['ordered_qsa']=True
+        if self.key.get('bf16_index'):
+            state['bf16_index']=True
         if 'tp_layout' in self.key:
             state['tp_layout']=self.key['tp_layout']
         if 'logits' in source:

@@ -11,7 +11,7 @@ from native_triad import exact_state, trial
 from native_session import prompt
 from rcptc_native.executor import Executor
 from rcptc_native.model import Qwen4
-from rcptc_native.numerics import ordered_qsa, uniform
+from rcptc_native.numerics import ordered_qsa, uniform, bf16_index
 
 COUNTERS = ('qsa_copies', 'gdn_copies', 'moe_copies', 'peer_bytes', 'replays',
             'qsa_replays', 'gdn_replays', 'attention_capture_us')
@@ -38,11 +38,13 @@ def main():
     p.add_argument('--tp', type=int, required=True, choices=(1, 2))
     p.add_argument('--rounds', type=int, default=4)
     p.add_argument('--steps', type=int, default=16)
+    p.add_argument('--bf16-index', action='store_true')
     a = p.parse_args()
     if not 2 <= a.rounds <= 20 or not 5 <= a.steps <= 256:
         p.error('use 2 to 20 rounds and 5 to 256 steps')
     uniform.set(True)
     ordered_qsa.set(True)
+    bf16_index.set(a.bf16_index)
     dual = a.tp == 2
     tok = Tokenizer.from_file(a.tokenizer)
     model = Qwen4(a.model, tp=a.tp, transport='peer' if dual else 'auto',
@@ -58,7 +60,7 @@ def main():
     short = prompt(tok, 128, 'code')
     with a.output.open('x') as f:
         def save(**row):
-            print(json.dumps(dict(tp=a.tp, **row)), file=f, flush=True)
+            print(json.dumps(dict(tp=a.tp, bf16_index=a.bf16_index, **row)), file=f, flush=True)
             print(row['phase'], row.get('mode'), row.get('decode_us'), row.get('match'), flush=True)
             if not row.get('match'):
                 raise RuntimeError('native control diverged')

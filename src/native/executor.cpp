@@ -175,7 +175,7 @@ struct Layer {
     };
     bool ordered=false,fused=false,graphs=false;
     DecodeGraph moe_graph,attention_graph;
-    bool attention_graphs=false,coalesce=false;
+    bool attention_graphs=false,coalesce=false,bf16_index=false;
     int64_t direct=0,paired_tiles=0;
     std::vector<int> protected_ids;
     T weight(const std::string& name) const {return w.at(name);}
@@ -329,6 +329,11 @@ struct Layer {
         state["gdn"]=outputs[2];
         return outputs[0];
     }
+    // Round index operands at the model boundaries, retaining the fixed
+    // FP32 reduction and the existing i4r attention cache representation.
+    T index_operand(const T& x) const {
+        return bf16_index?x.to(bf).to(fp):x;
+    }
     std::vector<T> project_qsa(const T& x,const T& p,const T& sign) {
         int m=x.size(0);
         auto qg=proj(x,weight("attn_qg")).view({m,16,512}).chunk(2,-1);
@@ -337,7 +342,7 @@ struct Layer {
         T v=proj(x,weight("attn_v")).view({m,2,256});
         T kv=pack(at::stack({k,v},1).to(bf),sign,fused);
         T qk=proj(x,weight("qsa_qk")).view({m,5,128});
-        T query=rotate(rms(qk.slice(1,0,4),weight("qsa_q_norm")),p);
+        T query=index_operand(rotate(index_operand(rms(qk.slice(1,0,4),weight("qsa_q_norm"))),p));
         return {q,kv,query,qk.select(1,4),qg[1]};
     }
     T qsa(const T& x,int pos,const T& sign,void* stream) {
@@ -376,7 +381,7 @@ struct Layer {
         state["tail"]=raw.slice(0,size).clone();
         if(size) {
             T pooled=raw.slice(0,0,size).view({-1,4,128}).to(fp).mean(1).to(bf);
-            T keys=rotate(rms(pooled.unsqueeze(1),weight("qsa_k_norm")),
+            T keys=rotate(index_operand(rms(pooled.unsqueeze(1),weight("qsa_k_norm"))),
                           at::arange(pos-pos%4,pos-pos%4+size,4,idx)).squeeze(1).to(bf);
             state["keys"]=state.count("keys")?at::cat({state.at("keys"),keys}):keys;
         }
@@ -784,6 +789,12 @@ struct rcptc_native::Runner::Impl {
 rcptc_native::Runner::Runner(Bank bank,bool ordered,bool fused,bool graphs):
     impl(std::make_unique<Impl>(bank,ordered,fused,graphs)) {}
 rcptc_native::Runner::~Runner()=default;
+void rcptc_native::Runner::enable_bf16_index() {
+    std::lock_guard<std::mutex> lock(impl->mutex);
+    TORCH_CHECK(!impl->started,"cannot change index precision after first use");
+    TORCH_CHECK(impl->engine.layers[0].ordered,"BF16 index requires ordered QSA");
+    for(auto& layer:impl->engine.layers) layer.bf16_index=true;
+}
 void rcptc_native::Runner::configure(bool attention_graphs,bool coalesce) {
     std::lock_guard<std::mutex> lock(impl->mutex);
     TORCH_CHECK(!impl->started,"cannot change execution policy after first use");
@@ -875,6 +886,7 @@ static std::vector<Bank> legacy_batch(Bank bank,std::vector<T> ids,std::vector<B
 TORCH_LIBRARY(rcptc_native,m) {
     m.class_<rcptc_native::Runner>("Runner")
         .def(torch::init<Bank,bool,bool,bool>())
+        .def("enable_bf16_index",&rcptc_native::Runner::enable_bf16_index)
         .def("configure",&rcptc_native::Runner::configure)
         .def("run",&rcptc_native::Runner::run)
         .def("batch",&rcptc_native::Runner::batch)

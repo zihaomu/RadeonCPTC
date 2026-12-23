@@ -99,7 +99,7 @@ def main():
     from native_triad import trial
     from rcptc_native.executor import Executor
     from rcptc_native.model import Qwen4, EOS
-    from rcptc_native.numerics import uniform, ordered_qsa
+    from rcptc_native.numerics import uniform, ordered_qsa, bf16_index
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('model')
     p.add_argument('tokenizer')
@@ -109,6 +109,7 @@ def main():
     p.add_argument('--max-new', type=int, default=192)
     p.add_argument('--tp',type=int,choices=[1,2],default=1)
     p.add_argument('--attention-graphs',action='store_true')
+    p.add_argument('--bf16-index',action='store_true')
     p.add_argument('--coalesce',action='store_true')
     args = p.parse_args()
     if args.coalesce and args.tp != 2:
@@ -118,6 +119,7 @@ def main():
     args.folder.mkdir(parents=True)
     uniform.set(True)
     ordered_qsa.set(True)
+    bf16_index.set(args.bf16_index)
     tok = Tokenizer.from_file(args.tokenizer)
     model = Qwen4(args.model, tp=args.tp, tp_layout='output' if args.tp==2 else 'input')
     runner = Executor(model, fused=True, graphs=args.tp==1,
@@ -144,7 +146,8 @@ def main():
             text = tok.decode(row['ids'])
             row.update(n=len(x), case=case, input=fingerprint(torch.tensor(x)),
                        text=text, task_pass=passed(case,text), tp=args.tp, limit=args.max_new,
-                       attention_graphs=args.attention_graphs, coalesce=args.coalesce)
+                       attention_graphs=args.attention_graphs, coalesce=args.coalesce,
+                       bf16_index=args.bf16_index)
             with (args.folder/f'{case}-{n}.json').open('x') as f:
                 json.dump(row,f,ensure_ascii=False)
             print(case,len(x),len(row['ids']),row['stop'],row['task_pass'],flush=True)

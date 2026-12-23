@@ -60,6 +60,8 @@ class ChatTest(unittest.TestCase):
         self.assertFalse(report['results']['tp1']['task_pass'])
         self.assertFalse(compare(a,dict(b,logits=['c']),row,row)['native_equal'])
         with self.assertRaises(ValueError):
+            compare(a,dict(b,bf16_index=True),row,row)
+        with self.assertRaises(ValueError):
             compare(a,b,dict(row,input='b'),row)
         with self.assertRaises(ValueError):
             compare(a,b,row,dict(row,limit=384))

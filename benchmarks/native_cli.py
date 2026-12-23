@@ -6,7 +6,7 @@ import subprocess
 from tokenizers import Tokenizer
 from native_session import prompt
 from rcptc_native.model import Qwen4
-from rcptc_native.numerics import uniform, ordered_qsa
+from rcptc_native.numerics import uniform, ordered_qsa, bf16_index
 from rcptc_native.snapshot import Frame
 
 
@@ -18,16 +18,22 @@ def main():
     parser.add_argument('--mode',choices=('legacy','combined','tp2','fused'),default='legacy')
     parser.add_argument('--prefix',type=Path,help='repeat the 8K prefix with 32 outputs against native_parity')
     parser.add_argument('--attention-graphs',action='store_true')
+    parser.add_argument('--bf16-index',action='store_true')
     parser.add_argument('--coalesce',action='store_true')
     args=parser.parse_args()
     if args.coalesce and args.mode!='tp2':
         parser.error('coalescing requires TP2')
     if args.attention_graphs and args.mode=='legacy':
         parser.error('graph validation needs stats')
+    if args.bf16_index and (args.mode=='legacy' or args.prefix):
+        parser.error('BF16 index needs a matching ordered reference')
+    bf16_index.set(args.bf16_index)
     ordered_qsa.set(args.mode!='legacy')
     flags=[] if args.mode=='legacy' else ['--ordered-qsa','--fused','--stats']
     if args.mode in ('combined','tp2'):
         flags.append('--tp2' if args.mode=='tp2' else '--moe-graphs')
+    if args.bf16_index:
+        flags.append('--bf16-index')
     if args.attention_graphs:
         flags.append('--attention-graphs')
     if args.coalesce:

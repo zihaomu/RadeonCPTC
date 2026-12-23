@@ -12,7 +12,7 @@ from .model import EOS, Qwen4
 from .chat import TEMPLATES, render
 from .policy import Profile, select, calibrated
 from .snapshot import Frame, identity
-from .numerics import uniform, ordered_qsa
+from .numerics import uniform, ordered_qsa, bf16_index
 from .mtp import Draft, advance
 
 
@@ -30,6 +30,7 @@ def run(stack):
     p.add_argument('--tp-layout',choices=('input','output'),default='input',
                    help='input or output channel split of the routed TP2 Down projections')
     p.add_argument('--tp-overlap', action='store_true', help='submit TP2 transfers before independent projections')
+    p.add_argument('--bf16-index',action='store_true',help='experimental QSA BF16 rounding with ordered reduction')
     p.add_argument('--ordered-qsa',action='store_true',help='fixed-order HIP sparse index scores')
     p.add_argument('--cpp',action='store_true',help='native C++ ATen greedy generation')
     p.add_argument('--moe-graphs',action='store_true',help='capture eligible TP1 Decode projections')
@@ -83,6 +84,9 @@ def run(stack):
         p.error('MoE graphs require TP1')
     if args.cpp and (args.kv!='i4r' or args.profiles or speculative or experiment):
         p.error('C++ mode requires fixed i4r without speculation or lookahead')
+    if args.bf16_index:
+        args.ordered_qsa=True
+    stack.callback(bf16_index.reset, bf16_index.set(args.bf16_index))
     if args.ordered_qsa and (experiment or args.profiles or speculative):
         p.error('ordered QSA requires fixed greedy inference without lookahead')
     stack.callback(ordered_qsa.reset, ordered_qsa.set(args.ordered_qsa))
@@ -114,7 +118,7 @@ def run(stack):
         generated,_=runner.generate(tokens,args.max_new,args.chunk)
         print(json.dumps(dict(kv=args.kv,tp=args.tp,executor='cpp',fused=args.fused,
                               template=template,coalesce=args.coalesce,attention_graphs=args.attention_graphs,
-                              ordered_qsa=args.ordered_qsa,**runner.stats(),input_tokens=len(tokens),
+                              ordered_qsa=args.ordered_qsa,bf16_index=args.bf16_index,**runner.stats(),input_tokens=len(tokens),
                               output=tokenizer.decode(generated),ids=generated,
                               stop='eos' if generated[-1] in EOS else 'length',
                               load_s=ready-start,prefill_and_decode_s=time.monotonic()-ready),
@@ -169,7 +173,7 @@ def run(stack):
     print(json.dumps(dict(kv=args.kv, tp=args.tp, template=template, input_tokens=len(tokens), output=tokenizer.decode(generated),
                           ids=generated, stop='eos' if generated[-1] in EOS else 'length',
                           **({'lookahead':experiment.summary()} if experiment else {}),
-                          tp_layout=args.tp_layout, tp_overlap=args.tp_overlap, ordered_qsa=args.ordered_qsa, fused=args.fused,
+                          tp_layout=args.tp_layout, tp_overlap=args.tp_overlap, ordered_qsa=args.ordered_qsa, bf16_index=args.bf16_index, fused=args.fused,
                           graph_replays=model.graphs.replayed if model.graphs else 0,
                           uniform=uniform.get(), fallback=fallback, rounds=rounds,
                           load_s=ready-start, ttft_s=first-ready, generation_s=end-first,

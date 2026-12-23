@@ -2,7 +2,7 @@
 import unittest
 from rcptc_native.snapshot import Frame, identity
 from rcptc_native.dflash import verify_paths
-from rcptc_native.numerics import uniform, ordered_qsa
+from rcptc_native.numerics import uniform, ordered_qsa, bf16_index
 
 
 class Oracle:
@@ -29,6 +29,23 @@ class Verification(unittest.TestCase):
         self.assertTrue(key['path'].endswith('-qsa-fma1'))
         with self.assertRaises(ValueError):
             identity(__file__,__file__,tp_layout='output')
+
+    def test_index_mode(self):
+        import torch
+        from rcptc_native.attention import index_operand
+        source=torch.tensor([1.001, 1.005, -0.001],dtype=torch.float32)
+        self.assertIs(index_operand(source),source)
+        self.addCleanup(bf16_index.reset,bf16_index.set(True))
+        with self.assertRaises(ValueError):
+            identity(__file__,__file__)
+        self.addCleanup(ordered_qsa.reset,ordered_qsa.set(True))
+        key=identity(__file__,__file__)
+        self.assertTrue(key['bf16_index'])
+        rounded=index_operand(source)
+        self.assertEqual(rounded.dtype,torch.float32)
+        self.assertTrue(torch.equal(rounded,source.bfloat16().float()))
+        self.assertFalse(torch.equal(rounded,source))
+        self.assertTrue(key['path'].endswith('-qsa-fma1'))
 
     def test_multiple_tiles_and_rollback(self):
         trial,ids,n,winner=verify_paths(Oracle(),self.frame,[[55,56,57,58,59],[8,9,10,11,12,99,100]])

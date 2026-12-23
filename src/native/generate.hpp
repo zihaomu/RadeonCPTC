@@ -11,6 +11,7 @@ class Runner : public torch::CustomClassHolder {
 public:
     Runner(Bank weights, bool ordered, bool fused, bool graphs);
     ~Runner();
+    void enable_bf16_index();
     void configure(bool attention_graphs, bool coalesce);
     std::tuple<at::Tensor,at::Tensor> run(at::Tensor prompt, int64_t limit, int64_t chunk, bool trace);
     std::vector<Bank> batch(std::vector<at::Tensor>,std::vector<Bank>,

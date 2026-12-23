@@ -5,7 +5,7 @@ import tempfile
 import torch
 from rcptc_native.model import Qwen4
 from rcptc_native.executor import Executor
-from rcptc_native.numerics import uniform, ordered_qsa
+from rcptc_native.numerics import uniform, ordered_qsa, bf16_index
 from rcptc_native.snapshot import Frame, Store
 
 
@@ -38,6 +38,7 @@ def check(m):
         if m.tp==2:
             assert after['peer_moe']-before['peer_moe']==39
         for state in [dict(frame.state,ordered_qsa=False),
+                      dict(frame.state,bf16_index=not bf16_index.get()),
                       dict(frame.state,tp_layout='input' if m.tp==2 else 'output')]:
             try:
                 runner.step(state,[13])
@@ -46,11 +47,18 @@ def check(m):
                 pass
         assert torch.equal(runner.step(frame.state,[13])['logits'],refs[0]['logits'])
         key=dict(model='in-process',kv='i4r',tp=m.tp,path='test-qsa-fma1')
+        if bf16_index.get():
+            key['bf16_index']=True
         if m.tp==2:
             key['tp_layout']='output'
         with tempfile.TemporaryDirectory() as root:
             store=Store(root,key)
             name=store.save(frame)
+            try:
+                Store(root,dict(key,bf16_index=not bf16_index.get())).save(frame)
+                raise AssertionError('wrong index precision accepted')
+            except ValueError:
+                pass
             restored=store.restore(name,frame.scope)
             assert torch.equal(runner.step(restored.state,[13])['logits'],refs[0]['logits'])
             try:
@@ -67,7 +75,9 @@ if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--tp',type=int,choices=(1,2),default=1)
     p.add_argument('--ordered-qsa',action='store_true')
+    p.add_argument('--bf16-index',action='store_true')
     a=p.parse_args()
+    bf16_index.set(a.bf16_index)
     uniform.set(True)
-    ordered_qsa.set(a.ordered_qsa or a.tp==2)
+    ordered_qsa.set(a.ordered_qsa or a.tp==2 or a.bf16_index)
     check(Qwen4(os.environ['MODEL'],tp=a.tp,tp_layout='output' if a.tp==2 else 'input'))

@@ -10,6 +10,8 @@ def compare(native, peer, control, reference):
     for key in ('case','input','n','limit'):
         if len({r[key] for r in rows}) != 1:
             raise ValueError(f'mismatched {key}')
+    if native.get('bf16_index',False)!=peer.get('bf16_index',False):
+        raise ValueError('mismatched native index mode')
     if (native['tp'], peer['tp']) != (1,2):
         raise ValueError('expected native TP1 followed by TP2')
     if any(not r['ids'] or len(r['ids'])>r['limit'] for r in rows):

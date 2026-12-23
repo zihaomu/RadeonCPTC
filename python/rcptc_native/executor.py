@@ -2,7 +2,7 @@
 from pathlib import Path
 import os
 import torch
-from .numerics import ordered_qsa
+from .numerics import ordered_qsa, bf16_index
 
 
 class Executor:
@@ -11,6 +11,9 @@ class Executor:
         if model.kv!='i4r' or model.draft or model.dflash or model.lookahead:
             raise ValueError('C++ generator requires i4r, no draft and no lookahead')
         self.ordered=ordered_qsa.get()
+        self.bf16_index=bf16_index.get()
+        if self.bf16_index and not self.ordered:
+            raise ValueError('BF16 index requires ordered QSA')
         if model.tp==2 and (model.group.layout!='output' or model.group.path!='peer'
                             or not self.ordered or graphs):
             raise ValueError('C++ TP2 requires peer output partition and ordered QSA without MoE graphs')
@@ -35,6 +38,8 @@ class Executor:
             self.bank.update({f'{i}.{k}':v for k,v in row.items()})
 
         self.runner=torch.classes.rcptc_native.Runner(self.bank,self.ordered,fused,graphs)
+        if self.bf16_index:
+            self.runner.enable_bf16_index()
         if attention_graphs or coalesce:
             self.runner.configure(attention_graphs,coalesce)
 
@@ -64,7 +69,8 @@ class Executor:
         heads=[]
         for previous,tokens,head in work:
             if previous and (previous.get('tp_layout','input')!=self.model.group.layout or
-                             previous.get('ordered_qsa',False)!=self.ordered):
+                             previous.get('ordered_qsa',False)!=self.ordered or
+                             previous.get('bf16_index',False)!=self.bf16_index):
                 raise ValueError('incompatible attention or sharding history')
             if type(head) is not bool or any(type(t) is not int for t in tokens):
                 raise ValueError('expected integer tokens and a boolean head selector')
@@ -91,6 +97,8 @@ class Executor:
                 state['tp_layout']='output'
             if self.ordered:
                 state['ordered_qsa']=True
+            if self.bf16_index:
+                state['bf16_index']=True
             for key,value in output.items():
                 if key=='logits':
                     state[key]=value

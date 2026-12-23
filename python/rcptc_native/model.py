@@ -1,6 +1,6 @@
 """Qwen4-35B-A3B text trunk. Experimental eager ROCm executor."""
 import torch
-from .numerics import linear, uniform, ordered_qsa
+from .numerics import linear, uniform, ordered_qsa, bf16_index
 import torch.nn.functional as F
 from .weights import Weights, Experts, invoke
 from .attention import norm, signs, attention
@@ -180,17 +180,23 @@ class Qwen4:
         if not sizes or min(sizes)<1 or sum(sizes)>32768:
             raise ValueError('invalid batch size')
         ids, results = [], []
+        if bf16_index.get() and (not ordered_qsa.get() or self.lookahead):
+            raise ValueError('BF16 index requires ordered QSA without lookahead')
         for previous, tokens, _ in work:
             if previous and previous.get('tp_layout','input')!=self.group.layout:
                 raise ValueError('incompatible expert layout')
             if previous and previous.get('ordered_qsa',False)!=ordered_qsa.get():
                 raise ValueError('incompatible QSA reduction')
+            if previous and previous.get('bf16_index',False)!=bf16_index.get():
+                raise ValueError('incompatible QSA index precision')
             end = previous.get('length', 0)+len(tokens)
             if end>1048576 or not all(type(t) is int and 0<=t<248320 for t in tokens):
                 raise ValueError('invalid model input')
             results.append({'length': end})
             if ordered_qsa.get():
                 results[-1]['ordered_qsa']=True
+            if bf16_index.get():
+                results[-1]['bf16_index']=True
             if self.group.layout!='input':
                 results[-1]['tp_layout']=self.group.layout
             ids.extend(tokens)

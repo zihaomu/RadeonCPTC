@@ -1,6 +1,6 @@
 """QSA and a rotated 4-bit KV cache. See THIRD_PARTY.md for format provenance."""
 import torch
-from .numerics import linear, uniform, ordered_qsa
+from .numerics import linear, uniform, ordered_qsa, bf16_index
 from .paging import Page
 from .accelerate import fused, rotate
 from .weights import hadamard, invoke, library
@@ -72,6 +72,10 @@ def index_scores(query, keys, pos):
     return scores
 
 
+def index_operand(x):
+    return x.bfloat16().float() if bf16_index.get() else x
+
+
 def attention(x, w, state, pos, sign, mode, forecast=None):
     """Append immutable cache blocks. Each query has its own causal block cutoff."""
     m = len(x)
@@ -87,7 +91,7 @@ def attention(x, w, state, pos, sign, mode, forecast=None):
     v = (linear(x, w['attn_v'])).view(m, 2, 256)
     kv = torch.stack((k, v), 1).bfloat16()
     qk = (linear(x, w['qsa_qk'])).view(m, 5, 128)
-    index_q = rope(norm(qk[:, :4], w['qsa_q_norm']), p)
+    index_q = index_operand(rope(index_operand(norm(qk[:, :4], w['qsa_q_norm'])), p))
     old = state.get('tail', qk[:0, 4])
     raw = torch.cat((old, qk[:, 4]))
     size = len(raw)//4*4
@@ -95,7 +99,7 @@ def attention(x, w, state, pos, sign, mode, forecast=None):
     if size:
         pooled = raw[:size].view(-1, 4, 128).float().mean(1).bfloat16()
         positions = torch.arange(pos-len(old), pos-len(old)+size, 4, device=device)
-        index = rope(norm(pooled[:, None], w['qsa_k_norm']), positions).squeeze(1)
+        index = rope(index_operand(norm(pooled[:, None], w['qsa_k_norm'])), positions).squeeze(1)
         state['keys'] = state.get('keys', ())+ (index.bfloat16(),)
     blocks = state.get('keys', ())
     if mode == 'i4r':
