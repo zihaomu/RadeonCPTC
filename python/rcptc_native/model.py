@@ -138,31 +138,48 @@ class Qwen4:
         shared = (F.silu(gate)*up)@w['ffn_down_shexp'].T
         return y+shared*(x@w['ffn_gate_shexp'].T).float().sigmoid()
 
-    @torch.inference_mode()
     def step(self, previous, tokens, *, logits=True, trace=None):
-        pos = previous.get('length', 0)
-        if not 0<len(tokens)<=32768 or pos+len(tokens)>1048576 or not all(
-                type(t) is int and 0<=t<248320 for t in tokens):
-            raise ValueError('invalid model input')
-        h = self.embed[torch.tensor(tokens, device=self.embed.device)][:, None, :].expand(-1, 4, -1)
-        result = {'length': pos+len(tokens)}
+        return self.batch([(previous, tokens, logits)], trace)[0]
+
+    @torch.inference_mode()
+    def batch(self, work, trace=None):
+        """Share projections and routing across requests, with private temporal states."""
+        sizes = [len(tokens) for _, tokens, _ in work]
+        if not sizes or min(sizes)<1 or sum(sizes)>32768:
+            raise ValueError('invalid batch size')
+        ids, results = [], []
+        for previous, tokens, _ in work:
+            end = previous.get('length', 0)+len(tokens)
+            if end>1048576 or not all(type(t) is int and 0<=t<248320 for t in tokens):
+                raise ValueError('invalid model input')
+            results.append({'length': end})
+            ids.extend(tokens)
+        h = self.embed[torch.tensor(ids, device=self.embed.device)][:, None, :].expand(-1, 4, -1)
         for i, (w, shards) in enumerate(self.layers):
-            state = result[i] = previous.get(i, {}).copy()
+            states = []
+            for (prev, _, _), result in zip(work, results):
+                result[i] = prev.get(i, {}).copy()
+                states.append(result[i])
             if i==1:
-                h = self.ple(h, w, state, tokens)
+                h = torch.cat([self.ple(chunk, w, st, tokens)
+                               for chunk, st, (_, tokens, _) in zip(h.split(sizes), states, work)])
             x, gate = read_hc(h, w, 'attn_')
-            if i%4==3:
-                y = attention(x, w, state, pos, self.sign, self.kv)
-            else:
-                y = delta(x, w, state, self.source.lib)
-            h = (h+gate*y[:, None, :]).bfloat16()
+            rows = []
+            for chunk, state, (prev, _, _) in zip(x.split(sizes), states, work):
+                if i%4==3:
+                    y = attention(chunk, w, state, prev.get('length', 0), self.sign, self.kv)
+                else:
+                    y = delta(chunk, w, state, self.source.lib)
+                rows.append(y)
+            h = (h+gate*torch.cat(rows)[:, None, :]).bfloat16()
             x, gate = read_hc(h, w, 'ffn_')
             y = self.moe(x, w, shards)
             h = (h+gate*y[:, None, :]).bfloat16()
             if trace:
                 trace(i, h, y)
-        if logits:
-            last = read_hc(h[-1:], self.final, 'output_')
-            result['logits'] = (last@self.lm_head.T).flatten().float()
+        for (_, _, logits), result, chunk in zip(work, results, h.split(sizes)):
+            if logits:
+                last = read_hc(chunk[-1:], self.final, 'output_')
+                result['logits'] = (last@self.lm_head.T).flatten().float()
         self.sync()
-        return result
+        return results
