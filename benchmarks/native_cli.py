@@ -17,11 +17,21 @@ def main():
     parser.add_argument('tokenizer')
     parser.add_argument('--mode',choices=('legacy','combined','tp2','fused'),default='legacy')
     parser.add_argument('--prefix',type=Path,help='repeat the 8K prefix with 32 outputs against native_parity')
+    parser.add_argument('--attention-graphs',action='store_true')
+    parser.add_argument('--coalesce',action='store_true')
     args=parser.parse_args()
+    if args.coalesce and args.mode!='tp2':
+        parser.error('coalescing requires TP2')
+    if args.attention_graphs and args.mode=='legacy':
+        parser.error('graph validation needs stats')
     ordered_qsa.set(args.mode!='legacy')
     flags=[] if args.mode=='legacy' else ['--ordered-qsa','--fused','--stats']
     if args.mode in ('combined','tp2'):
         flags.append('--tp2' if args.mode=='tp2' else '--moe-graphs')
+    if args.attention_graphs:
+        flags.append('--attention-graphs')
+    if args.coalesce:
+        flags.append('--coalesce')
     uniform.set(True)
     tok=Tokenizer.from_file(args.tokenizer)
     cases=[('code',128),('city',96),('code',2112),('code',128)]
@@ -47,6 +57,11 @@ def main():
     print(json.dumps({'cli':rows}),flush=True)
     if args.mode=='combined' and (rows[-1]['graphs']!=35 or rows[-1]['replays']<=rows[0]['replays']):
         raise RuntimeError('no graph reuse')
+    if args.attention_graphs:
+        for kind,count in [('qsa',10),('gdn',30)]:
+            if rows[-1][kind+'_graphs']!=count or (count and
+                    rows[-1][kind+'_replays']<=rows[0][kind+'_replays']):
+                raise RuntimeError(f'incomplete {kind} replay')
     if args.mode=='tp2' and not all(rows[-1][k]>rows[0][k] for k in (
             'peer_qsa_tiles','peer_gdn','peer_moe')):
         raise RuntimeError('incomplete TP2 execution')

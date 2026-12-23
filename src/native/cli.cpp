@@ -190,24 +190,27 @@ int main(int argc,char** argv) try {
     bool help=argc==2 && std::string_view(argv[1])=="--help";
     if(help || argc<2) {
         std::cerr<<"Usage: rcptc-qwen4 MODEL.rad [max-new=16] [chunk=2048]\n"
-                    "  [--ordered-qsa] [--fused] [--moe-graphs] [--tp2] [--stats]\n"
+                    "  [--ordered-qsa] [--fused] [--moe-graphs] [--attention-graphs] [--tp2] [--coalesce] [--stats]\n"
                     "Read whitespace-separated token IDs, one request per line.\n";
         return help?0:2;
     }
-    bool ordered=false,fused=false,graphs=false,dual=false,stats=false;
+    bool ordered=false,fused=false,graphs=false,attention=false,coalesce=false,dual=false,stats=false;
     int limit=16,chunk=2048,pos=0;
     for(int i=2;i<argc;i++) {
         std::string_view arg(argv[i]);
         if(arg=="--ordered-qsa") ordered=true;
         else if(arg=="--fused") fused=true;
         else if(arg=="--moe-graphs") graphs=true;
+        else if(arg=="--attention-graphs") attention=true;
+        else if(arg=="--coalesce") coalesce=true;
         else if(arg=="--tp2") dual=true;
         else if(arg=="--stats") stats=true;
         else if(pos++==0) limit=number(arg,1,1048576);
         else if(pos==2) chunk=number(arg,1,32768);
         else throw std::invalid_argument("too many CLI arguments");
     }
-    if(dual && graphs) throw std::invalid_argument("graph capture supports TP1 only");
+    if(dual && graphs) throw std::invalid_argument("MoE graphs require TP1");
+    if(!dual && coalesce) throw std::invalid_argument("coalescing requires TP2");
     c10::InferenceMode inference;
     for(int i=0;i<(dual?2:1);i++) {
         hipDeviceProp_t props{};
@@ -216,6 +219,7 @@ int main(int argc,char** argv) try {
     }
     rcptc::Rad file(argv[1]);
     rcptc_native::Runner runner(load(file,dual),ordered||dual,fused,graphs);
+    runner.configure(attention,coalesce);
     std::string line;
     while(std::getline(std::cin,line)) {
         std::istringstream in(line);
@@ -235,7 +239,10 @@ int main(int argc,char** argv) try {
             auto counters=runner.stats();
             const char* names[]={"graphs","replays","prefill_us","decode_us",
                                  "peer_qsa_tiles","peer_gdn","peer_moe",
-                                 "capture_us","direct_moe","paired_qsa_tiles"};
+                                 "capture_us","direct_moe","paired_qsa_tiles",
+                                 "qsa_graphs","qsa_replays","gdn_graphs","gdn_replays",
+                                 "attention_capture_us","qsa_copies","gdn_copies","moe_copies",
+                                 "peer_bytes"};
             TORCH_CHECK(counters.size()==std::size(names),"counter layout mismatch");
             for(size_t i=0;i<counters.size();++i)
                 std::cout<<",\""<<names[i]<<"\":"<<counters[i];

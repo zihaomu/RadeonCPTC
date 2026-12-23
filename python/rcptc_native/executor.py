@@ -6,13 +6,16 @@ from .numerics import ordered_qsa
 
 
 class Executor:
-    def __init__(self, model, library=None, *, fused=False, graphs=False):
+    def __init__(self, model, library=None, *, fused=False, graphs=False,
+                 attention_graphs=False, coalesce=False):
         if model.kv!='i4r' or model.draft or model.dflash or model.lookahead:
             raise ValueError('C++ generator requires i4r, no draft and no lookahead')
         self.ordered=ordered_qsa.get()
         if model.tp==2 and (model.group.layout!='output' or model.group.path!='peer'
                             or not self.ordered or graphs):
-            raise ValueError('C++ TP2 requires peer output partition and ordered QSA without graphs')
+            raise ValueError('C++ TP2 requires peer output partition and ordered QSA without MoE graphs')
+        if coalesce and model.tp!=2:
+            raise ValueError('coalescing requires two GPUs')
         if library is None:
             library = Path(os.environ['RCPTC_HIP_LIB']).with_name('librcptc_executor.so')
         torch.ops.load_library(str(library))
@@ -32,11 +35,17 @@ class Executor:
             self.bank.update({f'{i}.{k}':v for k,v in row.items()})
 
         self.runner=torch.classes.rcptc_native.Runner(self.bank,self.ordered,fused,graphs)
+        if attention_graphs or coalesce:
+            self.runner.configure(attention_graphs,coalesce)
 
     def stats(self):
         keys=('graphs','replays','prefill_us','decode_us','peer_qsa_tiles','peer_gdn','peer_moe',
               'capture_us','direct_moe','paired_qsa_tiles')
-        return dict(zip(keys,self.runner.stats(),strict=True))
+        values=self.runner.stats()
+        if len(values)>len(keys):
+            keys+=('qsa_graphs','qsa_replays','gdn_graphs','gdn_replays','attention_capture_us',
+                   'qsa_copies','gdn_copies','moe_copies','peer_bytes')
+        return dict(zip(keys,values,strict=True))
 
     @torch.inference_mode()
     def generate(self, tokens, limit, chunk=2048, *, trace=False):

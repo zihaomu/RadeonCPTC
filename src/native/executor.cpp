@@ -82,10 +82,90 @@ T pack(const T& kv,const T& sign,bool fused) {
 T transfer(const T& x,c10::Device to) {
     return x.device()==to?x:x.to(to,x.scalar_type(),true);
 }
+// Count the payload and number of peer submissions in the model, excluding
+// external snapshot import/export. Submission counts are not GPU timings.
+struct Transfers {
+    int64_t calls=0,bytes=0;
+    T send(const T& x,c10::Device to) {
+        TORCH_CHECK(x.device()!=to);
+        ++calls;
+        bytes+=x.nbytes();
+        return transfer(x,to);
+    }
+    template<size_t N>
+    std::array<T,N> pack(const std::array<T,N>& tensors,c10::Device to) {
+        std::vector<T> bytes;
+        int64_t offset=0;
+        for(auto& x:tensors) {
+            TORCH_CHECK(offset%x.element_size()==0,"misaligned peer payload");
+            bytes.push_back(x.contiguous().view({-1}).view(at::kByte));
+            offset+=x.nbytes();
+        }
+        auto data=send(at::cat(bytes),to);
+        c10::DeviceGuard guard(to);
+        std::array<T,N> result;
+        offset=0;
+        for(size_t i=0;i<N;++i) {
+            const T& x=tensors[i];
+            result[i]=data.narrow(0,offset,x.nbytes()).view(x.scalar_type()).view(x.sizes());
+            offset+=x.nbytes();
+        }
+        return result;
+    }
+};
+
+// A fixed-shape island owns its inputs and graph outputs. Replay results
+// must be copied before a caller can retain them in a new session state.
+struct DecodeGraph {
+    std::vector<T> input,output;
+    std::unique_ptr<at::cuda::CUDAGraph> graph;
+    int64_t replays=0,capture_us=0;
+    bool warm=false;
+
+    template<class F>
+    std::vector<T> run(const std::vector<T>& args,F fn) {
+        if(!warm) {
+            auto y=fn(args);
+            warm=true;
+            return y;
+        }
+        if(!graph) {
+            input.clear();
+            for(auto& x:args) input.push_back(x.contiguous().clone());
+            auto capture=std::make_unique<at::cuda::CUDAGraph>();
+            auto begin=std::chrono::steady_clock::now();
+            capture->capture_begin();
+            try {
+                output=fn(input);
+            } catch(...) {
+                try {capture->capture_end();} catch(...) {}
+                throw;
+            }
+            capture->capture_end();
+            capture_us+=std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now()-begin).count();
+            graph=std::move(capture);
+        }
+        TORCH_CHECK(input.size()==args.size());
+        for(size_t i=0;i<args.size();++i) {
+            TORCH_CHECK(input[i].sizes()==args[i].sizes() &&
+                        input[i].scalar_type()==args[i].scalar_type() &&
+                        input[i].device()==args[i].device(),"incompatible decode graph input");
+            input[i].copy_(args[i]);
+        }
+        graph->replay();
+        ++replays;
+        std::vector<T> values;
+        for(auto& t:output) values.push_back(t.clone());
+        return values;
+    }
+};
+
 struct Layer {
     Map w,peer,state;
     bool dual() const {return !peer.empty();}
     c10::Device remote() const {return peer.at("gu0").device();}
+    Transfers scan_io,attn_io,moe_io;
     int64_t remote_attention=0,remote_scan=0,remote_experts=0;
     struct Cursor {
         Map& active;
@@ -93,11 +173,10 @@ struct Layer {
         Cursor(Map& active,Map& saved):active(active),saved(saved) {active.swap(saved);}
         ~Cursor() {active.swap(saved);}
     };
-    bool ordered=false,fused=false,graphs=false,warmed=false;
-    T static_input,static_output;
-    std::unique_ptr<at::cuda::CUDAGraph> graph;
-    int64_t replays=0,capture_us=0,direct=0,paired_tiles=0;
-    void* owner=nullptr;
+    bool ordered=false,fused=false,graphs=false;
+    DecodeGraph moe_graph,attention_graph;
+    bool attention_graphs=false,coalesce=false;
+    int64_t direct=0,paired_tiles=0;
     std::vector<int> protected_ids;
     T weight(const std::string& name) const {return w.at(name);}
     std::pair<T,T> hc(const T& h,const std::string& p) {
@@ -166,7 +245,7 @@ struct Layer {
         T gvn=rms(value,weight("ple_norm_conv").view({4,-1})).flatten(1);
         return (h+value+conv(gvn,weight("ple_conv"),"ple",3).view_as(h)).to(bf);
     }
-    T delta(const T& x) {
+    std::vector<T> project_delta(const T& x) {
         auto n=x.size(0);
         T z=proj(x,weight("ssm_inz"));
         auto ab=proj(x,weight("ssm_ab")).to(fp).chunk(2,-1);
@@ -178,6 +257,22 @@ struct Layer {
         T qk=at::cat({unit(parts[0])*(1./std::sqrt(128.)),unit(parts[1])},1);
         T v=parts[2].contiguous(), beta=ab[1].sigmoid();
         T d=(-weight("ssm_a_log").to(fp).exp()*at::softplus(ab[0]+weight("ssm_dt.bias"))).exp();
+        return {z,qk,v,d,beta,state.at("conv")};
+    }
+    T delta(const T& x) {
+        auto n=x.size(0);
+        std::vector<T> parts;
+        if(attention_graphs && dual() && n==1 && state.count("conv")) {
+            // Keep communication and the two rank-local scans out of capture.
+            // The projection reads only rank 0's current convolution history.
+            parts=attention_graph.run({x,state.at("conv")},[&](const std::vector<T>& in) {
+                Map work{{"conv",in[1]}};
+                Cursor private_state(state,work);
+                return project_delta(in[0]);
+            });
+            state["conv"]=parts[5];
+        } else parts=project_delta(x);
+        T z=parts[0],qk=parts[1],v=parts[2],d=parts[3],beta=parts[4];
         auto scan=[&](const T& q,const T& value,const T& decay,const T& b,int rank) {
             c10::DeviceGuard guard(q.device());
             const int heads=dual()?16:32;
@@ -198,22 +293,52 @@ struct Layer {
         T o;
         if(dual()) {
             // Each rank owns eight Q/K heads and their sixteen V states.
-            auto part=[&](T t,int rank) {
-                T rows=t.chunk(2,1)[rank].contiguous();
-                return rank?transfer(rows,remote()):rows;
-            };
             auto local=[&](int rank) {
                 T q=qk.view({n,2,2048}).narrow(2,rank*1024,1024).contiguous().view({n,2048});
-                if(rank) q=transfer(q,remote());
-                return scan(q,part(v,rank),part(d,rank),part(beta,rank),rank);
+                auto half=[&](const T& t) {return t.chunk(2,1)[rank].contiguous();};
+                if(!rank) return scan(q,half(v),half(d),half(beta),0);
+                if(coalesce && n==1) {
+                    auto packet=scan_io.pack<4>({q,half(v),half(d),half(beta)},remote());
+                    return scan(packet[0],packet[1],packet[2],packet[3],1);
+                }
+                q=scan_io.send(q,remote());
+                auto part=[&](const T& t) {return scan_io.send(half(t),remote());};
+                return scan(q,part(v),part(d),part(beta),1);
             };
             T second=local(1),first=local(0);
-            o=at::cat({first,transfer(second,x.device())},1);
+            o=at::cat({first,scan_io.send(second,x.device())},1);
             ++remote_scan;
         } else o=scan(qk,v,d,beta,0);
         o=o.view({-1,32,128});
         o=o*at::rsqrt(o.square().mean(-1,true)+1.e-6)*weight("ssm_norm");
         return proj((o.flatten(1)*z.slice(1,8192).to(fp).sigmoid()).to(bf),weight("ssm_out"));
+    }
+    T recurrent_step(const T& x) {
+        // Input history belongs to one specific request, even in a mixed
+        // batch. The scan clones it before writing the next state.
+        if(!attention_graphs || dual() || x.size(0)!=1 ||
+           !state.count("conv") || !state.count("gdn")) return delta(x);
+        auto outputs=attention_graph.run({x,state.at("conv"),state.at("gdn")},
+            [&](const std::vector<T>& in) {
+                Map work{{"conv",in[1]},{"gdn",in[2]}};
+                Cursor private_state(state,work);
+                auto y=delta(in[0]);
+                return std::vector<T>{y,state.at("conv"),state.at("gdn")};
+            });
+        state["conv"]=outputs[1];
+        state["gdn"]=outputs[2];
+        return outputs[0];
+    }
+    std::vector<T> project_qsa(const T& x,const T& p,const T& sign) {
+        int m=x.size(0);
+        auto qg=proj(x,weight("attn_qg")).view({m,16,512}).chunk(2,-1);
+        T q=signed_transform(rotate(rms(qg[0],weight("attn_q_norm")),p),sign,fused);
+        T k=rotate(rms(proj(x,weight("attn_k")).view({m,2,256}),weight("attn_k_norm")),p);
+        T v=proj(x,weight("attn_v")).view({m,2,256});
+        T kv=pack(at::stack({k,v},1).to(bf),sign,fused);
+        T qk=proj(x,weight("qsa_qk")).view({m,5,128});
+        T query=rotate(rms(qk.slice(1,0,4),weight("qsa_q_norm")),p);
+        return {q,kv,query,qk.select(1,4),qg[1]};
     }
     T qsa(const T& x,int pos,const T& sign,void* stream) {
         int m=x.size(0);
@@ -224,26 +349,28 @@ struct Layer {
         }
         auto idx=x.options().dtype(at::kLong);
         T p=at::arange(pos,pos+m,idx);
-        auto qg=proj(x,weight("attn_qg")).view({m,16,512}).chunk(2,-1);
-        T q=signed_transform(rotate(rms(qg[0],weight("attn_q_norm")),p),sign,fused);
-        T k=rotate(rms(proj(x,weight("attn_k")).view({m,2,256}),weight("attn_k_norm")),p);
-        T v=proj(x,weight("attn_v")).view({m,2,256});
-        T kv=pack(at::stack({k,v},1).to(bf),sign,fused);
+        // Recompute positions on every replay. Variable-length selection,
+        // cache growth and peer communication remain outside the graph.
+        auto projected=attention_graphs && m==1 ?
+            attention_graph.run({x,p},[&](const std::vector<T>& in) {
+                return project_qsa(in[0],in[1],sign);
+            }) : project_qsa(x,p,sign);
+        T q=projected[0],kv=projected[1],query=projected[2],raw=projected[3],gate=projected[4];
         auto append=[&](T chunk,const std::string& key) {
             c10::DeviceGuard guard(chunk.device());
             if(pos) chunk=at::cat({state.at(key),chunk});
             state[key]=chunk;
         };
-        T q_peer;
+        T q_peer,kv_peer;
+        const bool packet=dual() && coalesce && m==1;
         if(dual()) {
-            append(transfer(kv.narrow(1,1,1).contiguous(),remote()),"kv_peer");
+            kv_peer=kv.narrow(1,1,1).contiguous();
+            if(!packet) append(attn_io.send(kv_peer,remote()),"kv_peer");
             append(kv.narrow(1,0,1).contiguous(),"kv");
-            q_peer=transfer(q.narrow(1,8,8).to(bf).contiguous(),remote());
+            q_peer=q.narrow(1,8,8).to(bf).contiguous();
+            if(!packet) q_peer=attn_io.send(q_peer,remote());
             q=q.narrow(1,0,8).contiguous();
         } else append(kv,"kv");
-        T qk=proj(x,weight("qsa_qk")).view({m,5,128});
-        T query=rotate(rms(qk.slice(1,0,4),weight("qsa_q_norm")),p);
-        T raw=qk.select(1,4);
         if(pos) raw=at::cat({state.at("tail"),raw});
         int size=raw.size(0)/4*4;
         state["tail"]=raw.slice(0,size).clone();
@@ -335,16 +462,29 @@ struct Layer {
                 return out.reshape({-1,heads*2048});
             };
             if(dual()) {
-                T second=attend(state.at("kv_peer"),q_peer,transfer(ids,remote()),transfer(mask,remote()));
+                T remote_ids,remote_mask;
+                if(packet) {
+                    // Largest alignment first. Delay publishing the new KV row
+                    // until selection is ready, then submit one peer copy.
+                    auto packed=attn_io.pack<4>({ids,q_peer,kv_peer,mask},remote());
+                    remote_ids=packed[0];
+                    q_peer=packed[1];
+                    append(packed[2],"kv_peer");
+                    remote_mask=packed[3];
+                } else {
+                    remote_ids=attn_io.send(ids,remote());
+                    remote_mask=attn_io.send(mask,remote());
+                }
+                T second=attend(state.at("kv_peer"),q_peer,remote_ids,remote_mask);
                 T first=attend(state.at("kv"),q,ids,mask);
-                result.push_back(at::cat({first,transfer(second,x.device())},1));
+                result.push_back(at::cat({first,attn_io.send(second,x.device())},1));
                 remote_attention+=paired?2:1;
                 if(paired) paired_tiles+=2;
             } else result.push_back(attend(state.at("kv"),q,ids,mask));
             start=end;
         }
         T o=signed_transform(at::cat(result),sign,fused,true);
-        return proj((o*qg[1].reshape({m,-1}).to(fp).sigmoid()).to(bf),weight("attn_output"));
+        return proj((o*gate.reshape({m,-1}).to(fp).sigmoid()).to(bf),weight("attn_output"));
     }
     T experts(T x,T ends,bool down,const Map& bank) {
         c10::DeviceGuard guard(x.device());
@@ -378,41 +518,18 @@ struct Layer {
         }
         return {at::cat(x),at::cat(g)};
     }
-    T routed_step(const T& x,void* stream,const std::vector<int64_t>& sizes) {
+    T routed_step(const T& x,const std::vector<int64_t>& sizes) {
         // Only capture a fixed one-row dispatch. Routing values are device
         // tensors refreshed on each replay. Protected BF16 paths use masks
         // of dynamic size and stay eager.
-        if(!graphs || x.size(0)!=1 || !protected_ids.empty() || (warmed && stream!=owner)) {
+        if(!graphs || x.size(0)!=1 || !protected_ids.empty()) {
             ++direct;
             return moe(x,sizes);
         }
-        if(!warmed) {
-            ++direct;
-            T y=moe(x,sizes);
-            owner=stream;
-            warmed=true;
-            return y;
-        }
-        if(!graph) {
-            static_input=x.clone();
-            auto capture=std::make_unique<at::cuda::CUDAGraph>();
-            auto begin=std::chrono::steady_clock::now();
-            capture->capture_begin();
-            try {
-                static_output=moe(static_input,sizes);
-            } catch(...) {
-                try {capture->capture_end();} catch(...) {}
-                throw;
-            }
-            capture->capture_end();
-            capture_us+=std::chrono::duration_cast<std::chrono::microseconds>(
-                std::chrono::steady_clock::now()-begin).count();
-            graph=std::move(capture);
-        }
-        static_input.copy_(x);
-        graph->replay();
-        ++replays;
-        return static_output.clone();
+        if(!moe_graph.warm) ++direct;
+        return moe_graph.run({x},[&](const std::vector<T>& in) {
+            return std::vector<T>{moe(in[0],sizes)};
+        })[0];
     }
     T moe(const T& x,const std::vector<int64_t>& sizes) {
         auto pieces=x.split_with_sizes(sizes);
@@ -427,23 +544,34 @@ struct Layer {
         ends=ends.cumsum(0,at::kInt);
         T src,y;
         if(dual()) {
-            T other=transfer(x,remote()),indices=transfer(order,remote()),offsets=transfer(ends,remote());
-            T other_src;
-            {
+            T other_src,offsets;
+            if(coalesce && x.size(0)==1) {
+                // Every one of the eight dispatch slots reads the same row.
+                // Keep order locally for the inverse permutation.
+                auto packed=moe_io.pack<2>({x,ends},remote());
+                offsets=packed[1];
+                src=x.expand({8,-1}).contiguous();
                 c10::DeviceGuard guard(remote());
-                other_src=other.index_select(0,at::floor_divide(indices,8)).contiguous();
+                other_src=packed[0].expand({8,-1}).contiguous();
+            } else {
+                T other=moe_io.send(x,remote()),indices=moe_io.send(order,remote());
+                offsets=moe_io.send(ends,remote());
+                {
+                    c10::DeviceGuard guard(remote());
+                    other_src=other.index_select(0,at::floor_divide(indices,8)).contiguous();
+                }
+                src=x.index_select(0,at::floor_divide(order,8)).contiguous();
             }
-            src=x.index_select(0,at::floor_divide(order,8)).contiguous();
             auto left=experts(src,ends,false,w).view({-1,2,256});
             auto right=experts(other_src,offsets,false,peer).view({-1,2,256});
-            T right_local=transfer(right,x.device()),left_peer=transfer(left,remote());
+            T right_local=moe_io.send(right,x.device()),left_peer=moe_io.send(left,remote());
             T local=at::cat({left,right_local},2).flatten(1),far;
             {
                 c10::DeviceGuard guard(remote());
                 far=at::cat({left_peer,right},2).flatten(1);
             }
             T first=experts(local,ends,true,w),second=experts(far,offsets,true,peer);
-            y=at::cat({first,transfer(second,x.device())},1);
+            y=at::cat({first,moe_io.send(second,x.device())},1);
             ++remote_experts;
         } else {
             src=x.index_select(0,at::floor_divide(order,8)).contiguous();
@@ -544,11 +672,11 @@ struct Engine {
             for(size_t j=0;j<tokens.size();j++) {
                 Layer::Cursor cursor(layer.state,states[j][i]);
                 rows.push_back(i%4==3 ? layer.qsa(chunks[j],pos[j],final.weight("sign"),stream)
-                                       : layer.delta(chunks[j]));
+                                       : layer.recurrent_step(chunks[j]));
             }
             h=(h+g*at::cat(rows).unsqueeze(1)).to(bf);
             auto [f,w]=layer.read_rows(h,"ffn_",sizes);
-            h=(h+w*layer.routed_step(f,stream,sizes).unsqueeze(1)).to(bf);
+            h=(h+w*layer.routed_step(f,sizes).unsqueeze(1)).to(bf);
         }
         auto parts=h.split_with_sizes(sizes);
         std::vector<T> logits(tokens.size());
@@ -613,6 +741,7 @@ struct rcptc_native::Runner::Impl {
     Engine engine;
     std::optional<c10::cuda::CUDAStream> capture_stream;
     int64_t prefill_us=0,decode_us=0;
+    bool started=false;
     Impl(Bank bank,bool ordered,bool fused,bool graphs):engine(bank) {
         TORCH_CHECK(!engine.layers[0].dual() || (ordered && !graphs),
                     "TP2 requires ordered QSA, graph capture supports one device");
@@ -636,6 +765,7 @@ struct rcptc_native::Runner::Impl {
         c10::DeviceGuard device;
         c10::OptionalStreamGuard stream;
         explicit Scope(Impl& instance):lock(instance.mutex),device(instance.engine.emb.device()) {
+            instance.started=true;
             if(instance.capture_stream) {
                 c10::hip::getCurrentHIPStream().synchronize();
                 stream.reset_stream(*instance.capture_stream);
@@ -654,6 +784,17 @@ struct rcptc_native::Runner::Impl {
 rcptc_native::Runner::Runner(Bank bank,bool ordered,bool fused,bool graphs):
     impl(std::make_unique<Impl>(bank,ordered,fused,graphs)) {}
 rcptc_native::Runner::~Runner()=default;
+void rcptc_native::Runner::configure(bool attention_graphs,bool coalesce) {
+    std::lock_guard<std::mutex> lock(impl->mutex);
+    TORCH_CHECK(!impl->started,"cannot change execution policy after first use");
+    TORCH_CHECK(!coalesce || impl->engine.layers[0].dual(),"peer coalescing requires TP2");
+    if(attention_graphs && !impl->capture_stream)
+        impl->capture_stream=c10::hip::getStreamFromPool(false,impl->engine.emb.get_device());
+    for(auto& layer:impl->engine.layers) {
+        layer.attention_graphs=attention_graphs;
+        layer.coalesce=coalesce;
+    }
+}
 std::vector<Bank> rcptc_native::Runner::batch(std::vector<T> inputs,std::vector<Bank> prev,
             std::vector<int64_t> pos,std::vector<int64_t> heads) {
     Impl::Scope scope(*impl);
@@ -663,18 +804,30 @@ std::vector<Bank> rcptc_native::Runner::batch(std::vector<T> inputs,std::vector<
 }
 std::vector<int64_t> rcptc_native::Runner::stats() {
     std::lock_guard<std::mutex> lock(impl->mutex);
+    int64_t attn=0,gdn_calls=0,moe_calls=0,bytes=0;
+    int64_t qgraphs=0,qreplay=0,dgraphs=0,dreplay=0,extra_us=0;
     int64_t count=0,replays=0,qsa=0,gdn=0,moe=0,capture_us=0,direct=0,paired=0;
     for(auto& layer:impl->engine.layers) {
-        count+=bool(layer.graph);
-        replays+=layer.replays;
+        count+=bool(layer.moe_graph.graph);
+        replays+=layer.moe_graph.replays;
         qsa+=layer.remote_attention;
         gdn+=layer.remote_scan;
         moe+=layer.remote_experts;
-        capture_us+=layer.capture_us;
+        capture_us+=layer.moe_graph.capture_us;
         direct+=layer.direct;
         paired+=layer.paired_tiles;
+        const auto& g=layer.attention_graph;
+        bool attention=layer.w.count("qsa_qk")!=0;
+        (attention?qgraphs:dgraphs)+=bool(g.graph);
+        (attention?qreplay:dreplay)+=g.replays;
+        extra_us+=g.capture_us;
+        attn+=layer.attn_io.calls;
+        gdn_calls+=layer.scan_io.calls;
+        moe_calls+=layer.moe_io.calls;
+        bytes+=layer.scan_io.bytes+layer.attn_io.bytes+layer.moe_io.bytes;
     }
-    return {count,replays,impl->prefill_us,impl->decode_us,qsa,gdn,moe,capture_us,direct,paired};
+    return {count,replays,impl->prefill_us,impl->decode_us,qsa,gdn,moe,capture_us,direct,paired,
+            qgraphs,qreplay,dgraphs,dreplay,extra_us,attn,gdn_calls,moe_calls,bytes};
 }
 std::tuple<T,T> rcptc_native::Runner::run(T prompt,int64_t limit,int64_t chunk,bool trace) {
     c10::InferenceMode inference;
@@ -722,6 +875,7 @@ static std::vector<Bank> legacy_batch(Bank bank,std::vector<T> ids,std::vector<B
 TORCH_LIBRARY(rcptc_native,m) {
     m.class_<rcptc_native::Runner>("Runner")
         .def(torch::init<Bank,bool,bool,bool>())
+        .def("configure",&rcptc_native::Runner::configure)
         .def("run",&rcptc_native::Runner::run)
         .def("batch",&rcptc_native::Runner::batch)
         .def("stats",&rcptc_native::Runner::stats);
