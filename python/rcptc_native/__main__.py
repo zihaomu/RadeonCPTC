@@ -9,6 +9,7 @@ import torch
 from tokenizers import Tokenizer
 from .lookahead import add_options, from_options
 from .model import EOS, Qwen4
+from .chat import TEMPLATES, render
 from .policy import Profile, select, calibrated
 from .snapshot import Frame, identity
 from .numerics import uniform, ordered_qsa
@@ -32,6 +33,8 @@ def run(stack):
     p.add_argument('--ordered-qsa',action='store_true',help='fixed-order HIP sparse index scores')
     p.add_argument('--cpp',action='store_true',help='native C++ ATen greedy generation')
     p.add_argument('--moe-graphs',action='store_true',help='capture eligible TP1 Decode projections')
+    p.add_argument('--attention-graphs',action='store_true',help='C++ Decode QSA preparation and TP1 GDN graphs')
+    p.add_argument('--coalesce',action='store_true',help='C++ TP2 single-row peer packets')
     p.add_argument('--fused',action='store_true',help='HIP convolution and FWHT256')
     p.add_argument('--kv', choices=('i4r', 'bf16'), default='i4r')
     p.add_argument('--max-new', type=int, default=32)
@@ -40,7 +43,10 @@ def run(stack):
     mtp = p.add_mutually_exclusive_group()
     mtp.add_argument('--mtp', type=int, default=0, choices=(0, 1, 3), help='experimental fixed depth')
     mtp.add_argument('--calibration', type=Path, help='opt in to short-query MTP with local evidence')
-    p.add_argument('--raw', action='store_true')
+    chat = p.add_mutually_exclusive_group()
+    chat.add_argument('--raw', action='store_true')
+    chat.add_argument('--template', choices=TEMPLATES,
+                      help='Qwen4 no-think chat, optional text-only system turn, or legacy padding')
     p.add_argument('--profiles', type=Path, help='trusted JSON admission profiles for this checkpoint')
     p.add_argument('--reserve-mib', type=int, default=1024, help='margin per rank for admission')
     add_options(p, paged=False)
@@ -49,15 +55,23 @@ def run(stack):
     tokenizer = Tokenizer.from_file(args.tokenizer)
     if tokenizer.token_to_id('<|im_start|>')!=248045 or tokenizer.token_to_id('<|im_end|>')!=248046:
         p.error('wrong Qwen4 tokenizer')
-    text = args.prompt if args.raw else (
-        '<|im_start|>user\n'+args.prompt+'<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n')
-    tokens = tokenizer.encode(text, add_special_tokens=False).ids
+    # Existing calibration records were collected with the padded template.
+    template = args.template or ('legacy' if args.calibration else 'qwen4')
+    if args.raw:
+        template = 'raw'
+        tokens = tokenizer.encode(args.prompt, add_special_tokens=False).ids
+    else:
+        tokens = render(tokenizer, args.prompt, template)
     if not 0<len(tokens) or not 0<args.max_new<=1048576-len(tokens) or not 0<args.chunk<=32768:
         p.error('invalid input, generation limit or chunk size')
     start = time.monotonic()
     speculative = bool(args.mtp or args.calibration)
     if speculative and (args.tp!=1 or args.kv!='i4r' or args.profiles):
         p.error('draft controls require TP1 and fixed i4r')
+    if args.attention_graphs and not args.cpp:
+        p.error('--attention-graphs requires --cpp')
+    if args.coalesce and not (args.cpp and args.tp==2):
+        p.error('--coalesce requires --cpp --tp 2')
     if args.cpp and args.tp==2:
         args.tp_layout='output'
         args.ordered_qsa=True
@@ -94,10 +108,12 @@ def run(stack):
     model.group.overlap=args.tp_overlap
     if args.cpp:
         from .executor import Executor
-        runner=Executor(model,fused=args.fused,graphs=args.moe_graphs)
+        runner=Executor(model,fused=args.fused,graphs=args.moe_graphs,
+                        attention_graphs=args.attention_graphs,coalesce=args.coalesce)
         ready=time.monotonic()
         generated,_=runner.generate(tokens,args.max_new,args.chunk)
         print(json.dumps(dict(kv=args.kv,tp=args.tp,executor='cpp',fused=args.fused,
+                              template=template,coalesce=args.coalesce,attention_graphs=args.attention_graphs,
                               ordered_qsa=args.ordered_qsa,**runner.stats(),input_tokens=len(tokens),
                               output=tokenizer.decode(generated),ids=generated,
                               stop='eos' if generated[-1] in EOS else 'length',
@@ -150,7 +166,7 @@ def run(stack):
             rounds.append(dict(depth=depth, proposed=proposed, accepted=accepted,
                                committed=len(tokens_out), seconds=time.monotonic()-before))
     end = time.monotonic()
-    print(json.dumps(dict(kv=args.kv, tp=args.tp, input_tokens=len(tokens), output=tokenizer.decode(generated),
+    print(json.dumps(dict(kv=args.kv, tp=args.tp, template=template, input_tokens=len(tokens), output=tokenizer.decode(generated),
                           ids=generated, stop='eos' if generated[-1] in EOS else 'length',
                           **({'lookahead':experiment.summary()} if experiment else {}),
                           tp_layout=args.tp_layout, tp_overlap=args.tp_overlap, ordered_qsa=args.ordered_qsa, fused=args.fused,
