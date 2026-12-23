@@ -1,0 +1,171 @@
+"""Trusted local NVMe store. No pickles, pointers or process-local GPU handles."""
+from dataclasses import dataclass, replace
+from pathlib import Path
+import hashlib
+import json
+import os
+import re
+import tempfile
+import torch
+from safetensors.torch import load, save
+from .model import EOS
+
+
+def identity(model, tokenizer, tp=1, kv='i4r'):
+    def digest(path):
+        with open(path, 'rb') as f:
+            return hashlib.file_digest(f, 'sha256').hexdigest()
+    return dict(model=digest(model), tokenizer=digest(tokenizer), tp=tp, kv=kv,
+                path='qwen4-hc-bf16-a8-v1', template='qwen4-no-think-v1',
+                torch=torch.__version__, hip=torch.version.hip)
+
+
+@dataclass(frozen=True)
+class Frame:
+    scope: str
+    history: tuple
+    state: dict
+    pending: int | None = None
+    emitted: int = 0
+    stop: str = ''
+
+    def append(self, model, tokens, *, logits=True):
+        if self.stop or self.pending is not None:
+            raise ValueError('not at input boundary')
+        return replace(self, history=self.history+tuple(tokens),
+                       state=model.step(self.state, tokens, logits=logits))
+
+    def next(self, model):
+        if self.stop:
+            raise ValueError('already stopped')
+        history, state = self.history, self.state
+        if self.pending is not None:
+            state = model.step(state, [self.pending])
+            history += (self.pending,)
+        token = state['logits'].argmax().item()
+        return replace(self, history=history, state=state, pending=token, emitted=self.emitted+1,
+                       stop='eos' if token in EOS else '')
+
+    def validate(self, kv):
+        n = len(self.history)
+        if not self.scope or n!=self.state['length'] or not 0<n<=1048576:
+            raise ValueError('incompatible cursor')
+        if not all(type(x) is int and 0<=x<248320 for x in self.history):
+            raise ValueError('bad history')
+        if self.pending is not None and (type(self.pending) is not int or not 0<=self.pending<248320
+                                          or self.emitted<1):
+            raise ValueError('bad pending token')
+        if self.stop not in ('', 'eos', 'length') or (self.stop=='eos')!=(self.pending in EOS):
+            raise ValueError('bad stop')
+        def check(t, dims, dtype):
+            if tuple(t.shape)!=dims or t.dtype!=dtype:
+                raise ValueError(f'invalid snapshot tensor, expected {dims} {dtype}')
+        if 'logits' in self.state:
+            check(self.state['logits'], (248320,), torch.float32)
+        for i in range(40):
+            layer = self.state[i]
+            if i%4==3:
+                check(layer['tail'], (n%4, 128), torch.bfloat16)
+                pages, keys = layer['kv'], layer.get('keys', ())
+                if sum(map(len, pages))!=n or sum(map(len, keys))!=n//4:
+                    raise ValueError('incomplete attention coverage')
+                for page in pages:
+                    if kv=='i4r':
+                        check(page, (len(page), 2, 260), torch.uint8)
+                    else:
+                        check(page, (len(page), 2, 2, 256), torch.bfloat16)
+                for key in keys:
+                    check(key, (len(key), 128), torch.bfloat16)
+            else:
+                check(layer['conv'], (3, 8192), torch.bfloat16)
+                check(layer['gdn'], (32, 128, 128), torch.float32)
+            if i==1:
+                check(layer['ple'], (9, 8192), torch.float32)
+                if tuple(layer['tokens'])!=((EOS[0], EOS[0])+self.history)[-2:]:
+                    raise ValueError('invalid PLE history')
+
+
+def atomic(path, data):
+    fd, temp = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp, path)
+        parent = os.open(path.parent, os.O_DIRECTORY)
+        try:
+            os.fsync(parent)
+        finally:
+            os.close(parent)
+    finally:
+        Path(temp).unlink(missing_ok=True)
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+class Store:
+    """Immutable snapshots by content ID. The caller retains prior successful IDs."""
+    def __init__(self, root, key):
+        self.root = Path(root)
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.key = key
+
+    def _put(self, data):
+        name = sha(data)
+        path = self.root/name
+        if not path.exists() or sha(path.read_bytes())!=name:
+            atomic(path, data)
+        return name
+
+    def _get(self, name, limit):
+        if not re.fullmatch('[0-9a-f]{64}', name) or (self.root/name).stat().st_size>limit:
+            raise ValueError('invalid snapshot object')
+        data = (self.root/name).read_bytes()
+        if sha(data)!=name:
+            raise ValueError('snapshot checksum failed')
+        return data
+
+    def save(self, frame):
+        frame.validate(self.key['kv'])
+        def encode(t):
+            if isinstance(t, tuple):
+                return [encode(v) for v in t]
+            if isinstance(t, torch.Tensor):
+                return self._put(save({'x': t.detach().cpu().contiguous()}))
+            if isinstance(t, int):
+                return t
+            raise ValueError('unexpected state value')
+        state = {i: {k: encode(v) for k, v in frame.state[i].items()} for i in range(40)}
+        if 'logits' in frame.state:
+            state['logits'] = encode(frame.state['logits'])
+        data = dict(schema=1, key=self.key, scope=frame.scope, history=frame.history,
+                    pending=frame.pending, emitted=frame.emitted, stop=frame.stop, state=state)
+        return self._put(json.dumps(data, separators=(',', ':')).encode())
+
+    def restore(self, name, scope, device='cuda:0', pool=None):
+        data = json.loads(self._get(name, 32<<20))
+        if data['schema']!=1 or data['key']!=self.key or data['scope']!=scope:
+            raise ValueError('incompatible snapshot identity')
+        def decode(t):
+            if type(t) is int:
+                return t
+            if isinstance(t, list):
+                return tuple(decode(x) for x in t)
+            key = (scope, str(device), t)
+            if pool is not None and key in pool:
+                return pool[key]
+            value = load(self._get(t, 128<<20))['x'].to(device)
+            if pool is not None:
+                pool[key] = value
+            return value
+        source = data['state']
+        state = {i: {k: decode(v) for k, v in source[str(i)].items()} for i in range(40)}
+        state['length'] = len(data['history'])
+        if 'logits' in source:
+            state['logits'] = decode(source['logits'])
+        frame = Frame(scope, tuple(data['history']), state, data['pending'], data['emitted'], data['stop'])
+        frame.validate(self.key['kv'])
+        return frame
