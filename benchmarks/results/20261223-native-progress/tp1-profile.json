@@ -1,0 +1,239 @@
+{
+  "tp": 1,
+  "layout": "input",
+  "transport": "local",
+  "size": 512,
+  "steps": 3,
+  "token_parity": true,
+  "runs": [
+    {
+      "name": "control1",
+      "prefill": {
+        "wall_ms": 696.827236
+      },
+      "decode": {
+        "wall_ms": 351.579573
+      }
+    },
+    {
+      "name": "control2",
+      "prefill": {
+        "wall_ms": 693.396236
+      },
+      "decode": {
+        "wall_ms": 344.853304
+      }
+    },
+    {
+      "name": "instrumented",
+      "prefill": {
+        "wall_ms": 695.106755,
+        "inclusive": {
+          "0/model.linear": {
+            "calls": 495,
+            "host_ms": 32.667421000000004,
+            "stream_ms": 33.62022250890732
+          },
+          "0/model.read_hc": {
+            "calls": 81,
+            "host_ms": 33.904104,
+            "stream_ms": 40.475081384181976
+          },
+          "0/model.convolution": {
+            "calls": 31,
+            "host_ms": 4.73902,
+            "stream_ms": 11.264489769935608
+          },
+          "0/model.delta": {
+            "calls": 30,
+            "host_ms": 18.725649,
+            "stream_ms": 47.60907208919525
+          },
+          "0/ExpertGroup.copy": {
+            "calls": 160,
+            "host_ms": 2.6285810000000005,
+            "stream_ms": 0.6561691761016846
+          },
+          "0/weights.invoke": {
+            "calls": 160,
+            "host_ms": 4.721506999999997,
+            "stream_ms": 495.85581374168396
+          },
+          "0/Experts.project": {
+            "calls": 80,
+            "host_ms": 7.406542999999999,
+            "stream_ms": 496.8440463542938
+          },
+          "0/ExpertGroup.reduce": {
+            "calls": 40,
+            "host_ms": 538.3316189999999,
+            "stream_ms": 506.0859308242798
+          },
+          "0/Qwen4.moe": {
+            "calls": 40,
+            "host_ms": 558.355098,
+            "stream_ms": 526.3363924026489
+          },
+          "0/Qwen4.ple": {
+            "calls": 1,
+            "host_ms": 14.702203,
+            "stream_ms": 1.404632568359375
+          },
+          "0/attention.linear": {
+            "calls": 50,
+            "host_ms": 3.0781779999999994,
+            "stream_ms": 3.538867950439453
+          },
+          "0/attention.rope": {
+            "calls": 40,
+            "host_ms": 5.293303,
+            "stream_ms": 3.650859832763672
+          },
+          "0/attention.hadamard": {
+            "calls": 30,
+            "host_ms": 5.361794000000001,
+            "stream_ms": 11.588748931884766
+          },
+          "0/attention.pack": {
+            "calls": 10,
+            "host_ms": 20.605374,
+            "stream_ms": 20.099517822265625
+          },
+          "0/attention.gather": {
+            "calls": 80,
+            "host_ms": 5.466884000000002,
+            "stream_ms": 4.4919891357421875
+          },
+          "0/model.attention": {
+            "calls": 10,
+            "host_ms": 63.380410999999995,
+            "stream_ms": 67.26274108886719
+          },
+          "0/ExpertGroup.barrier": {
+            "calls": 1,
+            "host_ms": 1.929125,
+            "stream_ms": 0.25836181640625
+          }
+        },
+        "host_union_ms": 691.1669839999998,
+        "stream_union_ms": {
+          "0": 685.2065718770027
+        },
+        "outside_host_spans_ms": 3.939771000000178
+      },
+      "decode": {
+        "wall_ms": 528.380947,
+        "inclusive": {
+          "0/model.linear": {
+            "calls": 1485,
+            "host_ms": 141.7324080000002,
+            "stream_ms": 126.55422282218933
+          },
+          "0/model.read_hc": {
+            "calls": 243,
+            "host_ms": 120.83236100000009,
+            "stream_ms": 114.71732950210571
+          },
+          "0/model.convolution": {
+            "calls": 93,
+            "host_ms": 13.893768999999999,
+            "stream_ms": 11.682540893554688
+          },
+          "0/model.delta": {
+            "calls": 90,
+            "host_ms": 66.48540799999999,
+            "stream_ms": 66.19058132171631
+          },
+          "0/ExpertGroup.copy": {
+            "calls": 480,
+            "host_ms": 8.421918999999994,
+            "stream_ms": 3.546396255493164
+          },
+          "0/weights.invoke": {
+            "calls": 480,
+            "host_ms": 15.370478000000006,
+            "stream_ms": 40.28743267059326
+          },
+          "0/Experts.project": {
+            "calls": 240,
+            "host_ms": 23.64793499999999,
+            "stream_ms": 46.948363304138184
+          },
+          "0/ExpertGroup.reduce": {
+            "calls": 120,
+            "host_ms": 51.95263299999999,
+            "stream_ms": 70.48708724975586
+          },
+          "0/Qwen4.moe": {
+            "calls": 120,
+            "host_ms": 131.00179099999997,
+            "stream_ms": 130.74780082702637
+          },
+          "0/Qwen4.ple": {
+            "calls": 3,
+            "host_ms": 2.507699,
+            "stream_ms": 2.439781665802002
+          },
+          "0/attention.linear": {
+            "calls": 150,
+            "host_ms": 13.862526999999996,
+            "stream_ms": 14.760275840759277
+          },
+          "0/attention.rope": {
+            "calls": 90,
+            "host_ms": 70.572301,
+            "stream_ms": 69.73942375183105
+          },
+          "0/attention.hadamard": {
+            "calls": 90,
+            "host_ms": 18.809115000000002,
+            "stream_ms": 17.60236167907715
+          },
+          "0/attention.pack": {
+            "calls": 30,
+            "host_ms": 66.047015,
+            "stream_ms": 65.80285930633545
+          },
+          "0/attention.gather": {
+            "calls": 30,
+            "host_ms": 1.9743860000000004,
+            "stream_ms": 1.3942718505859375
+          },
+          "0/model.attention": {
+            "calls": 30,
+            "host_ms": 189.20254599999998,
+            "stream_ms": 188.83995246887207
+          },
+          "0/ExpertGroup.barrier": {
+            "calls": 3,
+            "host_ms": 5.442697,
+            "stream_ms": 0.12750244140625
+          }
+        },
+        "host_union_ms": 515.7122879999997,
+        "stream_union_ms": {
+          "0": 508.6358394622803
+        },
+        "outside_host_spans_ms": 12.668659000000275
+      }
+    },
+    {
+      "name": "control3",
+      "prefill": {
+        "wall_ms": 682.978832
+      },
+      "decode": {
+        "wall_ms": 351.92951
+      }
+    }
+  ],
+  "timeline_columns": [
+    "label",
+    "depth",
+    "device",
+    "host_begin_ms",
+    "host_end_ms",
+    "device_begin_ms",
+    "device_end_ms"
+  ]
+}

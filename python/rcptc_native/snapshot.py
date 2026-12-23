@@ -138,6 +138,8 @@ class Store:
 
     def save(self, frame):
         frame.validate(self.key['kv'])
+        if frame.state.get('tp_layout','input')!=self.key.get('tp_layout','input'):
+            raise ValueError('incompatible snapshot layout')
         def encode(t):
             if isinstance(t, tuple):
                 return [encode(v) for v in t]
@@ -206,6 +208,8 @@ class Store:
             return tuple(blocks)
         state = {i: {k: field(k, v) for k, v in source[str(i)].items()} for i in range(40)}
         state['length'] = len(data['history'])
+        if 'tp_layout' in self.key:
+            state['tp_layout']=self.key['tp_layout']
         if 'logits' in source:
             state['logits'] = decode(source['logits'])
         frame = Frame(scope, tuple(data['history']), state, data['pending'], data['emitted'], data['stop'])

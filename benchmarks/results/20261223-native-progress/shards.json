@@ -1,0 +1,77 @@
+{
+  "shards": [
+    {
+      "layer": 0,
+      "output": {
+        "count": 0,
+        "maximum": 0.0,
+        "first": null
+      },
+      "input": {
+        "count": 24914619,
+        "maximum": 0.01171875,
+        "first": [
+          0,
+          0
+        ],
+        "token_offset": 7
+      },
+      "protected_sliced": {
+        "count": 0,
+        "maximum": 0.0,
+        "first": null
+      }
+    },
+    {
+      "layer": 11,
+      "output": {
+        "count": 0,
+        "maximum": 0.0,
+        "first": null
+      },
+      "input": {
+        "count": 24698991,
+        "maximum": 0.03125,
+        "first": [
+          0,
+          1
+        ],
+        "token_offset": 29
+      },
+      "protected_sliced": {
+        "count": 1807,
+        "maximum": 0.0009765625,
+        "first": [
+          10609,
+          9
+        ]
+      }
+    },
+    {
+      "layer": 36,
+      "output": {
+        "count": 0,
+        "maximum": 0.0,
+        "first": null
+      },
+      "input": {
+        "count": 24705011,
+        "maximum": 0.125,
+        "first": [
+          0,
+          0
+        ],
+        "token_offset": 12
+      },
+      "protected_sliced": {
+        "count": 3997,
+        "maximum": 0.0625,
+        "first": [
+          1790,
+          690
+        ]
+      }
+    }
+  ],
+  "first_token": 248044
+}

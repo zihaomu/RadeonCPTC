@@ -5,6 +5,7 @@ import torch.nn.functional as F
 from .weights import Weights, Experts, invoke
 from .attention import norm, signs, attention
 from .parallel import ExpertGroup
+from .accelerate import causal4, fused
 
 EOS = (248044, 248046)
 HC = ('hc_norm', 'hc_down', 'hc_up')
@@ -38,6 +39,8 @@ def convolution(x, w, state, name, stride):
         history = x.new_zeros((3*stride, x.shape[-1]))
     data = torch.cat((history, x))
     state[name] = data[-3*stride:].clone()
+    if fused.get():
+        return causal4(data,w,len(x),stride)
     return F.silu(sum(data[i*stride:i*stride+len(x)].float()*w[:, 0, i] for i in range(4)))
 
 
@@ -63,7 +66,7 @@ def delta(x, w, state, lib):
 
 
 class Qwen4:
-    def __init__(self, path, tp=1, kv='i4r', transport='auto', *, lookahead=None):
+    def __init__(self, path, tp=1, kv='i4r', transport='auto', *, lookahead=None, tp_layout='input'):
         if tp not in (1, 2) or kv not in ('bf16', 'i4r'):
             raise ValueError('unsupported Qwen4 configuration')
         if not torch.version.hip or torch.cuda.device_count()<tp:
@@ -72,9 +75,11 @@ class Qwen4:
         for d in self.devices:
             if not torch.cuda.get_device_properties(d).gcnArchName.startswith('gfx1201'):
                 raise RuntimeError(f'{d} requires gfx1201')
-        self.group = ExpertGroup(self.devices, transport)
+        self.group = ExpertGroup(self.devices, transport, tp_layout)
         self.kv, self.tp = kv, tp
         self.draft = None
+        self.dflash = None
+        self.graphs = None
         self.lookahead = lookahead
         self.source = Weights(path)
         dev = self.devices[0]
@@ -102,7 +107,7 @@ class Qwen4:
             if i%4!=3:
                 for key in ('ssm_a_log', 'ssm_dt.bias'):
                     w[key] = dense(pre+key)
-            shards = [Experts(self.source, i, device, r, tp) for r, device in enumerate(self.devices)]
+            shards = [Experts(self.source, i, device, r, tp, tp_layout=='output') for r, device in enumerate(self.devices)]
             self.layers.append((w, shards))
         self.sync()
 
@@ -171,12 +176,17 @@ class Qwen4:
             raise ValueError('invalid batch size')
         ids, results = [], []
         for previous, tokens, _ in work:
+            if previous and previous.get('tp_layout','input')!=self.group.layout:
+                raise ValueError('incompatible expert layout')
             end = previous.get('length', 0)+len(tokens)
             if end>1048576 or not all(type(t) is int and 0<=t<248320 for t in tokens):
                 raise ValueError('invalid model input')
             results.append({'length': end})
+            if self.group.layout!='input':
+                results[-1]['tp_layout']=self.group.layout
             ids.extend(tokens)
         h = self.embed[torch.tensor(ids, device=self.embed.device)][:, None, :].expand(-1, 4, -1)
+        taps = [[] for _ in work] if self.dflash else None
         for i, (w, shards) in enumerate(self.layers):
             states = []
             for (prev, _, _), result in zip(work, results):
@@ -192,6 +202,9 @@ class Qwen4:
                     if item is not None:
                         forecasts[item.target, row] = item
             x, gate = read_hc(h, w, 'attn_')
+            if self.dflash and i in self.dflash.taps:
+                for dst, part in zip(taps, x.split(sizes)):
+                    dst.append(part)
             rows = []
             for row, (chunk, state, (prev, _, _)) in enumerate(zip(x.split(sizes), states, work)):
                 if i%4==3:
@@ -205,10 +218,13 @@ class Qwen4:
                 rows.append(y)
             h = (h+gate*torch.cat(rows)[:, None, :]).bfloat16()
             x, gate = read_hc(h, w, 'ffn_')
-            y = self.moe(x, w, shards)
+            y = self.graphs.run(i,x,w,shards) if self.graphs else self.moe(x,w,shards)
             h = (h+gate*y[:, None, :]).bfloat16()
             if trace:
                 trace(i, h, y)
+        if self.dflash:
+            for (previous, _, _), result, captured in zip(work, results, taps):
+                self.dflash.advance(previous,result,captured)
         for (previous, tokens, logits), result, chunk in zip(work, results, h.split(sizes)):
             if self.draft is not None:
                 self.draft.advance(previous, tokens, chunk, result)

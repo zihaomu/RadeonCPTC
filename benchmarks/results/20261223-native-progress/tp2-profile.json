@@ -1,0 +1,261 @@
+{
+  "tp": 2,
+  "layout": "output",
+  "transport": "peer",
+  "size": 512,
+  "steps": 3,
+  "token_parity": true,
+  "runs": [
+    {
+      "name": "control1",
+      "prefill": {
+        "wall_ms": 759.016052
+      },
+      "decode": {
+        "wall_ms": 323.956235
+      }
+    },
+    {
+      "name": "control2",
+      "prefill": {
+        "wall_ms": 711.583785
+      },
+      "decode": {
+        "wall_ms": 335.046034
+      }
+    },
+    {
+      "name": "instrumented",
+      "prefill": {
+        "wall_ms": 729.414611,
+        "inclusive": {
+          "0/model.linear": {
+            "calls": 495,
+            "host_ms": 83.70642000000005,
+            "stream_ms": 27.6720752120018
+          },
+          "0/model.read_hc": {
+            "calls": 81,
+            "host_ms": 28.478951,
+            "stream_ms": 34.413651525974274
+          },
+          "0/model.convolution": {
+            "calls": 31,
+            "host_ms": 4.660656,
+            "stream_ms": 10.764018654823303
+          },
+          "0/model.delta": {
+            "calls": 30,
+            "host_ms": 79.742288,
+            "stream_ms": 46.355156779289246
+          },
+          "0/ExpertGroup.copy": {
+            "calls": 280,
+            "host_ms": 6.60336,
+            "stream_ms": 272.143434047699
+          },
+          "0/weights.invoke": {
+            "calls": 160,
+            "host_ms": 4.788746,
+            "stream_ms": 257.69527888298035
+          },
+          "0/Experts.project": {
+            "calls": 80,
+            "host_ms": 7.417189999999999,
+            "stream_ms": 258.65469241142273
+          },
+          "1/ExpertGroup.copy": {
+            "calls": 200,
+            "host_ms": 7.940935999999999,
+            "stream_ms": 430.1574091911316
+          },
+          "1/weights.invoke": {
+            "calls": 160,
+            "host_ms": 4.561433000000001,
+            "stream_ms": 256.6858081817627
+          },
+          "1/Experts.project": {
+            "calls": 80,
+            "host_ms": 7.008862999999999,
+            "stream_ms": 257.65779542922974
+          },
+          "0/Qwen4.moe": {
+            "calls": 40,
+            "host_ms": 541.7658799999999,
+            "stream_ms": 569.8351066112518
+          },
+          "0/Qwen4.ple": {
+            "calls": 1,
+            "host_ms": 15.754007,
+            "stream_ms": 1.4024600982666016
+          },
+          "0/attention.linear": {
+            "calls": 50,
+            "host_ms": 2.946853,
+            "stream_ms": 3.3696060180664062
+          },
+          "0/attention.rope": {
+            "calls": 40,
+            "host_ms": 5.019451,
+            "stream_ms": 3.5076446533203125
+          },
+          "0/attention.hadamard": {
+            "calls": 30,
+            "host_ms": 4.746949,
+            "stream_ms": 11.421913146972656
+          },
+          "0/attention.pack": {
+            "calls": 10,
+            "host_ms": 17.231693,
+            "stream_ms": 19.261898040771484
+          },
+          "0/attention.gather": {
+            "calls": 80,
+            "host_ms": 5.158741000000002,
+            "stream_ms": 4.597843170166016
+          },
+          "0/model.attention": {
+            "calls": 10,
+            "host_ms": 57.983983,
+            "stream_ms": 65.85751724243164
+          },
+          "0/ExpertGroup.barrier": {
+            "calls": 1,
+            "host_ms": 1.763411,
+            "stream_ms": 0.0477294921875
+          }
+        },
+        "host_union_ms": 725.5861320000006,
+        "stream_union_ms": {
+          "0": 719.7230841517448,
+          "1": 687.8152046203613
+        },
+        "outside_host_spans_ms": 3.8284789999994473
+      },
+      "decode": {
+        "wall_ms": 493.718083,
+        "inclusive": {
+          "0/model.linear": {
+            "calls": 1485,
+            "host_ms": 128.00984800000003,
+            "stream_ms": 125.45896077156067
+          },
+          "0/model.read_hc": {
+            "calls": 243,
+            "host_ms": 110.63892799999998,
+            "stream_ms": 102.27473902702332
+          },
+          "0/model.convolution": {
+            "calls": 93,
+            "host_ms": 12.524085999999999,
+            "stream_ms": 9.818649530410767
+          },
+          "0/model.delta": {
+            "calls": 90,
+            "host_ms": 60.09933399999999,
+            "stream_ms": 58.99470543861389
+          },
+          "0/ExpertGroup.copy": {
+            "calls": 840,
+            "host_ms": 23.653123999999988,
+            "stream_ms": 22.2127628326416
+          },
+          "0/weights.invoke": {
+            "calls": 480,
+            "host_ms": 14.682924999999997,
+            "stream_ms": 24.225030422210693
+          },
+          "0/Experts.project": {
+            "calls": 240,
+            "host_ms": 22.620346999999985,
+            "stream_ms": 31.370548725128174
+          },
+          "1/ExpertGroup.copy": {
+            "calls": 600,
+            "host_ms": 20.156736,
+            "stream_ms": 28.007163047790527
+          },
+          "1/weights.invoke": {
+            "calls": 480,
+            "host_ms": 14.884480000000003,
+            "stream_ms": 28.15071678161621
+          },
+          "1/Experts.project": {
+            "calls": 240,
+            "host_ms": 22.842873999999988,
+            "stream_ms": 34.80315828323364
+          },
+          "0/Qwen4.moe": {
+            "calls": 120,
+            "host_ms": 191.33336499999993,
+            "stream_ms": 196.44227123260498
+          },
+          "0/Qwen4.ple": {
+            "calls": 3,
+            "host_ms": 2.507838,
+            "stream_ms": 2.468716621398926
+          },
+          "0/attention.linear": {
+            "calls": 150,
+            "host_ms": 12.880074000000006,
+            "stream_ms": 13.473616600036621
+          },
+          "0/attention.rope": {
+            "calls": 90,
+            "host_ms": 11.818805000000003,
+            "stream_ms": 10.460890769958496
+          },
+          "0/attention.hadamard": {
+            "calls": 90,
+            "host_ms": 15.357779999999998,
+            "stream_ms": 14.135828018188477
+          },
+          "0/attention.pack": {
+            "calls": 30,
+            "host_ms": 53.55679799999999,
+            "stream_ms": 52.580872535705566
+          },
+          "0/attention.gather": {
+            "calls": 30,
+            "host_ms": 1.8458649999999994,
+            "stream_ms": 1.1403264999389648
+          },
+          "0/model.attention": {
+            "calls": 30,
+            "host_ms": 111.79106299999998,
+            "stream_ms": 109.35170555114746
+          },
+          "0/ExpertGroup.barrier": {
+            "calls": 3,
+            "host_ms": 5.745393,
+            "stream_ms": 0.13531494140625
+          }
+        },
+        "host_union_ms": 482.37488700000046,
+        "stream_union_ms": {
+          "0": 475.55317974090576,
+          "1": 62.81032133102417
+        },
+        "outside_host_spans_ms": 11.343195999999523
+      }
+    },
+    {
+      "name": "control3",
+      "prefill": {
+        "wall_ms": 714.720177
+      },
+      "decode": {
+        "wall_ms": 377.556825
+      }
+    }
+  ],
+  "timeline_columns": [
+    "label",
+    "depth",
+    "device",
+    "host_begin_ms",
+    "host_end_ms",
+    "device_begin_ms",
+    "device_end_ms"
+  ]
+}

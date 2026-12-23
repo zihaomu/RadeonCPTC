@@ -30,6 +30,10 @@ def library():
         ('expert4', i, [p]*7+[i]*3+[p])]:
         f = getattr(lib, 'rcptc_'+name)
         f.restype, f.argtypes = result, args
+    for name in ('rcptc_causal4','rcptc_rotate256'):
+        if hasattr(lib,name):
+            f = getattr(lib,name)
+            f.restype, f.argtypes = i, [p]*3+[i,i,p]
     return lib
 
 
@@ -117,7 +121,7 @@ class Weights:
 
 class Experts:
     """One TP shard of all experts, plus a BF16 path for protected experts."""
-    def __init__(self, model, layer, device, rank, tp):
+    def __init__(self, model, layer, device, rank, tp, output_split=False):
         self.device, self.lib = device, model.lib
         self.protected = {}
         self.banks = []
@@ -126,6 +130,9 @@ class Experts:
             proj = 'down' if down else 'gate_up'
             shape = (2048, 512) if down else (1024, 2048)
             n, k = (2048, end-start) if down else (2*(end-start), 2048)
+            if down and output_split:
+                n, k = 2048//tp, 512
+                rows = slice(rank*n, (rank+1)*n)
             codes = torch.zeros((256, n, k//2), dtype=torch.uint8)
             scales = torch.zeros((256, n+k//128))
             lookup = None
@@ -137,6 +144,11 @@ class Experts:
                 if scheme == b'plain' and p[0].dtype == torch.bfloat16:
                     w = p[0].reshape(shape)
                     part = w[:, start:end] if down else w.view(2, 512, -1)[:, start:end].reshape(n, k)
+                    if output_split:
+                        # Keep both GEMM shapes identical to the TP1 protected path.
+                        if rank:
+                            continue
+                        part = w
                     self.protected.setdefault(e, []).append(part.contiguous().to(device))
                     continue
                 if basis != b'fwht128' or scheme != (b'cptc16q5' if down else b'trellis'):
@@ -151,9 +163,16 @@ class Experts:
                     if (tag.tolist() != [0x43505443, 0x9282a981] or
                             not torch.equal(table, model.levels)):
                         raise ValueError(f'unknown CPTC book {name}')
-                    codes[e].copy_(bits.view(2048, 256)[:, start//2:end//2])
-                    scales[e, :n].copy_(row)
-                    scales[e, n:].copy_(col[start//128:end//128])
+                    matrix = bits.view(2048, 256)
+                    if output_split:
+                        # Row boundaries are multiples of the 128-row trellis period.
+                        codes[e].copy_(matrix[rows])
+                        scales[e, :n].copy_(row[rows])
+                        scales[e, n:].copy_(col)
+                    else:
+                        codes[e].copy_(matrix[:, start//2:end//2])
+                        scales[e, :n].copy_(row)
+                        scales[e, n:].copy_(col[start//128:end//128])
                     lookup = model.cptc
                 else:
                     if table.numel()!=65536 or (lookup is not None and not torch.equal(lookup, table)):
@@ -178,16 +197,22 @@ class Experts:
         invoke(self.lib.rcptc_expert4, [ends, codes, scales, lookup, a, s, y], n, k, m)
         return y
 
+    def gate_shard(self, x, order, ends):
+        return self.project(x[order//8].contiguous(), ends, False).view(len(order), 2, -1)
+
+    def apply_protected(self, y, source, ids, order):
+        if self.protected:
+            sorted_ids = ids.flatten()[order]
+            for e, (gu_w, down_w) in self.protected.items():
+                mask = sorted_ids == e
+                gate, up = linear(source[mask], gu_w).chunk(2, -1)
+                y[mask] = linear(F.silu(gate)*up, down_w)
+        return y
+
     def __call__(self, x, ids, order, ends):
         x = x.to(self.device)
         order, ends = order.to(self.device), ends.to(self.device)
         source = x[order//8].contiguous()
         gu = self.project(source, ends, False)
         y = self.project(gu, ends, True)
-        if self.protected:
-            sorted_ids = ids.to(self.device).flatten()[order]
-            for e, (gu_w, down_w) in self.protected.items():
-                mask = sorted_ids == e
-                gate, up = linear(source[mask], gu_w).chunk(2, -1)
-                y[mask] = linear(F.silu(gate)*up, down_w)
-        return y
+        return self.apply_protected(y, source, ids.to(self.device), order)

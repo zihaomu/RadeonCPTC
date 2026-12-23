@@ -30,12 +30,13 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('model')
     p.add_argument('tokenizer')
+    p.add_argument('--layout',choices=('input','output'),default='input')
     p.add_argument('--size', type=int, default=96)
     p.add_argument('--uniform', action='store_true', help='match stable QSA and router path')
     args = p.parse_args()
     uniform.set(args.uniform)
     ids = prompt(Tokenizer.from_file(args.tokenizer), args.size)
-    m = Qwen4(args.model, tp=2)
+    m = Qwen4(args.model, tp=2, tp_layout=args.layout)
     print('links', m.group.links, 'path', m.group.path, flush=True)
     frame, expected = run(m, ids)
     print('tp2', expected, 'commits', m.group.completed, flush=True)
@@ -45,6 +46,7 @@ def main():
         device = saved.device
         def __call__(self, *args):
             raise RuntimeError('injected rank 1 failure')
+        gate_shard = __call__
     scheduler = Scheduler(m)
     if frame.stop:
         raise ValueError('test requires a live first token')

@@ -92,7 +92,7 @@ extern "C" int rcptc_expert4(const int* ends,const unsigned* codes,const float* 
                               const int8_t* table,const int8_t* x,const float* xs,
                               uint16_t* y,int n,int k,int rows,void* stream) {
     if(!ends || !codes || !scales || !table || !x || !xs || !y || rows<1 || rows>1048576 ||
-       !((n==2048 && (k==512 || k==256)) || (k==2048 && (n==1024 || n==512))))
+       !((n==2048 && (k==512 || k==256)) || (n==1024 && k==512) || (k==2048 && (n==1024 || n==512))))
         return hipErrorInvalidValue;
     dim3 grid(n/64,std::min(rows,32768),(rows+32767)/32768);
     rcptc_device::expert4<<<grid,128,0,static_cast<hipStream_t>(stream)>>>
@@ -105,5 +105,44 @@ extern "C" int rcptc_gdn(const float* qk,const float* v,const float* decay,const
         return hipErrorInvalidValue;
     rcptc_device::scan<<<1024,128,0,static_cast<hipStream_t>(stream)>>>
         (qk,v,decay,beta,state,out,steps);
+    return hipGetLastError();
+}
+
+namespace rcptc_device {
+// The first three dilated rows are history. Write a separate output so callers
+// may commit the new history only when the complete step succeeds.
+__global__ void causal4(const float* data,const float* kernel,float* y,int stride) {
+    int i=blockIdx.x*256+threadIdx.x;
+    auto w=kernel+(i%8192)*4;
+    float v=data[i]*w[0];
+    for(int j=1;j<4;++j) v+=data[i+j*stride*8192]*w[j];
+    y[i]=v/(1.f+expf(-v));
+}
+
+__global__ void rotate256(const float* x,const float* sign,float* out,int post) {
+    __shared__ float tmp[256];
+    unsigned t=threadIdx.x, i=blockIdx.x*256+t;
+    float v=x[i]*(post?1.f:sign[t]);
+    for(unsigned j=1;j<256;j<<=1) {
+        tmp[t]=v;
+        __syncthreads();
+        float other=tmp[t^j];
+        v=t&j?other-v:v+other;
+        __syncthreads();
+    }
+    out[i]=(v/16.f)*(post?sign[t]:1.f);
+}
+}
+
+extern "C" int rcptc_causal4(const float* x,const float* w,float* y,int rows,int stride,void* stream) {
+    if(!x || !w || !y || rows<1 || rows>32768 || (stride!=1 && stride!=3))
+        return hipErrorInvalidValue;
+    rcptc_device::causal4<<<rows*32,256,0,static_cast<hipStream_t>(stream)>>>(x,w,y,stride);
+    return hipGetLastError();
+}
+extern "C" int rcptc_rotate256(const float* x,const float* sign,float* out,int groups,int post,void* stream) {
+    if(!x || !sign || !out || groups<1 || groups>524288 || (post!=0 && post!=1))
+        return hipErrorInvalidValue;
+    rcptc_device::rotate256<<<groups,256,0,static_cast<hipStream_t>(stream)>>>(x,sign,out,post);
     return hipGetLastError();
 }

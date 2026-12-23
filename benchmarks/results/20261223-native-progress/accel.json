@@ -1,0 +1,90 @@
+[
+  {
+    "mode": "eager",
+    "prefill_s": 0.3358008931390941,
+    "decode_s": 0.8058146450202912,
+    "rows": 8,
+    "ids_equal": true,
+    "equal_logits": true,
+    "max_logits": 0.0,
+    "captured": 0,
+    "replays": 0
+  },
+  {
+    "mode": "fused",
+    "prefill_s": 0.3084762340877205,
+    "decode_s": 0.7696190068963915,
+    "rows": 8,
+    "ids_equal": true,
+    "equal_logits": true,
+    "max_logits": 0.0,
+    "captured": 0,
+    "replays": 0
+  },
+  {
+    "mode": "fused",
+    "prefill_s": 0.4347787071019411,
+    "decode_s": 0.771114791976288,
+    "rows": 8,
+    "ids_equal": true,
+    "equal_logits": true,
+    "max_logits": 0.0,
+    "captured": 0,
+    "replays": 0
+  },
+  {
+    "mode": "eager",
+    "prefill_s": 0.31659421301446855,
+    "decode_s": 0.8323966038879007,
+    "rows": 8,
+    "ids_equal": true,
+    "equal_logits": true,
+    "max_logits": 0.0,
+    "captured": 0,
+    "replays": 0
+  },
+  {
+    "mode": "capture",
+    "prefill_s": 0.3776591101195663,
+    "decode_s": 1.044149714987725,
+    "rows": 8,
+    "ids_equal": true,
+    "equal_logits": true,
+    "max_logits": 0.0,
+    "captured": 35,
+    "replays": 210
+  },
+  {
+    "mode": "graph",
+    "prefill_s": 0.32418360002338886,
+    "decode_s": 0.7327943239361048,
+    "rows": 8,
+    "ids_equal": true,
+    "equal_logits": true,
+    "max_logits": 0.0,
+    "captured": 35,
+    "replays": 455
+  },
+  {
+    "mode": "graph",
+    "prefill_s": 0.3300018850713968,
+    "decode_s": 0.724592211889103,
+    "rows": 8,
+    "ids_equal": true,
+    "equal_logits": true,
+    "max_logits": 0.0,
+    "captured": 35,
+    "replays": 700
+  },
+  {
+    "mode": "eager",
+    "prefill_s": 0.3221419320907444,
+    "decode_s": 0.8170851329341531,
+    "rows": 8,
+    "ids_equal": true,
+    "equal_logits": true,
+    "max_logits": 0.0,
+    "captured": 35,
+    "replays": 700
+  }
+]

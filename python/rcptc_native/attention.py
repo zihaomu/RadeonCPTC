@@ -2,6 +2,7 @@
 import torch
 from .numerics import linear, uniform
 from .paging import Page
+from .accelerate import fused, rotate
 from .weights import hadamard, invoke, library
 
 SIGNS = (0xa80e5d37, 0xa09eeca0, 0x74da0220, 0x1e739660,
@@ -28,7 +29,7 @@ def signs(device):
 
 def pack(kv, sign):
     # Logical [token, K/V, head, width] -> [token, head, 260 bytes].
-    z = hadamard(kv.transpose(1, 2)*sign, 256)/16
+    z = rotate(kv.transpose(1, 2),sign) if fused.get() else hadamard(kv.transpose(1, 2)*sign, 256)/16
     peak = z.abs().amax(-1, keepdim=True)
     best = torch.full_like(peak, torch.inf)
     chosen = torch.zeros_like(peak)
@@ -88,7 +89,7 @@ def attention(x, w, state, pos, sign, mode, forecast=None):
     blocks = state.get('keys', ())
     if mode == 'i4r':
         kv = pack(kv, sign)
-        q = hadamard(q*sign, 256)/16
+        q = rotate(q,sign) if fused.get() else hadamard(q*sign, 256)/16
     state['kv'] = state.get('kv', ())+ (kv,)
     pages = state['kv']
     pager = pages[0].pager if isinstance(pages[0], Page) else None
@@ -135,5 +136,5 @@ def attention(x, w, state, pos, sign, mode, forecast=None):
         outputs.append((prob.bfloat16()@v.transpose(1, 2)).reshape(-1, 4096))
     o = torch.cat(outputs).float()
     if mode == 'i4r':
-        o = (hadamard(o, 256).view(-1, 16, 256)*sign/16).reshape(m, 4096)
+        o = rotate(o,sign,True) if fused.get() else (hadamard(o, 256).view(-1, 16, 256)*sign/16).reshape(m, 4096)
     return linear((o*gate.reshape(m, -1).float().sigmoid()).bfloat16(), w['attn_output'])
