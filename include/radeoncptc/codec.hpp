@@ -23,6 +23,7 @@ struct Tensor {
 
 // A column stream has 128 samples. Bit zero of state is the newest symbol's LSB.
 int8_t level(uint16_t state);
+void validate_book(const uint8_t* table, const uint8_t* marker);
 std::vector<uint8_t> encode_column(const float* normalized, unsigned bits);
 Tensor quantize(const float* weights, uint32_t n, uint32_t k, unsigned bits = 4);
 }  // namespace rcptc

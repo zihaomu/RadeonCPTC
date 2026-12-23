@@ -26,3 +26,9 @@ For non-contiguous expert allocations, use `rcptc_create_indexed` with two host 
 The 2048×256 fast path above remains the TP2 Down implementation. The library now also accepts TP1 Down (2048×512) and TP1/TP2 Gate+Up (1024×2048 and 512×2048). A merged projection holds the Gate rows before the corresponding Up rows. The general kernel uses four waves per workgroup. It looks up the owner of a slot from offsets, starts a run on each expert-relative group of 16, and selects dot4 for a singleton or WMMA for a multi-row run. Its row and group factors have the same order as those used by the fast path.
 
 The [full routed test](../tests/moe.py) also exercises the HIP transform, SiLU multiplication, quantization and weighted reduction. The [rank reconstruction diagnostic](../benchmarks/rank_replay.py) requires real calibrated Gate/Up and Down inputs. The end-to-end Qwen4 profile still keeps the original Gate/Up weights.
+
+## Calibrated Down replay
+
+Build with HIP and testing enabled. Run `rcptc-replay MODEL ROUTES.i32 LAYER` with a trusted RAD v2 checkpoint and at least 64 little-endian int32 route IDs. Choose a layer whose selected experts all use CPTC4. This check uses the first 64 assignments and deterministic A8 activations. It tests the full projection and both K slices on a single device. It does not measure TP2 communications.
+
+The default K=256 fast path can round differently when subtracting its integer bias with calibrated scales. For reproducibility, `rcptc_run_uniform` uses the same unbiased WMMA group accumulation for every run length, including one row, then scales the integer group results. It keeps the default kernel selection unchanged for existing callers.

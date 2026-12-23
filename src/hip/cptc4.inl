@@ -259,7 +259,7 @@ CPTC_DEV void run(const Launch& g) {
 
 // TP1 Down and TP1/TP2 Gate+Up. One workgroup per first live row in a
 // 16-row expert run. No host histogram or fixed routing assumptions.
-template<class Args>
+template<bool Uniform=false,class Args>
 __device__ __forceinline__ void projection(const Args& g, unsigned slot) {
     const unsigned tid=threadIdx.x, lane=tid&31, wave=tid>>5;
     const unsigned rt=blockIdx.x*4+wave, kb_count=g.x_ld/128;
@@ -293,7 +293,7 @@ __device__ __forceinline__ void projection(const Args& g, unsigned slot) {
         unsigned i=(rt*kb_count+kb)*64+lane;
         decode<false>({w[i],w[i+32],w[(prev*kb_count+kb)*64+lane]},book,codes);
     };
-    if (count==1) {
+    if (!Uniform && count==1) {
         const unsigned m=input(slot);
         float acc[16]={};
 #pragma unroll 1

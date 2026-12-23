@@ -59,6 +59,11 @@ size_t rcptc_workspace_size(const rcptc_plan* plan, uint32_t rows);
 int rcptc_run_routed(const rcptc_plan* plan, uint32_t rows, const int32_t* offsets,
                      const int8_t* x, const float* xs, uint16_t* y,
                      void* scratch, size_t bytes, void* stream);
+// Deterministic reference dispatch. Use one unbiased integer accumulation per
+// 128-column group, including singleton experts and K=256. No scratch needed.
+// Same dynamic device prefix and input contracts as rcptc_run_routed.
+int rcptc_run_uniform(const rcptc_plan* plan, uint32_t rows, const int32_t* offsets,
+                      const int8_t* x, const float* xs, uint16_t* y, void* stream);
 // Caller synchronizes all uses before destruction on the original device.
 int rcptc_destroy(rcptc_plan* plan);
 const char* rcptc_error(int status);

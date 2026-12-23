@@ -65,6 +65,11 @@ uint32_t checksum(const Tensor& t) {
 }
 }  // namespace
 
+void validate_book(const uint8_t* table,const uint8_t* marker) {
+    const uint32_t tag[]={0x43505443,0x9282a981};
+    require(table && marker && !std::memcmp(table,book,sizeof(book)) &&
+            !std::memcmp(marker,tag,sizeof(tag)), "unknown CPTC4 book or marker");
+}
 int8_t level(uint16_t state) { return book[index(state)]; }
 
 std::vector<uint8_t> encode_column(const float* x, unsigned bits) {

@@ -26,8 +26,9 @@ struct Launch {
 #include "cptc4.inl"
 #include "activation.inl"
 
+template<bool Uniform>
 __global__ __launch_bounds__(128) void projected(Launch g) {
-    projection(g,blockIdx.y+blockIdx.z*gridDim.y);
+    projection<Uniform>(g,blockIdx.y+blockIdx.z*gridDim.y);
 }
 
 template<unsigned Tiles, bool Map>
@@ -179,7 +180,7 @@ unsigned max_spans(unsigned rows,unsigned experts,unsigned tiles) {
     return (rows-1)/(16*tiles)+experts;
 }
 int enqueue(const rcptc_plan* plan,const int8_t* x,const float* xs,uint16_t* y,
-            void* stream,unsigned rows=0,const int32_t* offsets=nullptr,void* scratch=nullptr) {
+            void* stream,unsigned rows=0,const int32_t* offsets=nullptr,void* scratch=nullptr,bool uniform=false) {
     if (!plan || !aligned(x,8) || !aligned(xs,4) || !aligned(y,16)) return hipErrorInvalidValue;
     int device;
     RC_TRY(hipGetDevice(&device));
@@ -191,7 +192,7 @@ int enqueue(const rcptc_plan* plan,const int8_t* x,const float* xs,uint16_t* y,
     if (offsets) {
         g.T=rows;
         g.off=offsets;
-        tiles=tile_count(rows,g.n_expert);
+        tiles=uniform ? 0 : tile_count(rows,g.n_expert);
         spans=rows;
         if (tiles!=0) {
             spans=max_spans(rows,g.n_expert,tiles);
@@ -201,9 +202,10 @@ int enqueue(const rcptc_plan* plan,const int8_t* x,const float* xs,uint16_t* y,
             g.map=map;
         }
     }
-    if (g.x_ld!=256) {
+    if (uniform || g.x_ld!=256) {
         const dim3 wide(g.y_ld/64, std::min(g.T,32768u), (g.T+32767)/32768);
-        rcptc_device::projected<<<wide,128,0,q>>>(g);
+        if (uniform) rcptc_device::projected<true><<<wide,128,0,q>>>(g);
+        else rcptc_device::projected<false><<<wide,128,0,q>>>(g);
         return hipGetLastError();
     }
     const dim3 grid(16,spans);
@@ -267,4 +269,10 @@ extern "C" int rcptc_combine(const uint16_t* down,const int32_t* inverse,const f
     rcptc_device::combine<<<dim3(8,tokens),256,0,static_cast<hipStream_t>(stream)>>>(
         down,inverse,weights,out);
     return hipGetLastError();
+}
+
+extern "C" int rcptc_run_uniform(const rcptc_plan* plan,uint32_t rows,const int32_t* offsets,
+                                  const int8_t* x,const float* xs,uint16_t* y,void* stream) {
+    if (rcptc_workspace_size(plan,rows)==SIZE_MAX || !aligned(offsets,4)) return hipErrorInvalidValue;
+    return enqueue(plan,x,xs,y,stream,rows,offsets,nullptr,true);
 }
