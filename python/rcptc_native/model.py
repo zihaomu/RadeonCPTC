@@ -116,6 +116,11 @@ class Qwen4:
             torch.cuda.synchronize(d)
 
     def ple(self, h, w, state, tokens):
+        # A short verifier block must retain the greedy reduction order and
+        # slide both the n-gram cursor and the FP32 convolution history.
+        if uniform.get() and 1<len(tokens)<=4:
+            return torch.cat([self.ple(h[j:j+1], w, state, [token])
+                              for j, token in enumerate(tokens)])
         seq = torch.tensor(state.get('tokens', (EOS[0], EOS[0]))+tuple(tokens), dtype=torch.long)
         state['tokens'] = tuple(seq[-2:].tolist())
         mixed, addresses = 0, []
