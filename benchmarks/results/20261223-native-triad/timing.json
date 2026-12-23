@@ -1,0 +1,100 @@
+{
+  "single.jsonl": {
+    "plain": {
+      "prefill_ms": 306.67,
+      "decode_ms": 69.28622727272727,
+      "cold_wall_ms": 1069.950845092535,
+      "warm_wall_ms": 1069.2305285483599
+    },
+    "fused": {
+      "prefill_ms": 296.9105,
+      "decode_ms": 65.227,
+      "cold_wall_ms": 1008.5764799732715,
+      "warm_wall_ms": 1014.7701939567924
+    },
+    "graph": {
+      "prefill_ms": 316.5535,
+      "decode_ms": 66.69436363636365,
+      "cold_wall_ms": 1077.731163939461,
+      "warm_wall_ms": 1050.712126889266
+    },
+    "combined": {
+      "prefill_ms": 299.049,
+      "decode_ms": 62.29272727272728,
+      "cold_wall_ms": 1016.864022007212,
+      "warm_wall_ms": 984.6533600939438
+    }
+  },
+  "pair.jsonl": {
+    "plain": {
+      "prefill_ms": 226.42950000000002,
+      "decode_ms": 81.72713636363636,
+      "cold_wall_ms": 1121.0019658319652,
+      "warm_wall_ms": 1125.8601734880358
+    },
+    "fused": {
+      "prefill_ms": 216.04250000000002,
+      "decode_ms": 75.56622727272728,
+      "cold_wall_ms": 1054.202405968681,
+      "warm_wall_ms": 1047.6960664382204
+    }
+  },
+  "steady1.jsonl": {
+    "plain": {
+      "prefill_ms": 317.5695,
+      "decode_ms": 69.557,
+      "cold_wall_ms": 1059.1262539383024,
+      "warm_wall_ms": 1083.047035499476,
+      "capture_ms": 0.0,
+      "replays_per_step": 0.0,
+      "direct_per_step": 40.0
+    },
+    "fused": {
+      "prefill_ms": 304.0985,
+      "decode_ms": 77.7470909090909,
+      "cold_wall_ms": 1012.9346691537648,
+      "warm_wall_ms": 1159.645522129722,
+      "capture_ms": 0.0,
+      "replays_per_step": 0.0,
+      "direct_per_step": 40.0
+    },
+    "graph": {
+      "prefill_ms": 312.3595,
+      "decode_ms": 67.28522727272727,
+      "cold_wall_ms": 1097.602420952171,
+      "warm_wall_ms": 1052.8580695390701,
+      "capture_ms": 22.48,
+      "replays_per_step": 35.0,
+      "direct_per_step": 5.0
+    },
+    "combined": {
+      "prefill_ms": 311.06550000000004,
+      "decode_ms": 63.99113636363636,
+      "cold_wall_ms": 1060.5733580887318,
+      "warm_wall_ms": 1015.3595549054444,
+      "capture_ms": 23.552,
+      "replays_per_step": 35.0,
+      "direct_per_step": 5.0
+    }
+  },
+  "steady2.jsonl": {
+    "plain": {
+      "prefill_ms": 227.6005,
+      "decode_ms": 91.1505,
+      "cold_wall_ms": 1409.262539120391,
+      "warm_wall_ms": 1230.687856907025,
+      "capture_ms": 0.0,
+      "replays_per_step": 0.0,
+      "direct_per_step": 40.0
+    },
+    "fused": {
+      "prefill_ms": 216.09,
+      "decode_ms": 75.97181818181818,
+      "cold_wall_ms": 1325.3725850954652,
+      "warm_wall_ms": 1052.150636445731,
+      "capture_ms": 0.0,
+      "replays_per_step": 0.0,
+      "direct_per_step": 40.0
+    }
+  }
+}

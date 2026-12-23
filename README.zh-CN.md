@@ -4,7 +4,7 @@
 
 **1.0.0-dev 开发版**面向 AMD Radeon AI PRO R9700（gfx1201），可运行 Qwen4-35B-A3B 的单卡、双卡推理和 HTTP 服务。支持正式 IQR-V4 和校准后的 CPTC Down 整模。CPU [编解码器](docs/format.md)支持 2、3、4 bit，HIP 计算路径使用 CPTC4 权重和 A8 激活。
 
-**独立引擎原型** · [P0–P2 最新进展](docs/native-engine/progress.md) · [构建和运行](docs/native-engine/run.md) · [八阶段实测报告](benchmarks/results/20261223-native-engine/README.md)。[本轮实测](benchmarks/results/20261223-native-progress/README.md)覆盖独立 C++ 命令行、128K 恢复和本机流式服务。双卡数值一致性仍在验证。下表为集成开发版的性能。
+**独立引擎原型** · [P0–P2 最新进展](docs/native-engine/progress.md) · [构建和运行](docs/native-engine/run.md) · [八阶段实测报告](benchmarks/results/20261223-native-engine/README.md)。[原生 C++ 新结果](benchmarks/results/20261223-native-triad/README.md)中，单卡和双卡在 8K、128K 的 32 步完整 logits 摘要均一致。双卡加速了 Prefill，Decode 耗时增加。下表为集成开发版的性能。
 
 ## Qwen4-35B-A3B 推理速度
 

@@ -25,7 +25,7 @@ python3 benchmarks/native_schedule.py "$MODEL" "$TOKENIZER"
 python3 -m rcptc_native "$MODEL" "$TOKENIZER" "Write a Python addition function." --max-new 32
 ```
 
-限定一张空闲卡执行 TP1，或在两张可用的 gfx1201 上加 `--tp 2`。两卡分片覆盖路由专家，其他算子和会话状态仍由第一张卡持有。默认 TP1、i4r、贪心、不开推测。可选 `--kv bf16` 仅改变 KV，不会把量化模型变成 BF16 权重。词表 ID、上下文、设备和权重编码须与当前 Qwen4 实现匹配。宿主机仍需容纳 PLE 表的文件映射、文件缓存和迁移缓冲。
+限定一张空闲卡执行 TP1，或在两张可用的 gfx1201 上加 `--tp 2`。默认 Python 双卡路径只拆分路由专家。下文的 C++ TP2 同时拆分 QSA 和 GDN。默认 TP1、i4r、贪心、不开推测。可选 `--kv bf16` 仅改变 KV，不会把量化模型变成 BF16 权重。词表 ID、上下文、设备和权重编码须与当前 Qwen4 实现匹配。宿主机仍需容纳 PLE 表的文件映射、文件缓存和迁移缓冲。
 
 ## 重启与分支
 
@@ -127,7 +127,7 @@ python3 -m rcptc_native "$MODEL" "$TOKENIZER" "Write a Python addition function.
 
 [任务进度](progress.md) · [各项测量和限制](../../benchmarks/results/20261223-native-progress/README.md)
 
-沿用本页环境和模型变量。C++ 执行器另需 C++20 和采用新 C++ ABI 的 ROCm PyTorch。以下构建复用上面的 HIP 配置。构建时通过 Python 定位 LibTorch。独立命令行直接加载 RAD，执行 TP1 的 40 层主干、分块 Prefill、贪心 Decode 和 EOS 停止。运行时不启动 Python，仍需可加载的 ROCm、LibTorch 和主机端 BLAS 动态库。Python 文本入口使用同一个生成函数，分词和权重准备在 Python 中完成。
+沿用本页环境和模型变量。C++ 执行器另需 C++20 和采用新 C++ ABI 的 ROCm PyTorch。以下构建复用上面的 HIP 配置。构建时通过 Python 定位 LibTorch。独立命令行直接加载 RAD，执行 TP1 或 TP2 的 40 层主干、分块 Prefill、贪心 Decode 和 EOS 停止。运行时不启动 Python，仍需可加载的 ROCm、LibTorch 和主机端 BLAS 动态库。Python 文本入口使用同一个生成函数，分词和权重准备在 Python 中完成。
 
 ```bash
 cmake -S . -B out/native -DRCPTC_NATIVE_ATEN=ON
@@ -160,7 +160,7 @@ curl --no-buffer http://127.0.0.1:8081/generate \
 
 ### 单卡对照与 128K 恢复
 
-在独立的普通执行路径上，`--moe-graphs` 和 `--fused` 分别开启单行 MoE 子图和 HIP 融合。两者都与 `--cpp` 分开测。CODE 指向本页前面创建的 `--uniform --capture` 目录。异步存储实验在相邻的临时目录写入一份副本。
+在独立的普通执行路径上，`--moe-graphs` 和 `--fused` 分别开启单行 MoE 子图和 HIP 融合。下列旧基线分别测量，组合实验见下文。CODE 指向本页前面创建的 `--uniform --capture` 目录。异步存储实验在相邻的临时目录写入一份副本。
 
 ```bash
 RUN=$(mktemp -d)
@@ -191,6 +191,72 @@ python3 benchmarks/native_overlap.py "$MODEL" "$TOKENIZER" --sizes 512 2048
 ```bash
 python3 benchmarks/native_parity.py "$MODEL" "$TOKENIZER" "$RUN/det1" --deterministic --warm-prefix 8192
 python3 benchmarks/native_parity.py "$MODEL" "$TOKENIZER" "$RUN/det2" --deterministic --warm-prefix 8192 --tp 2 --layout output --transport peer --overlap
+```
+
+### 确定性 QSA、C++ 融合和原生 TP2
+
+以下命令使用上面编译的独立程序和库。使用同一份权重和分词器，两种模式都固定 i4r、2K 分块、贪心和 32 枚输出上限。TP1 需要一张空闲的 gfx1201，TP2 需要两张双向 peer 可达的 gfx1201。先在宿主机确认物理卡与 HIP 可见序号，分别限制进程的可见卡。
+
+```bash
+export PYTHONPATH="$PWD/python"
+export RCPTC_HIP_LIB="$PWD/out/native/librcptc_hip.so"
+python3 -m rcptc_native "$MODEL" "$TOKENIZER" "Write an addition function." \
+  --cpp --ordered-qsa --moe-graphs --fused --chunk 2048 --max-new 32
+python3 -m rcptc_native "$MODEL" "$TOKENIZER" "Write an addition function." \
+  --cpp --tp 2 --fused --chunk 2048 --max-new 32
+
+# 同一个进程中可连续输入多行 ID，模型和图可复用，会话每行重建。
+printf '%s\n' '248045 846 198 3710 369 279 6511 314 9338 30 21134 440 799 3299 13 248046 198 248045 74455 198 248068 271 248069 271' | \
+  out/native/rcptc-qwen4 "$MODEL" 32 2048 --ordered-qsa --fused --moe-graphs --stats
+printf '%s\n' '248045 846 198 3710 369 279 6511 314 9338 30 21134 440 799 3299 13 248046 198 248045 74455 198 248068 271 248069 271' | \
+  out/native/rcptc-qwen4 "$MODEL" 32 2048 --tp2 --fused --stats
+```
+
+- `--ordered-qsa` 固定四个索引头的 FP32 累加次序，分数相同按组号升序。TP1 默认保留旧路径。C++ TP2 自动开启新路径并使用输出通道分片。Python 参考模型还需启用 `uniform`，命令行会自动处理。快照身份包含数值路径、TP 数和分片布局。直接调用 Python 的 `identity` 时，双卡输出分片要传 `tp=2, tp_layout='output'`。
+- `--moe-graphs` 捕获 TP1 的单行路由专家子图。首次运行预热，下次捕获并重放。多行、受保护专家所在层走直接执行。TP2 不支持该参数。融合开关覆盖 GDN 和 PLE 卷积、QSA 的带符号旋转。
+- `--stats` 的 `prefill_us` 从收到有效 ID 到第一次取出贪心 ID，`decode_us` 覆盖之后的生成步。其余为实例累计计数，计算单次请求需取差值。`capture_us` 为主机调用图捕获和实例化的累计时间，不含预热。`direct_moe`、`replays` 按层计数。`paired_qsa_tiles` 为参与两两合并的查询块数。
+- C++ `generate` 在会话内保留分片缓存。兼容的 `batch` 接口在调用前后拆分和合并状态，适合检查与恢复。当前实验 HTTP 接口仍沿用单卡配置。
+
+### 五次独立运行的一致性检查
+
+每条命令启动独立进程。第一组单卡，第二组双卡。按顺序执行，保留同一个 RUN 目录。参考测量每次先用 128K 代码输入的前 8K，再丢弃状态，重新从第 1 枚执行 128K。8K 截断点没有完整问题，只适合作重复性探针。
+
+```bash
+RUN=$(mktemp -d)
+python3 tests/native_index_gpu.py
+python3 benchmarks/native_index_audit.py "$MODEL" "$TOKENIZER"
+for name in tp1 repeat; do
+  python3 benchmarks/native_parity.py "$MODEL" "$TOKENIZER" "$RUN/$name" --ordered-qsa --warm-prefix 8192
+done
+python3 benchmarks/native_triad.py "$MODEL" "$TOKENIZER" "$RUN/cpp1.jsonl" --tp 1 --window --reference "$RUN/tp1"
+python3 benchmarks/native_parity.py "$MODEL" "$TOKENIZER" "$RUN/tp2" \
+  --tp 2 --layout output --overlap --transport peer --ordered-qsa --warm-prefix 8192
+python3 benchmarks/native_triad.py "$MODEL" "$TOKENIZER" "$RUN/cpp2.jsonl" --tp 2 --window --reference "$RUN/tp2"
+python3 benchmarks/native_compare.py "$RUN/tp1" "$RUN/repeat" "$RUN/tp2" "$RUN/cpp1.jsonl" "$RUN/cpp2.jsonl"
+```
+
+另测独立 RAD 加载和无 Python 的逐 token 路径。前两种模式单卡，最后一种模式双卡。去掉 `--prefix` 可改为四条不同长度的请求，覆盖 EOS、稀疏边界和再次提交相同输入。
+
+```bash
+for mode in combined fused tp2; do
+  python3 benchmarks/native_cli.py out/native/rcptc-qwen4 "$MODEL" "$TOKENIZER" \
+    --mode "$mode" --prefix "$RUN/tp1.prefix.json"
+done
+```
+
+下面两组命令分别在单卡和双卡进程运行。批接口测试在最后一个 QSA 层提交截断的 KV，检查整步拒绝、重试和快照恢复。长回答测试用同一 128K 问题最多生成 192 枚，先核对原来 32 步的完整 logits，再检查更长回答。该脚本只记录输出，不执行生成的内容。
+
+```bash
+python3 tests/native_batch_gpu.py --ordered-qsa
+python3 benchmarks/native_continuation.py "$MODEL" "$TOKENIZER" "$RUN/tp1.0.json" "$RUN/answer1.json"
+python3 tests/native_batch_gpu.py --tp 2
+python3 benchmarks/native_continuation.py "$MODEL" "$TOKENIZER" "$RUN/tp1.0.json" "$RUN/answer2.json" --tp 2
+python3 - "$RUN/answer1.json" "$RUN/answer2.json" <<'PYTHON'
+import json, pathlib, sys
+a, b = (json.loads(pathlib.Path(p).read_text()) for p in sys.argv[1:])
+assert all(a[k] == b[k] for k in ('input', 'ids', 'logits', 'stop'))
+print(len(a['ids']), a['stop'])
+PYTHON
 ```
 
 ### 推测验证
