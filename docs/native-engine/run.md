@@ -60,6 +60,8 @@ python3 benchmarks/native_tp.py "$MODEL" "$TOKENIZER"
 python3 benchmarks/native_session.py base "$MODEL" "$TOKENIZER" "$(mktemp -d)" --tp 2 --task code --limit 32 --uniform
 ```
 
+要在同一份 CODE 快照上比较提前 1、2、3 层的候选组和按需读盘，参阅[提前预测 KV 索引](kv-lookahead.md)。
+
 使用 `base --capture` 时，进程在第一个输出点保存副本，随后原进程继续执行，下一进程直接对照这条连续轨迹。去掉 `--capture` 并单独运行 `save` 会多做一次独立 Prefill，同时检验重复执行的稳定性。两种实验的失败原因不同。需要定位重复 Prefill 的差异时，对两个使用相同模型、分词器、提示和分块的保存目录运行以下命令。它只核对清单中记录的对象 ID。每页的实际内容在恢复时校验。
 
 ```bash

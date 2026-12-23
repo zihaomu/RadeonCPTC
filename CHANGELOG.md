@@ -1,5 +1,9 @@
 # Milestones
 
+## Configurable QSA lookahead · 2026-12-23
+
+[Experimental controls and 128K results](docs/native-engine/kv-lookahead.md) cover an optional early index callback, interchangeable predictors and bounded host prefetch in the standalone Qwen4 executor. The target layer still selects every group used by attention. The feature is off by default.
+
 ## Standalone native engine prototype · 2026-12-23
 
 [Build instructions](docs/native-engine/run.md) and [hardware checks](benchmarks/results/20261223-native-engine/README.md) cover the first implementations of P1 through P8. The eager executor runs 40 Qwen4 layers, batches requests, persists committed cursors, migrates paused sessions and restores shared branches. Tensor parallelism currently covers routed experts. KV selection and MTP remain experimental. The integrated package, default decode policy and model format are unchanged.
