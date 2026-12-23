@@ -162,7 +162,7 @@ def measure(base, model, out, case, ids, source, cap=256, force=False, logprobs=
         t = next((ev['event']['timings'] for ev in events if isinstance(ev['event'],dict)
                   and ev['event'].get('usage')), {})
         if sum(h for r,h in pos) == t.get('draft_n_accepted', 0) and (not t.get('draft_n') or
-                (pos and pos[0][0]*3 == t['draft_n'])):
+                (pos and pos[0][0]*len(pos) == t['draft_n'])):
             break
     ids_out = [token for item in events if isinstance(item['event'],dict)
                for c in item['event'].get('choices',[]) for token in c.get('token_ids',[])]

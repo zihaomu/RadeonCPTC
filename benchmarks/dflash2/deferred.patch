@@ -1,0 +1,169 @@
+--- a/arch/common/rad_block_dflash2.h
++++ b/arch/common/rad_block_dflash2.h
+@@ -1742,7 +1742,18 @@
+         dw.dgath = decl_b(b, nm.f("df_dgath"), RAD_F32, {sr, (int64_t)dg.world * tw, 2});
+     }
+     const int64_t nodes = dc.tree_nodes > 0 ? dc.tree_nodes : dc.steps();
+-    dw.tokens = decl_b(b, nm.f("dflash_tokens"), RAD_I32, {dg.max_seqs, nodes});
++    // RCPTC deferred tree: one alternate edge and one conditional successor.
++    // Only the primary chain is passed to the QSA verifier in the current round.
++    int64_t rc_pitch = nodes;
++    const char* rc_mode = std::getenv("RCPTC_TREE_MODE");
++    if (rc_mode && (rc_mode[0]=='C' || rc_mode[0]=='D') && !rc_mode[1] &&
++        nodes==7 && dg.max_seqs==1 && dc.sel_topk==16 && dc.sel_rank==256 &&
++        !o.tree && !ctx->draft_coupling) {
++        rc_pitch = rc_mode[0]=='C' ? 24 : 25;
++        fprintf(stderr,"RCPTC adaptive tree enabled: pitch %lld, deferred fork, 7+2 nodes\n",
++                (long long)rc_pitch);
++    }
++    dw.tokens = decl_b(b, nm.f("dflash_tokens"), RAD_I32, {dg.max_seqs, rc_pitch});
+     if (o.tree && *o.tree) {
+         dc.tree      = true;
+         dc.tree_temp = 1.25;
+@@ -1787,7 +1798,7 @@
+         }
+     }
+ 
+-    RAD_ARCH_TRY(dflash_decl_drafter(b, "dflash2", ctx->max_spec, dc.block, dw.tokens, nodes,
++    RAD_ARCH_TRY(dflash_decl_drafter(b, "dflash2", ctx->max_spec, dc.block, dw.tokens, rc_pitch,
+                                      dc.window,
+                                      (int32_t)dflash2_meta_geti(meta, "mask_token_id", -1,
+                                                                 o.speculators),
+--- a/libgeneric/gen_dflash_select_bf16.hip
++++ b/libgeneric/gen_dflash_select_bf16.hip
+@@ -48,6 +48,7 @@
+ // predecessor is whatever the anchor plane holds). As in ref_dflash_select, an out-of-range
+ // predecessor contributes nothing and an out-of-range candidate scores its unary term alone.
+ // The body; the plain kernel and its chained form (r4d_chain.h) wrap it below.
++template<bool fixed_shape=false>
+ __device__ __forceinline__ void gen_dflash_select_body(
+     const int* __restrict__ cand, const float* __restrict__ unary,
+     const gen_u16* __restrict__ hp, const int* __restrict__ anchor,
+@@ -55,6 +56,8 @@
+     int* __restrict__ out, int steps, int K, int R, int V,
+     int cand_ld, int hp_ld, int out_ld, int anchor_stride)
+ {
++  if constexpr (fixed_shape) { K=16; R=256; steps=7; }
++  const bool adaptive = steps==7 && K==16 && R==256 && (out_ld==24 || out_ld==25);
+   const int s    = blockIdx.x;
+   const int tid  = threadIdx.x;
+   const int lane = tid & (DSL_WAVE - 1);
+@@ -68,7 +71,13 @@
+   // Candidates per wave, at most: c = wave, wave + DSL_WAVES, ...
+   constexpr int CPW = (DSL_MAX_K + DSL_WAVES - 1) / DSL_WAVES;
+ 
+-  for (int l = 0; l < steps; ++l) {
++  __shared__ int fork_at, fork_token;
++  if (tid==0) { fork_at=-1; fork_token=-1; }
++  __syncthreads();
++  for (int iter = 0; iter < steps + (adaptive ? 1 : 0); ++iter) {
++    const bool side = iter==steps;
++    if (side && fork_at < 0) break;
++    const int l = side ? fork_at+1 : iter;
+     const long row = (long)s * steps + l;
+     // Candidate ids and unary scores do not depend on the predecessor, so load them first,
+     // overlapping the codebook row fetch. A wave past K re-reads the last candidate and scores
+@@ -84,7 +93,7 @@
+     }
+     // Step 0's predecessor is the committed anchor; later steps use the previous pick, left in
+     // LDS by thread 0 before the barrier that ended that step.
+-    const int pid = (l == 0) ? anchor[(long)s * anchor_stride] : spid;
++    const int pid = side ? fork_token : ((l == 0) ? anchor[(long)s * anchor_stride] : spid);
+     const bool pid_ok = pid >= 0 && pid < V;
+ 
+     const gen_u16* __restrict__ prow = pred + (long)(pid_ok ? pid : 0) * R;
+@@ -129,7 +138,31 @@
+         if (ssc[c] > bv) { bv = ssc[c]; best = c; }
+       const int tok = cand[row * cand_ld + best];
+       spid = tok;
+-      out[(long)s * out_ld + l] = tok;
++      int* row_out=out+(long)s*out_ld;
++      if (!side) row_out[l]=tok;
++      if (adaptive) {
++        int runner=-1;
++        float second=-INFINITY;
++        for(int j=0;j<K;j++) {
++          const int id=cand[row*cand_ld+j];
++          if(j!=best && id>=0 && id<V && id!=tok && ssc[j]>second) {
++            second=ssc[j]; runner=id;
++          }
++        }
++        if (iter==0) {
++          row_out[7]=-1; row_out[8]=-1; row_out[9]=-1; row_out[10]=0;
++          row_out[12]=0x435054;
++        }
++        if (!side && iter==0) row_out[11]=int(fminf(32.f,bv-second)*256.f);
++        if (!side && l<6 && runner>=0 && fork_at<0 && bv-second<1.75f) {
++          fork_at=l; fork_token=runner;
++          row_out[7]=l; row_out[8]=runner;
++        }
++        if (side && tok>=0 && tok<V) {
++          row_out[9]=tok;
++          row_out[10]=int(fminf(32.f,bv-second)*256.f);
++        }
++      }
+     }
+     // The next step reads spid and overwrites sa, which other threads may still be reading.
+     __syncthreads();
+@@ -151,7 +184,10 @@
+     int* __restrict__ out, int steps, int K, int R, int V,
+     int cand_ld, int hp_ld, int out_ld, int anchor_stride) {
+     gen_chain_wait();
+-    gen_dflash_select_body(cand, unary, hp, anchor, pred, succ, out, steps, K, R, V, cand_ld, hp_ld,
++    if (steps==7 && K==16 && R==256 && out_ld==25)
++        gen_dflash_select_body<true>(cand, unary, hp, anchor, pred, succ, out, steps, K, R, V,
++                                     cand_ld, hp_ld, out_ld, anchor_stride);
++    else gen_dflash_select_body(cand, unary, hp, anchor, pred, succ, out, steps, K, R, V, cand_ld, hp_ld,
+                            out_ld, anchor_stride);
+     gen_chain_done();
+ }
+--- a/core/sched/advance_impl.h
++++ b/core/sched/advance_impl.h
+@@ -146,6 +146,8 @@
+ 
+     switch (a.mode) {
+     case ADV_ACCEPT: {
++        // Invalidate the cached subtree at every new prompt, including slot reuse.
++        if (aux != 7 || !rows[i]) { S.par[20]=0; S.par[21]=0; }
+         const int32_t* y = a.src + rout;
+         /* A tree verify, which the trunk's spec_parent row says (its first entry is -1, the root,
+          * whoever staged it: ADV_TRUNK for a card row, the builder for a host row): accept_tree's
+@@ -383,6 +385,22 @@
+          * drafter's parents come with the tokens, at the same pitch. */
+         for (int32_t j = 0; j < a.round; ++j)
+             S.tok[1 + j] = a.src[(int64_t)i * a.src_pitch + j];
++        if (!a.par && a.round==7 && (a.src_pitch==24 || a.src_pitch==25)) {
++            const int32_t* p=a.src+(int64_t)i*a.src_pitch;
++            // Use only spare chain metadata, never expose these nodes as committed.
++            // A branch becomes eligible only when the target followed its prefix
++            // exactly AND chose its alternate token at the point of divergence.
++            const bool fresh = p[12]==0x435054;
++            const bool valid = S.par[20]==0x435054 && S.ctx==S.par[25]+S.acc+1;
++            const bool reroot = valid && S.acc==S.par[21] && S.tok[0]==S.par[22] && S.par[23]>=0;
++            const bool prefer = reroot && fresh && S.par[24]>p[11]+64;
++            const bool changed = prefer && S.tok[1]!=S.par[23];
++            if (changed) S.tok[1]=S.par[23]; // next verify still checks this edge
++            S.par[26]=reroot; S.par[27]=changed; S.par[28]=fresh;
++            // A changed path invalidates the newly proposed subtree.
++            S.par[20]=(fresh && !changed && p[7]>=0 && p[9]>=0) ? 0x435054 : 0;
++            S.par[21]=p[7]; S.par[22]=p[8]; S.par[23]=p[9]; S.par[24]=p[10]; S.par[25]=S.ctx;
++        }
+         if (a.par) {
+             for (int32_t j = 0; j < a.round; ++j) S.par[j] = a.par[(int64_t)i * a.src_pitch + j];
+             S.ntree = a.round;
+--- a/core/engine_draft.cpp
++++ b/core/engine_draft.cpp
+@@ -1339,6 +1339,13 @@
+     draft_out_.assign((size_t)block_rows_ * (size_t)steps, 0);
+     for (int i = 0; i < block_rows_; ++i) {
+         const StepSlot& S = slots_host_[block_row_[(size_t)i].card];
++        if (steps==7 && (drafter_.proposal_pitch==24 || drafter_.proposal_pitch==25)) {
++            if (S.par[28]!=1) { RAD_ERR("RCPTC missing tree payload"); return RAD_E_STATE; }
++            static thread_local long nr=0, branches=0, reroots=0, changed=0;
++            nr++; branches+=(S.par[21]>=0); reroots+=S.par[26]; changed+=S.par[27];
++            if (nr==1 || nr%32==0)
++              RAD_INFO("RCPTC tree steps=%ld branches=%ld reroots=%ld changed=%ld",nr,branches,reroots,changed);
++        }
+         for (int j = 0; j < steps; ++j)
+             draft_out_[(size_t)i * (size_t)steps + (size_t)j] = S.tok[1 + j];
+     }

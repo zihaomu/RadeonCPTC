@@ -1,0 +1,34 @@
+--- a/libgeneric/gen_dflash_select_bf16.hip
++++ b/libgeneric/gen_dflash_select_bf16.hip
+@@ -151,7 +151,7 @@
+         }
+         if (iter==0) {
+           row_out[7]=-1; row_out[8]=-1; row_out[9]=-1; row_out[10]=0;
+-          row_out[12]=0x435054;
++          row_out[12]=fixed_shape ? 0x435055 : 0x435054;
+         }
+         if (!side && iter==0) row_out[11]=int(fminf(32.f,bv-second)*256.f);
+         if (!side && l<6 && runner>=0 && fork_at<0 && bv-second<1.75f) {
+@@ -174,7 +174,10 @@
+     const gen_u16* __restrict__ pred, const gen_u16* __restrict__ succ,
+     int* __restrict__ out, int steps, int K, int R, int V,
+     int cand_ld, int hp_ld, int out_ld, int anchor_stride) {
+-    gen_dflash_select_body(cand, unary, hp, anchor, pred, succ, out, steps, K, R, V, cand_ld, hp_ld,
++    if (steps==7 && K==16 && R==256 && out_ld==25)
++        gen_dflash_select_body<true>(cand, unary, hp, anchor, pred, succ, out, steps, K, R, V,
++                                     cand_ld, hp_ld, out_ld, anchor_stride);
++    else gen_dflash_select_body(cand, unary, hp, anchor, pred, succ, out, steps, K, R, V, cand_ld, hp_ld,
+                            out_ld, anchor_stride);
+ }
+ __global__ __launch_bounds__(DSL_THREADS) void r4dchain_dflash_select(
+--- a/core/sched/advance_impl.h
++++ b/core/sched/advance_impl.h
+@@ -390,7 +390,7 @@
+             // Use only spare chain metadata, never expose these nodes as committed.
+             // A branch becomes eligible only when the target followed its prefix
+             // exactly AND chose its alternate token at the point of divergence.
+-            const bool fresh = p[12]==0x435054;
++            const bool fresh = p[12]==(a.src_pitch==25?0x435055:0x435054);
+             const bool valid = S.par[20]==0x435054 && S.ctx==S.par[25]+S.acc+1;
+             const bool reroot = valid && S.acc==S.par[21] && S.tok[0]==S.par[22] && S.par[23]>=0;
+             const bool prefer = reroot && fresh && S.par[24]>p[11]+64;

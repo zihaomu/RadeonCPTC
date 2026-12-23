@@ -16,7 +16,7 @@ CONFIG = Path(__file__).resolve().parents[1] / "integrations/radiance/qwen4.yaml
 
 @contextmanager
 def server(folder, build, model, *, context=1048576, depth=3, kv='i4r', deterministic=False,
-           wire='wht6'):
+           wire='wht6', wire_min_kib=None):
     cfg = yaml.safe_load(CONFIG.read_text())
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -28,6 +28,8 @@ def server(folder, build, model, *, context=1048576, depth=3, kv='i4r', determin
     cfg["models"]["qwen4"].update({"model": str(model), "max-model-len": context,
                                    "num-speculative-tokens": depth, "kv-cache-dtype": kv,
                                    "tp-wire": wire})
+    if wire_min_kib is not None:
+        cfg["models"]["qwen4"]["tp-wire-min-kb"] = wire_min_kib
     if deterministic:
         cfg["models"]["qwen4"]["deterministic"] = True
     config = folder / "server.yaml"

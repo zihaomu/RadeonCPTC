@@ -112,3 +112,7 @@ Use the recipe check on a private inventory from the same checkpoint. It expects
 ```bash
 python3 benchmarks/verify_recipe.py "$BF16" "$PREFIX/share/radeoncptc/quant/qwen4.recipe" out/c.json
 ```
+
+## Qwen4 speculative decoding
+
+[Isolated DFlash2 study](dflash2/README.md) covers the CPTC4 Down checkpoint, MTP3, seven block drafts, deferred adaptive branches and separate communication and HIP controls.
