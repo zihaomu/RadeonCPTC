@@ -49,8 +49,8 @@ class Frame:
                        stop='eos' if token in EOS else '')
 
     def validate(self, kv):
-        if any(k in self.state for k in ('draft', 'carry', 'verify')):
-            raise ValueError('MTP snapshots require a draft-aware schema')
+        if any(k in self.state for k in ('draft', 'carry', 'verify', 'dflash')):
+            raise ValueError('Speculative snapshots require a draft-aware schema')
         if kv not in ('i4r', 'bf16'):
             raise ValueError('unknown KV encoding')
         if type(self.emitted) is not int or self.emitted<0 or (self.pending is None)!=(self.emitted==0):
@@ -158,11 +158,12 @@ class Store:
                     pending=frame.pending, emitted=frame.emitted, stop=frame.stop, state=state)
         return self._put(json.dumps(data, separators=(',', ':')).encode())
 
-    def restore(self, name, scope, device='cuda:0', pool=None, pager=None):
+    def restore(self, name, scope, device='cuda:0', pool=None, pager=None, *, payload_budget=None):
         data = json.loads(self._get(name, 32<<20))
         if data['schema']!=1 or data['key']!=self.key or data['scope']!=scope:
             raise ValueError('incompatible snapshot identity')
         def decode(t):
+            nonlocal payload_budget
             if type(t) is int:
                 return t
             if isinstance(t, list):
@@ -170,7 +171,16 @@ class Store:
             key = (scope, str(device), t)
             if pool is not None and key in pool:
                 return pool[key]
-            value = load(self._get(t, 128<<20))['x'].to(device)
+            limit=128<<20
+            if payload_budget is not None:
+                # Allow only a small header beyond the remaining tensor allowance.
+                limit=min(limit,payload_budget+(64<<10))
+            value=load(self._get(t,limit))['x']
+            if payload_budget is not None:
+                payload_budget-=value.numel()*value.element_size()
+                if payload_budget<0:
+                    raise BufferError('snapshot exceeds reservation')
+            value=value.to(device)
             if pool is not None:
                 pool[key] = value
             return value

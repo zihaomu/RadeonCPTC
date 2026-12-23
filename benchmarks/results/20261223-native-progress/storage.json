@@ -1,0 +1,18 @@
+{
+  "rows": 131072,
+  "state_bytes": 831137792,
+  "equal": true,
+  "synchronous_s": 1.3257318511605263,
+  "write_submit_s": 0.007498265011236072,
+  "write_s": 2.1022688189987093,
+  "read_submit_s": 0.0005818731151521206,
+  "read_s": 0.940409473143518,
+  "stats": {
+    "write_bytes": 0,
+    "write_count": 0,
+    "write_peak": 831137792,
+    "read_bytes": 0,
+    "read_count": 0,
+    "read_peak": 1073741824
+  }
+}
