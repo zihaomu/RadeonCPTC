@@ -28,6 +28,7 @@ def run(stack):
     p.add_argument('--tp', type=int, choices=(1, 2), default=1)
     p.add_argument('--tp-layout',choices=('input','output'),default='input',
                    help='input or output channel split of the routed TP2 Down projections')
+    p.add_argument('--tp-overlap', action='store_true', help='submit TP2 transfers before independent projections')
     p.add_argument('--cpp',action='store_true',help='TP1 C++ ATen greedy generation')
     p.add_argument('--moe-graphs',action='store_true',help='capture eligible TP1 Decode projections')
     p.add_argument('--fused',action='store_true',help='HIP convolution and FWHT256')
@@ -58,6 +59,8 @@ def run(stack):
         p.error('draft controls require TP1 and fixed i4r')
     if args.tp_layout=='output' and (args.tp!=2 or args.profiles):
         p.error('output split requires TP2 and fixed configuration')
+    if args.tp_overlap and args.tp_layout!='output':
+        p.error('--tp-overlap requires --tp 2 --tp-layout output')
     if args.moe_graphs and args.tp!=1:
         p.error('MoE graphs require TP1')
     if args.cpp and (args.tp!=1 or args.kv!='i4r' or args.profiles or speculative or
@@ -82,6 +85,7 @@ def run(stack):
         chosen = select(profiles, len(tokens)+args.max_new, budgets)
         args.kv = chosen.kv
     model = Qwen4(args.model, args.tp, args.kv, lookahead=experiment, tp_layout=args.tp_layout)
+    model.group.overlap=args.tp_overlap
     if args.cpp:
         from .executor import Executor
         runner=Executor(model)
@@ -142,7 +146,7 @@ def run(stack):
     print(json.dumps(dict(kv=args.kv, tp=args.tp, input_tokens=len(tokens), output=tokenizer.decode(generated),
                           ids=generated, stop='eos' if generated[-1] in EOS else 'length',
                           **({'lookahead':experiment.summary()} if experiment else {}),
-                          tp_layout=args.tp_layout, fused=args.fused,
+                          tp_layout=args.tp_layout, tp_overlap=args.tp_overlap, fused=args.fused,
                           graph_replays=model.graphs.replayed if model.graphs else 0,
                           uniform=uniform.get(), fallback=fallback, rounds=rounds,
                           load_s=ready-start, ttft_s=first-ready, generation_s=end-first,

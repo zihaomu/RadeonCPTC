@@ -33,10 +33,14 @@ def main():
     p.add_argument('--layout',choices=('input','output'),default='input')
     p.add_argument('--size', type=int, default=96)
     p.add_argument('--uniform', action='store_true', help='match stable QSA and router path')
+    p.add_argument('--overlap', action='store_true')
     args = p.parse_args()
+    if args.overlap and args.layout!='output':
+        p.error('--overlap requires output partition')
     uniform.set(args.uniform)
     ids = prompt(Tokenizer.from_file(args.tokenizer), args.size)
     m = Qwen4(args.model, tp=2, tp_layout=args.layout)
+    m.group.overlap=args.overlap
     print('links', m.group.links, 'path', m.group.path, flush=True)
     frame, expected = run(m, ids)
     print('tp2', expected, 'commits', m.group.completed, flush=True)
@@ -53,11 +57,19 @@ def main():
     # This private store never leaves the lifetime of this model instance.
     with tempfile.TemporaryDirectory() as tmp:
         key = dict(model='in-process-test', tp=m.tp, kv=m.kv)
+        if args.layout=='output':
+            key['tp_layout']='output'
         store = Store(tmp, key)
         name = store.save(frame)
         try:
             Store(tmp, dict(key, tp=1)).restore(name, frame.scope)
             raise RuntimeError('TP1 accepted TP2 snapshot')
+        except ValueError:
+            pass
+        other = 'output' if args.layout=='input' else 'input'
+        try:
+            Store(tmp, dict(key, tp_layout=other)).restore(name, frame.scope)
+            raise RuntimeError('wrong TP2 layout accepted snapshot')
         except ValueError:
             pass
         ref = scheduler.resume(frame.scope, store.restore(name, frame.scope), len(expected)-1)
@@ -92,7 +104,7 @@ def main():
     _, alternate = run(m, ids)
     if alternate!=expected:
         raise RuntimeError('transport divergence')
-    print(json.dumps(dict(size=args.size, tp2=expected, host=alternate, restored_after_fault=resumed,
+    print(json.dumps(dict(size=args.size, layout=args.layout, overlap=args.overlap, tp2=expected, host=alternate, restored_after_fault=resumed,
                           links=m.group.links, injected='no commit',
                           allocated=[torch.cuda.max_memory_allocated(d) for d in m.devices])))
 

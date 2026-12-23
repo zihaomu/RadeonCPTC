@@ -1,0 +1,150 @@
+{
+  "trials": [
+    {
+      "size": 512,
+      "overlap": false,
+      "prefill_s": 0.7206316289957613,
+      "decode_s": 0.8926731329411268,
+      "rows": 8,
+      "equal": true,
+      "peak_bytes": [
+        14194376192,
+        8155735040
+      ]
+    },
+    {
+      "size": 512,
+      "overlap": false,
+      "prefill_s": 0.7620236000511795,
+      "decode_s": 0.9585874129552394,
+      "rows": 8,
+      "equal": true,
+      "peak_bytes": [
+        14202060288,
+        8155735040
+      ]
+    },
+    {
+      "size": 512,
+      "overlap": true,
+      "prefill_s": 0.4605111109558493,
+      "decode_s": 0.7599694721866399,
+      "rows": 8,
+      "equal": true,
+      "peak_bytes": [
+        14202240512,
+        8155735040
+      ]
+    },
+    {
+      "size": 512,
+      "overlap": true,
+      "prefill_s": 0.4916962750721723,
+      "decode_s": 0.7427157710772008,
+      "rows": 8,
+      "equal": true,
+      "peak_bytes": [
+        14202240512,
+        8155735040
+      ]
+    },
+    {
+      "size": 512,
+      "overlap": false,
+      "prefill_s": 0.7208669839892536,
+      "decode_s": 0.7625759721267968,
+      "rows": 8,
+      "equal": true,
+      "peak_bytes": [
+        14202945024,
+        8155735040
+      ]
+    },
+    {
+      "size": 2048,
+      "overlap": false,
+      "prefill_s": 2.9984121271409094,
+      "decode_s": 0.7628934669774026,
+      "rows": 8,
+      "equal": true,
+      "peak_bytes": [
+        14746900992,
+        8250991616
+      ]
+    },
+    {
+      "size": 2048,
+      "overlap": false,
+      "prefill_s": 2.965401457156986,
+      "decode_s": 0.7677925010211766,
+      "rows": 8,
+      "equal": true,
+      "peak_bytes": [
+        14750833152,
+        8250991616
+      ]
+    },
+    {
+      "size": 2048,
+      "overlap": true,
+      "prefill_s": 2.169978672871366,
+      "decode_s": 0.7590075160842389,
+      "rows": 8,
+      "equal": true,
+      "peak_bytes": [
+        14746933760,
+        8250991616
+      ]
+    },
+    {
+      "size": 2048,
+      "overlap": true,
+      "prefill_s": 2.155789831886068,
+      "decode_s": 0.760805007070303,
+      "rows": 8,
+      "equal": true,
+      "peak_bytes": [
+        14749506048,
+        8250991616
+      ]
+    },
+    {
+      "size": 2048,
+      "overlap": false,
+      "prefill_s": 3.0137902828864753,
+      "decode_s": 0.7691900001373142,
+      "rows": 8,
+      "equal": true,
+      "peak_bytes": [
+        14746933760,
+        8250991616
+      ]
+    }
+  ],
+  "fault": {
+    "size": 96,
+    "layout": "output",
+    "overlap": true,
+    "tp2": [
+      57590,
+      248046
+    ],
+    "host": [
+      57590,
+      248046
+    ],
+    "restored_after_fault": [
+      57590,
+      248046
+    ],
+    "links": [
+      true,
+      true
+    ],
+    "injected": "no commit",
+    "allocated": [
+      14880703488,
+      8250991616
+    ]
+  }
+}

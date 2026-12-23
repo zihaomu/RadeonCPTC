@@ -19,6 +19,7 @@ class ExpertGroup:
         self.path = ('local' if len(devices)==1 else
                      'host' if transport=='host' or not all(self.links) else 'peer')
         self.completed = 0
+        self.overlap = False
 
     def copy(self, x, target):
         if x.device==target:
@@ -31,15 +32,30 @@ class ExpertGroup:
     def output_partition(self, x, ids, order, ends, shards):
         # Gather the 2x256 Gate/Up channels before Down. No rounded K partials.
         inputs, halves, rows = [], [], []
-        for d, part in zip(self.devices, shards):
+
+        def stage(d):
             with torch.cuda.device(d):
-                local_order, local_ends = (self.copy(t,d) for t in (order, ends))
-                inputs.append(local_ends)
-                halves.append(part.gate_shard(self.copy(x,d), local_order, local_ends))
-        for d, part, local_ends in zip(self.devices, shards, inputs):
+                return self.copy(x,d), self.copy(order,d), self.copy(ends,d)
+
+        # Each peer copy introduces a stream dependency. In overlap mode submit
+        # both exchanges before launching the projections that depend on them.
+        if self.overlap:
+            inputs = [stage(d) for d in self.devices]
+        for i, (d,part) in enumerate(zip(self.devices,shards)):
             with torch.cuda.device(d):
-                full = torch.cat([self.copy(h, d) for h in halves], dim=2).flatten(1)
-                rows.append(part.project(full, local_ends, True))
+                if not self.overlap:
+                    inputs.append(stage(d))
+                halves.append(part.gate_shard(*inputs[i]))
+
+        def gather(d):
+            with torch.cuda.device(d):
+                return torch.cat([self.copy(h, d) for h in halves], dim=2).flatten(1)
+
+        both = [gather(d) for d in self.devices] if self.overlap else None
+        for i, (d,part) in enumerate(zip(self.devices,shards)):
+            with torch.cuda.device(d):
+                full = both[i] if both is not None else gather(d)
+                rows.append(part.project(full, inputs[i][2], True))
         result = torch.cat([self.copy(y, self.devices[0]) for y in rows], dim=1)
         if shards[0].protected:
             shards[0].apply_protected(result,x[order//8].contiguous(),ids,order)
