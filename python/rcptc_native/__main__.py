@@ -1,11 +1,13 @@
 """Independent ROCm text generation smoke CLI."""
 import argparse
+from contextlib import ExitStack
 import json
 import hashlib
 from pathlib import Path
 import time
 import torch
 from tokenizers import Tokenizer
+from .lookahead import add_options, from_options
 from .model import EOS, Qwen4
 from .policy import Profile, select, calibrated
 from .snapshot import Frame, identity
@@ -14,6 +16,11 @@ from .mtp import Draft, advance
 
 
 def main():
+    with ExitStack() as stack:
+        run(stack)
+
+
+def run(stack):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('model')
     p.add_argument('tokenizer', help='Qwen4 tokenizer.json')
@@ -29,7 +36,9 @@ def main():
     p.add_argument('--raw', action='store_true')
     p.add_argument('--profiles', type=Path, help='trusted JSON admission profiles for this checkpoint')
     p.add_argument('--reserve-mib', type=int, default=1024, help='margin per rank for admission')
+    add_options(p, paged=False)
     args = p.parse_args()
+    experiment = from_options(p, args, stack)
     tokenizer = Tokenizer.from_file(args.tokenizer)
     if tokenizer.token_to_id('<|im_start|>')!=248045 or tokenizer.token_to_id('<|im_end|>')!=248046:
         p.error('wrong Qwen4 tokenizer')
@@ -57,7 +66,7 @@ def main():
         budgets = [torch.cuda.mem_get_info(i)[0]-args.reserve_mib*1024**2 for i in range(args.tp)]
         chosen = select(profiles, len(tokens)+args.max_new, budgets)
         args.kv = chosen.kv
-    model = Qwen4(args.model, args.tp, args.kv)
+    model = Qwen4(args.model, args.tp, args.kv, lookahead=experiment)
     fallback = ''
     if args.mtp or (policy and min(policy.cost.values())<policy.cost[0]*(1-policy.margin)):
         try:
@@ -103,6 +112,7 @@ def main():
     end = time.monotonic()
     print(json.dumps(dict(kv=args.kv, tp=args.tp, input_tokens=len(tokens), output=tokenizer.decode(generated),
                           ids=generated, stop='eos' if generated[-1] in EOS else 'length',
+                          **({'lookahead':experiment.summary()} if experiment else {}),
                           uniform=uniform.get(), fallback=fallback, rounds=rounds,
                           load_s=ready-start, ttft_s=first-ready, generation_s=end-first,
                           peak_bytes=[torch.cuda.max_memory_allocated(d) for d in model.devices]),

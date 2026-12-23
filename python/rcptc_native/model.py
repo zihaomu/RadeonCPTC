@@ -63,7 +63,7 @@ def delta(x, w, state, lib):
 
 
 class Qwen4:
-    def __init__(self, path, tp=1, kv='i4r', transport='auto'):
+    def __init__(self, path, tp=1, kv='i4r', transport='auto', *, lookahead=None):
         if tp not in (1, 2) or kv not in ('bf16', 'i4r'):
             raise ValueError('unsupported Qwen4 configuration')
         if not torch.version.hip or torch.cuda.device_count()<tp:
@@ -75,6 +75,7 @@ class Qwen4:
         self.group = ExpertGroup(self.devices, transport)
         self.kv, self.tp = kv, tp
         self.draft = None
+        self.lookahead = lookahead
         self.source = Weights(path)
         dev = self.devices[0]
         self.sign = signs(dev)
@@ -157,6 +158,14 @@ class Qwen4:
     @torch.inference_mode()
     def batch(self, work, trace=None):
         """Share projections and routing across requests, with private temporal states."""
+        forecasts = {}
+        try:
+            return self._batch(work, trace, forecasts)
+        finally:
+            for item in forecasts.values():
+                item.close()
+
+    def _batch(self, work, trace, forecasts):
         sizes = [len(tokens) for _, tokens, _ in work]
         if not sizes or min(sizes)<1 or sum(sizes)>32768:
             raise ValueError('invalid batch size')
@@ -176,11 +185,21 @@ class Qwen4:
             if i==1:
                 h = torch.cat([self.ple(chunk, w, st, tokens)
                                for chunk, st, (_, tokens, _) in zip(h.split(sizes), states, work)])
+            # At the entrance to trunk layer i, before its attention/recurrence.
+            if self.lookahead and i in self.lookahead.sources:
+                for row, (chunk, (prev, _, _)) in enumerate(zip(h.split(sizes), work)):
+                    item = self.lookahead.predict(i, row, chunk, prev, self.layers, read_hc)
+                    if item is not None:
+                        forecasts[item.target, row] = item
             x, gate = read_hc(h, w, 'attn_')
             rows = []
-            for chunk, state, (prev, _, _) in zip(x.split(sizes), states, work):
+            for row, (chunk, state, (prev, _, _)) in enumerate(zip(x.split(sizes), states, work)):
                 if i%4==3:
-                    y = attention(chunk, w, state, prev.get('length', 0), self.sign, self.kv)
+                    key = i, row
+                    item = forecasts.get(key)
+                    y = attention(chunk, w, state, prev.get('length', 0), self.sign, self.kv, item)
+                    if item is not None:
+                        forecasts.pop(key).close()
                 else:
                     y = delta(chunk, w, state, self.source.lib)
                 rows.append(y)

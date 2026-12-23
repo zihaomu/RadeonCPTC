@@ -60,7 +60,7 @@ def gather(cache, ids):
     return out
 
 
-def attention(x, w, state, pos, sign, mode):
+def attention(x, w, state, pos, sign, mode, forecast=None):
     """Append immutable cache blocks. Each query has its own causal block cutoff."""
     m = len(x)
     # A verifier tile includes masked future positions. Keep the greedy
@@ -113,6 +113,8 @@ def attention(x, w, state, pos, sign, mode):
             # absolute group ID, including at the 512-block cutoff.
             top = (score.argsort(dim=1, descending=True, stable=True)[:, :512]
                    if uniform.get() else score.topk(512).indices)
+            if forecast is not None:
+                forecast.observe(top)
             body = (top[:, :, None]*4+torch.arange(4, device=device)).flatten(1)
             tail = visible//4*4+torch.arange(3, device=device)
             indices = torch.cat((body, tail), 1)
@@ -121,7 +123,7 @@ def attention(x, w, state, pos, sign, mode):
             mask[:, :2048] = body//4 < visible//4
             indices = indices.clamp_max(pos+m-1)
         if pager:
-            packed = pager.collect(pages, indices)
+            packed = pager.collect(pages, indices, forecast.staging if forecast else None)
             local = torch.arange(indices.numel(), device=device).view_as(indices)
             selected = gather(packed, local)
         else:
