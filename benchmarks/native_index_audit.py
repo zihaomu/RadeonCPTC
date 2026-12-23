@@ -30,10 +30,61 @@ def capture(m,ids):
     raise RuntimeError('missing QSA')
 
 
+class AttentionProducts(torch.overrides.TorchFunctionMode):
+    """Collect operands before either product can affect the next one."""
+    def __init__(self):
+        super().__init__()
+        self.values = []
+
+    def __torch_function__(self, func, types, args=(), kwargs=None):
+        result = func(*args, **(kwargs or {}))
+        if (func.__name__ in ('matmul', '__matmul__') and len(args)==2 and
+                args[0].ndim==4 and args[0].shape[:3]==(64, 2, 8)):
+            self.values.append((*args, result))
+        return result
+
+
+@torch.inference_mode()
+def head_probe(x, w, state):
+    # Freeze each matmul's input, including the pre-softmax mask's effect on
+    # probabilities. Exercise the last-tile and paired-tile C++ layouts.
+    with AttentionProducts() as products:
+        attn.attention(x[:128], w, dict(state), 2048, attn.signs(x.device), 'i4r')
+    if len(products.values)!=4:
+        raise RuntimeError('expected QK and PV for two adjacent sparse tiles')
+    for i, label in enumerate(('qk', 'pv')):
+        first, second = products.values[i::2]
+        if first[0].shape[-1]!=(2051 if i else 256):
+            raise RuntimeError('unexpected attention width')
+        ref = torch.cat([first[2], second[2]])
+        shards = {k: [] for k in ('split', 'tail', 'paired')}
+        for h in (0, 1):
+            left = torch.cat([t[0][:,h:h+1] for t in (first, second)])
+            right = torch.cat([t[1][:,h:h+1] for t in (first, second)])
+            # Recreate a one-head gather with interleaved K and V planes.
+            buffer = right.new_empty((128, 1, 2051, 2, 256))
+            plane = buffer[:,:,:,i,:]
+            rhs = plane if i else plane.transpose(-1,-2)
+            rhs.copy_(right)
+            a, b = left[:64], rhs[:64]
+            shards['split'].append(a @ b)
+            qa = a.expand(-1,2,-1,-1).contiguous()
+            kb = b.expand(-1,2,-1,-1).contiguous()
+            shards['tail'].append((qa @ kb)[:,:1])
+            qa = left.view(64,2,*left.shape[-2:])
+            kb = rhs.contiguous().view(64,2,*rhs.shape[-2:])
+            shards['paired'].append((qa @ kb).reshape(128,1,8,-1))
+        differences = {k: int((torch.cat(v,1)!=ref[:len(v[0])]).sum()) for k,v in shards.items()}
+        print(json.dumps(dict(product=label, different_bf16=differences)), flush=True)
+        if differences['tail'] or differences['paired']:
+            raise RuntimeError('per-rank GEMM layout changed the product')
+
+
 @torch.inference_mode()
 def probe(x,w,state):
     if x.shape!=(2048,2048) or len(state['tail']):
         raise ValueError('expected second complete 2K block')
+    head_probe(x,w,state)
     pos=torch.arange(2048,4096,device=x.device)
     qk=attn.linear(x,w['qsa_qk']).view(2048,5,128)
     q=attn.rope(attn.norm(qk[:,:4],w['qsa_q_norm']),pos)
