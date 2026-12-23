@@ -41,6 +41,10 @@ def run(args):
         ids = [replay(url, p) for p in PROMPTS]
         again = [replay(url, p) for p in reversed(PROMPTS)][::-1]
         client.save(folder / "quality.json", dict(ids=ids, again=again, stable=ids == again))
+        if args.trial in ("check", "bb2"):
+            from depth_probe import sample
+            probes = [(tokens, *sample(url, text)) for tokens, text in zip(ids, PROMPTS)]
+            client.save(folder / "probes.json", probes)
     print(prep(folder, arm))
 
 

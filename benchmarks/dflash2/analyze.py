@@ -9,6 +9,7 @@ from statistics import median
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from depth_probe import compare as compare_probe
 from mtp_prompts import score, task_for
 from summarize import cases, read
 from run_mtp import audit, SHORT, LONG
@@ -55,12 +56,17 @@ def prep(folder, arm):
 def sample(folder, name, depth):
     meta = read(folder / (name + ".json"))
     stream = (folder / (name + ".sse.jsonl")).read_text().splitlines()
-    r = audit(meta, [json.loads(line) for line in stream])
+    events = [json.loads(line) for line in stream]
+    r = audit(meta, events)
+    arrivals = [ev["ns"] for ev in events if isinstance(ev["event"], dict)
+                and any(c.get("token_ids") for c in ev["event"].get("choices", []))]
+    max_update_gap_ms = max(((b-a)/1e6 for a, b in zip(arrivals, arrivals[1:])), default=0)
     old = read(folder / (name + "-audit.json"))
     require(r["valid"] and r["cap"] == 256 and not r["forced"] and
             name == r["case"] and name.startswith(f"n{r['context']}-") and
             all(old[k] == r[k] for k in ("prompt_sha", "output_sha", *TIMES)) and
             all(math.isfinite(r[k]) and r[k] > 0 for k in TIMES), name)
+    require(math.isclose(r["decode"] * r["decode_s"], r["output"] - 1, rel_tol=1e-6), name)
     positions = r["positions"]
     require(not r["hit_gap"] and len(positions) >= depth and
             r["submitted"] == (positions[0][0] * depth if depth else 0), name)
@@ -68,9 +74,10 @@ def sample(folder, name, depth):
     require(stats["steps_mixed"] == 0 and min(stats["steps_decode"], stats["step_ns_decode"]) > 0, name)
     task = task_for(name.split("-", 1)[1])
     require(task["require"] == read(folder / (name + "-task.json"))["require"], name)
-    keys = ("prompt_sha", "output_sha", "output", "finish", "accepted", "submitted", *TIMES)
+    keys = ("prompt_sha", "output_sha", "output", "finish", "accepted", "submitted", "decode_s", *TIMES)
     return dict(**{k: r[k] for k in keys}, **stats, missing=len(score(r["answer"], task)),
-                required=len(task["require"]), accepted_by_position=[a for _, a in positions])
+                required=len(task["require"]), max_update_gap_ms=max_update_gap_ms,
+                accepted_by_position=[a for _, a in positions])
 
 
 def aggregate(rows):
@@ -82,6 +89,8 @@ def aggregate(rows):
     med = {k: median(r[k] for r in rows) for k in TIMES}
     return dict(n=n, **med, tokens=tokens, steps=steps, tokens_per_step=tokens/steps,
                 step_ms=total("step_ns_decode") / steps / 1e6,
+                elapsed_per_step_ms=1000 * total("decode_s") / steps,
+                pooled_decode=tokens / total("decode_s"),
                 acceptance=total("accepted") / total("submitted") if total("submitted") else None,
                 required_pass=sum(r["missing"] == 0 for r in rows),
                 at_cap=sum(r["finish"] == ["length"] for r in rows),
@@ -104,11 +113,17 @@ def betterbench(folder):
              config["top_p"], config["top_k"]) == (0, 1, 5, 0.7, 0.95, 20), folder)
     categories = j["single_stream"]
     rows = [r for cat in categories.values() for r in cat]
+    require(weights == dict(code=.30, reasoning=.20, prose=.15, json=.15, file_edit=.10, summarization=.10)
+            and j["betterbench_version"] == "26.12.1.1", folder)
     require(len(rows) == 40 and all(len(r) == 5 for r in categories.values()) and
             all(r["ok"] and not r["cached_tokens"] and r["decode_tps"] > 0 for r in rows), folder)
     rates = {k: median(r["decode_tps"] for r in v) for k, v in categories.items()}
     signature = [(r["prompt_id"], r["prompt_tokens"]) for r in rows]
+    gaps = [g for r in rows for g in r["update_gaps_ms"]]
+    samples = {cat: [r["decode_tps"] for r in records] for cat, records in categories.items()}
     return dict(weighted=sum(weights[k]*rates[k] for k in weights), categories=rates,
+                samples=samples, weights=weights, max_update_gap_ms=max(gaps),
+                gaps_over_100ms=sum(g > 100 for g in gaps),
                 n=len(rows), over400=sum(r["decode_tps"] >= 400 for r in rows),
                 min_input=min(r["prompt_tokens"] for r in rows), max_input=max(r["prompt_tokens"] for r in rows),
                 batched_chunks=sum(bool(r["chunk_token_mismatch"]) for r in rows),
@@ -122,7 +137,7 @@ def study(root, partial=False):
         for arm in arms:
             label = arm + "-" + trial
             folder = root / label
-            if not folder.is_dir() and (partial or trial == "control"):
+            if not folder.is_dir() and partial:
                 continue
             if partial and not (folder / "info.json").exists():
                 continue
@@ -149,6 +164,8 @@ def study(root, partial=False):
                 require(len(q["ids"]) == len(q["again"]) == 4, folder)
                 out["stable_probes"] = sum(a == b for a, b in zip(q["ids"], q["again"]))
                 repeats[label] = q["ids"]
+            elif not partial and label not in ("A-1", "C-bb"):
+                raise ValueError(f"missing replays in {label}")
             result["runs"][label] = out
     for x, xs in data.items():
         for y, ys in data.items():
@@ -161,6 +178,23 @@ def study(root, partial=False):
     if "O-check" in repeats:
         for k, seqs in repeats.items():
             result["replays"][k] = sum(a == b for a, b in zip(repeats["O-check"], seqs))
+    oracle = root / "O-check/probes.json"
+    if not partial or oracle.exists():
+        original = read(oracle)
+        require(len(original) == 4, oracle)
+        result["margins"] = {}
+        for arm in ARMS:
+            path = root / f"{arm}-bb2/probes.json"
+            if partial and not path.exists():
+                continue
+            probes = read(path)
+            require(len(probes) == 4, path)
+            observations = []
+            for a, b in zip(original, probes):
+                pair = compare_probe(a, b)
+                observations.append({"first_difference": pair["first_difference"],
+                                     "reference": pair["mtp0"], "candidate": pair["mtp3"]})
+            result["margins"][arm] = observations
     return result
 
 
