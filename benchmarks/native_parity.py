@@ -8,7 +8,7 @@ import torch
 from tokenizers import Tokenizer
 from native_session import prompt
 from rcptc_native.model import Qwen4, EOS
-from rcptc_native.numerics import uniform
+from rcptc_native.numerics import uniform, ordered_qsa
 
 
 def fingerprint(t):
@@ -55,6 +55,7 @@ def main():
     p.add_argument('--transport',choices=('peer','host','auto'),default='auto')
     p.add_argument('--repeat',type=int,default=1)
     p.add_argument('--limit',type=int,default=32)
+    p.add_argument('--ordered-qsa',action='store_true')
     p.add_argument('--overlap',action='store_true')
     p.add_argument('--deterministic',action='store_true',help='request deterministic PyTorch operators')
     p.add_argument('--warm-prefix',type=int,default=0,help='measure this prefix before the full prompt')
@@ -68,6 +69,7 @@ def main():
     if min(args.size,args.limit,args.repeat)<1 or args.size+args.limit>1048576:
         p.error('invalid length or repeat count')
     uniform.set(True)
+    ordered_qsa.set(args.ordered_qsa)
     ids=prompt(Tokenizer.from_file(args.tokenizer),args.size,'code')
     m=Qwen4(args.model,tp=args.tp,transport=args.transport,tp_layout=args.layout)
     m.group.overlap=args.overlap
@@ -75,7 +77,7 @@ def main():
         r=run(m,tokens,args.limit)
         r.update(tp=args.tp,layout=args.layout,transport=m.group.path,size=len(tokens),
                  input=fingerprint(torch.tensor(tokens)),overlap=args.overlap,
-                 deterministic=args.deterministic)
+                 deterministic=args.deterministic,ordered_qsa=args.ordered_qsa)
         print(json.dumps({k:v for k,v in r.items() if k not in ('blocks','logits')}),flush=True)
         with args.output.with_suffix(f'.{label}.json').open('x') as f:
             json.dump(r,f)

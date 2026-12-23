@@ -3,6 +3,7 @@ from contextvars import ContextVar
 import torch.nn.functional as F
 
 uniform = ContextVar('uniform', default=False)
+ordered_qsa = ContextVar('ordered_qsa', default=False)
 
 
 def linear(x, weight):

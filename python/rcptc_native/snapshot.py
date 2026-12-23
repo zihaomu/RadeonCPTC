@@ -9,17 +9,23 @@ import tempfile
 import torch
 from safetensors.torch import load, save
 from .model import EOS
-from .numerics import uniform
+from .numerics import uniform, ordered_qsa
 from .paging import Page
 
 
-def identity(model, tokenizer, tp=1, kv='i4r'):
+def identity(model, tokenizer, tp=1, kv='i4r', *, tp_layout='input'):
+    if tp_layout not in ('input','output') or (tp_layout=='output' and tp!=2):
+        raise ValueError('incompatible TP layout')
     def digest(path):
         with open(path, 'rb') as f:
             return hashlib.file_digest(f, 'sha256').hexdigest()
-    return dict(model=digest(model), tokenizer=digest(tokenizer), tp=tp, kv=kv,
-                path='qwen4-hc-bf16-a8-v1'+('-uniform-v2' if uniform.get() else ''), template='qwen4-no-think-v1',
+    key = dict(model=digest(model), tokenizer=digest(tokenizer), tp=tp, kv=kv,
+                path='qwen4-hc-bf16-a8-v1'+('-uniform-v2' if uniform.get() else '')+
+                     ('-qsa-fma1' if ordered_qsa.get() else ''), template='qwen4-no-think-v1',
                 torch=torch.__version__, hip=torch.version.hip)
+    if tp_layout=='output':
+        key['tp_layout']=tp_layout
+    return key
 
 
 @dataclass(frozen=True)
@@ -138,6 +144,8 @@ class Store:
 
     def save(self, frame):
         frame.validate(self.key['kv'])
+        if frame.state.get('ordered_qsa',False)!=self.key.get('path','').endswith('-qsa-fma1'):
+            raise ValueError('incompatible QSA reduction')
         if frame.state.get('tp_layout','input')!=self.key.get('tp_layout','input'):
             raise ValueError('incompatible snapshot layout')
         def encode(t):
@@ -208,6 +216,8 @@ class Store:
             return tuple(blocks)
         state = {i: {k: field(k, v) for k, v in source[str(i)].items()} for i in range(40)}
         state['length'] = len(data['history'])
+        if self.key.get('path','').endswith('-qsa-fma1'):
+            state['ordered_qsa']=True
         if 'tp_layout' in self.key:
             state['tp_layout']=self.key['tp_layout']
         if 'logits' in source:

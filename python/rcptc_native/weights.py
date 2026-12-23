@@ -30,6 +30,9 @@ def library():
         ('expert4', i, [p]*7+[i]*3+[p])]:
         f = getattr(lib, 'rcptc_'+name)
         f.restype, f.argtypes = result, args
+    if hasattr(lib,'rcptc_qsa_scores'):
+        lib.rcptc_qsa_scores.restype=i
+        lib.rcptc_qsa_scores.argtypes=[p,p,p,i,i,i,p]
     for name in ('rcptc_causal4','rcptc_rotate256'):
         if hasattr(lib,name):
             f = getattr(lib,name)

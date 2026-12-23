@@ -13,10 +13,24 @@ typedef struct rcptc_plan rcptc_plan;
 // IDs outside [0,length) produce zeroes. No scaling or rotation of queries.
 int rcptc_selected_kv(const uint8_t* cache, const int64_t* ids, uint16_t* dst,
                       int length, int count, void* stream);
+// FP32 four-tap causal convolution + SiLU and signed FWHT256.
+int rcptc_causal4(const float* x, const float* w, float* y, int rows, int stride, void* stream);
+int rcptc_rotate256(const float* x, const float* sign, float* y, int groups, int post, void* stream);
+// QSA scores for rows <= 64. Q [rows,4,128] FP32, keys [groups,128] BF16,
+// scores [rows,groups] FP32, with incomplete and future groups masked.
+int rcptc_qsa_scores(const float* q, const uint16_t* keys, float* scores,
+                    int rows, int groups, int pos, void* stream);
 // Qwen4 scan. QK and V are [steps,4096], decay and beta [steps,32].
 // The caller owns the mutable FP32 state [32,128,128] and output [steps,4096].
 int rcptc_gdn(const float* qk, const float* v, const float* decay, const float* beta,
               float* state, float* out, int steps, void* stream);
+
+// TP2 rank-local KV [length,1,260], output [count,2,1,256].
+// TP2 GDN uses 16 value heads, 8 Q/K heads, half the full scan widths.
+int rcptc_selected_head(const uint8_t* cache, const int64_t* ids, uint16_t* dst,
+                        int length, int count, void* stream);
+int rcptc_gdn_half(const float* qk, const float* v, const float* decay, const float* beta,
+                   float* state, float* out, int steps, void* stream);
 
 // Device buffers on the caller's stream. Source BF16 [rows,k] or, with
 // gated=1, [rows,2*k]. Output A8 [rows,k] and FP32 [rows,k/128].

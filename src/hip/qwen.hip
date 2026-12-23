@@ -64,26 +64,27 @@ __device__ inline float sum_wave(float x) {
     for(int s=16;s;s>>=1) x+=__shfl_xor(x,s,32);
     return x;
 }
+template<int Heads>
 __global__ void scan(const float* qk,const float* v,const float* decay,const float* beta,
                      float* state,float* out,int steps) {
     int lane=threadIdx.x%32, row=blockIdx.x*4+threadIdx.x/32, h=row/128;
     float a[4];
     for(int j=0;j<4;++j) a[j]=state[row*128+j*32+lane];
     for(int t=0;t<steps;++t) {
-        auto q=qk+t*4096+(h/2)*128+lane;
+        auto q=qk+t*Heads*128+(h/2)*128+lane;
         float dot=0;
         for(int j=0;j<4;++j) {
-            a[j]*=decay[t*32+h];
-            dot+=a[j]*q[2048+j*32];
+            a[j]*=decay[t*Heads+h];
+            dot+=a[j]*q[Heads*64+j*32];
         }
-        float delta=beta[t*32+h]*(v[t*4096+row]-sum_wave(dot));
+        float delta=beta[t*Heads+h]*(v[t*Heads*128+row]-sum_wave(dot));
         float value=0;
         for(int j=0;j<4;++j) {
-            a[j]+=delta*q[2048+j*32];
+            a[j]+=delta*q[Heads*64+j*32];
             value+=a[j]*q[j*32];
         }
         value=sum_wave(value);
-        if(!lane) out[t*4096+row]=value;
+        if(!lane) out[t*Heads*128+row]=value;
     }
     for(int j=0;j<4;++j) state[row*128+j*32+lane]=a[j];
 }
@@ -103,7 +104,7 @@ extern "C" int rcptc_gdn(const float* qk,const float* v,const float* decay,const
                           float* state,float* out,int steps,void* stream) {
     if(!qk || !v || !decay || !beta || !state || !out || steps<1 || steps>32768)
         return hipErrorInvalidValue;
-    rcptc_device::scan<<<1024,128,0,static_cast<hipStream_t>(stream)>>>
+    rcptc_device::scan<32><<<1024,128,0,static_cast<hipStream_t>(stream)>>>
         (qk,v,decay,beta,state,out,steps);
     return hipGetLastError();
 }
@@ -144,5 +145,14 @@ extern "C" int rcptc_rotate256(const float* x,const float* sign,float* out,int g
     if(!x || !sign || !out || groups<1 || groups>524288 || (post!=0 && post!=1))
         return hipErrorInvalidValue;
     rcptc_device::rotate256<<<groups,256,0,static_cast<hipStream_t>(stream)>>>(x,sign,out,post);
+    return hipGetLastError();
+}
+
+extern "C" int rcptc_gdn_half(const float* qk,const float* v,const float* decay,const float* beta,
+                               float* state,float* out,int steps,void* stream) {
+    if(!qk || !v || !decay || !beta || !state || !out || steps<1 || steps>32768)
+        return hipErrorInvalidValue;
+    rcptc_device::scan<16><<<512,128,0,static_cast<hipStream_t>(stream)>>>
+        (qk,v,decay,beta,state,out,steps);
     return hipGetLastError();
 }

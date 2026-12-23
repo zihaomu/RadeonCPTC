@@ -1,6 +1,6 @@
 """QSA and a rotated 4-bit KV cache. See THIRD_PARTY.md for format provenance."""
 import torch
-from .numerics import linear, uniform
+from .numerics import linear, uniform, ordered_qsa
 from .paging import Page
 from .accelerate import fused, rotate
 from .weights import hadamard, invoke, library
@@ -61,6 +61,17 @@ def gather(cache, ids):
     return out
 
 
+def index_scores(query, keys, pos):
+    if (query.ndim!=3 or query.shape[1:]!=(4,128) or keys.ndim!=2 or
+            keys.shape!=(int(pos+len(query))//4,128) or query.dtype!=torch.float32 or
+            keys.dtype!=torch.bfloat16 or not query.is_cuda):
+        raise ValueError('invalid QSA query, key or cursor')
+    scores=query.new_empty((len(query),len(keys)))
+    invoke(library().rcptc_qsa_scores,[query.contiguous(),keys.contiguous(),scores],
+           len(query),len(keys),pos)
+    return scores
+
+
 def attention(x, w, state, pos, sign, mode, forecast=None):
     """Append immutable cache blocks. Each query has its own causal block cutoff."""
     m = len(x)
@@ -108,12 +119,15 @@ def attention(x, w, state, pos, sign, mode, forecast=None):
             mask = indices < visible
             indices = indices.expand(len(visible), -1)
         else:
-            score = (index_q[sl].float() @ keys[:count].T.float()).relu().sum(1)
-            score.masked_fill_(torch.arange(count, device=device)[None, :] >= visible//4, -torch.inf)
+            if ordered_qsa.get():
+                score=index_scores(index_q[sl],keys[:count],pos+start)
+            else:
+                score = (index_q[sl].float() @ keys[:count].T.float()).relu().sum(1)
+                score.masked_fill_(torch.arange(count, device=device)[None, :] >= visible//4, -torch.inf)
             # The reference control breaks tied block scores by increasing
             # absolute group ID, including at the 512-block cutoff.
             top = (score.argsort(dim=1, descending=True, stable=True)[:, :512]
-                   if uniform.get() else score.topk(512).indices)
+                   if uniform.get() or ordered_qsa.get() else score.topk(512).indices)
             if forecast is not None:
                 forecast.observe(top)
             body = (top[:, :, None]*4+torch.arange(4, device=device)).flatten(1)
