@@ -3,6 +3,7 @@ import torch
 import torch.nn.functional as F
 from .weights import Weights, Experts, invoke
 from .attention import norm, signs, attention
+from .parallel import ExpertGroup
 
 EOS = (248044, 248046)
 HC = ('hc_norm', 'hc_down', 'hc_up')
@@ -55,7 +56,7 @@ def delta(x, w, state, lib):
 
 
 class Qwen4:
-    def __init__(self, path, tp=1, kv='i4r'):
+    def __init__(self, path, tp=1, kv='i4r', transport='auto'):
         if tp not in (1, 2) or kv not in ('bf16', 'i4r'):
             raise ValueError('unsupported Qwen4 configuration')
         if not torch.version.hip or torch.cuda.device_count()<tp:
@@ -64,6 +65,7 @@ class Qwen4:
         for d in self.devices:
             if not torch.cuda.get_device_properties(d).gcnArchName.startswith('gfx1201'):
                 raise RuntimeError(f'{d} requires gfx1201')
+        self.group = ExpertGroup(self.devices, transport)
         self.kv, self.tp = kv, tp
         self.source = Weights(path)
         dev = self.devices[0]
@@ -130,8 +132,7 @@ class Qwen4:
         ends = torch.zeros(256, device=x.device, dtype=torch.int32)
         ends.scatter_add_(0, ids.flatten(), torch.ones_like(order, dtype=torch.int32))
         ends = ends.cumsum(0, dtype=torch.int32)
-        partials = [part(x, ids, order, ends) for part in shards]
-        total = sum(p.to(x.device).float() for p in partials)
+        total = self.group.reduce(x, ids, order, ends, shards)
         routed = total[order.argsort()].view(-1, 8, 2048)
         y = (best.softmax(1)[:, :, None]*routed).sum(1)
         gate, up = (x@w['ffn_gate_up_shexp'].T).chunk(2, -1)
@@ -181,5 +182,5 @@ class Qwen4:
             if logits:
                 last = read_hc(chunk[-1:], self.final, 'output_')
                 result['logits'] = (last@self.lm_head.T).flatten().float()
-        self.sync()
+        self.group.barrier()
         return results
