@@ -109,3 +109,15 @@ def verify(model, frame, proposed):
     return (replace(frame, history=frame.history+tuple(consumed), state=trial,
                     pending=outputs[-1], emitted=frame.emitted+len(outputs),
                     stop='eos' if outputs[-1] in EOS else ''), outputs, len(kept))
+
+
+def advance(model, frame, depth):
+    """Execute one committed round. Return the actual proposed/accepted counts."""
+    if not depth:
+        result = frame.next(model)
+        return result, [result.pending], 0, 0
+    if depth not in (1, 2, 3) or model.draft is None:
+        raise ValueError('missing compatible draft')
+    proposals = model.draft.propose(frame, depth)
+    result, tokens, accepted = verify(model, frame, proposals)
+    return result, tokens, len(proposals), accepted

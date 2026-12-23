@@ -71,3 +71,18 @@ class Policy:
         self.held = self.held+1 if target==self.last else 1
         self.last = target
         return target
+
+
+def calibrated(report, key, context):
+    """Admit measured depths only within the matching short-query experiment."""
+    if report.get('schema')!=1 or report.get('key')!=key:
+        raise ValueError('incompatible calibration identity')
+    if not 0<context<=report['max_context']:
+        raise ValueError('context outside calibration range')
+    policy = Policy(report['baseline_s'], min_samples=3)
+    for row in report['samples']:
+        if row['depth'] not in (1, 3):
+            raise ValueError('unknown calibrated depth')
+        good = row['same'] is True and report['holdout'].get(str(row['depth'])) is True
+        policy.observe(row['depth'], row['seconds'], row['tokens'], good)
+    return policy

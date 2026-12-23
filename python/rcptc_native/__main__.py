@@ -7,7 +7,10 @@ import time
 import torch
 from tokenizers import Tokenizer
 from .model import EOS, Qwen4
-from .policy import Profile, select
+from .policy import Profile, select, calibrated
+from .snapshot import Frame, identity
+from .numerics import uniform
+from .mtp import Draft, advance
 
 
 def main():
@@ -19,6 +22,10 @@ def main():
     p.add_argument('--kv', choices=('i4r', 'bf16'), default='i4r')
     p.add_argument('--max-new', type=int, default=32)
     p.add_argument('--chunk', type=int, default=1024)
+    p.add_argument('--uniform', action='store_true', help='same short-row math as the MTP control')
+    mtp = p.add_mutually_exclusive_group()
+    mtp.add_argument('--mtp', type=int, default=0, choices=(0, 1, 3), help='experimental fixed depth')
+    mtp.add_argument('--calibration', type=Path, help='opt in to short-query MTP with local evidence')
     p.add_argument('--raw', action='store_true')
     p.add_argument('--profiles', type=Path, help='trusted JSON admission profiles for this checkpoint')
     p.add_argument('--reserve-mib', type=int, default=1024, help='margin per rank for admission')
@@ -32,6 +39,14 @@ def main():
     if not 0<len(tokens) or not 0<args.max_new<=1048576-len(tokens) or not 0<args.chunk<=32768:
         p.error('invalid input, generation limit or chunk size')
     start = time.monotonic()
+    speculative = bool(args.mtp or args.calibration)
+    if speculative and (args.tp!=1 or args.kv!='i4r' or args.profiles):
+        p.error('draft controls require TP1 and fixed i4r')
+    uniform.set(args.uniform or speculative)
+    policy = None
+    if args.calibration:
+        policy = calibrated(json.loads(args.calibration.read_text()),
+                            identity(args.model, args.tokenizer), len(tokens)+args.max_new)
     if args.profiles:
         if args.reserve_mib<0:
             p.error('invalid reserve')
@@ -43,22 +58,52 @@ def main():
         chosen = select(profiles, len(tokens)+args.max_new, budgets)
         args.kv = chosen.kv
     model = Qwen4(args.model, args.tp, args.kv)
+    fallback = ''
+    if args.mtp or (policy and min(policy.cost.values())<policy.cost[0]*(1-policy.margin)):
+        try:
+            model.draft = Draft(model)
+        except (torch.OutOfMemoryError, KeyError) as exc:
+            fallback = type(exc).__name__
+    model.sync()
     ready = time.monotonic()
-    state = {}
+    frame = Frame('cli', (), {})
     for pos in range(0, len(tokens), args.chunk):
-        state = model.step(state, tokens[pos:pos+args.chunk], logits=pos+args.chunk>=len(tokens))
-    generated = []
-    for index in range(args.max_new):
-        token = state['logits'].argmax().item()
-        generated.append(token)
-        if index==0:
-            first = time.monotonic()
-        if token in EOS or index+1==args.max_new:
-            break
-        state = model.step(state, [token])
+        frame = frame.append(model, tokens[pos:pos+args.chunk],
+                             logits=pos+args.chunk>=len(tokens))
+    frame = frame.next(model)
+    generated = [frame.pending]
+    first = time.monotonic()
+    rounds = []
+    while not frame.stop and len(generated)<args.max_new:
+        remaining = args.max_new-len(generated)
+        depth = 0
+        if model.draft:
+            if policy:
+                rows = 4 if torch.cuda.mem_get_info()[0]>(512<<20) else 1
+                depth = policy.choose(rows, remaining)
+            else:
+                depth = min(args.mtp, remaining-1)
+        before = time.monotonic()
+        retry = False
+        try:
+            frame, tokens_out, proposed, accepted = advance(model, frame, depth)
+        except torch.OutOfMemoryError:
+            if model.draft is None:
+                raise
+            fallback = 'verifier-memory'
+            model.draft = None
+            retry = True
+        if retry:
+            depth = 0
+            frame, tokens_out, proposed, accepted = advance(model, frame, 0)
+        generated.extend(tokens_out)
+        if speculative:
+            rounds.append(dict(depth=depth, proposed=proposed, accepted=accepted,
+                               committed=len(tokens_out), seconds=time.monotonic()-before))
     end = time.monotonic()
     print(json.dumps(dict(kv=args.kv, tp=args.tp, input_tokens=len(tokens), output=tokenizer.decode(generated),
                           ids=generated, stop='eos' if generated[-1] in EOS else 'length',
+                          uniform=uniform.get(), fallback=fallback, rounds=rounds,
                           load_s=ready-start, ttft_s=first-ready, generation_s=end-first,
                           peak_bytes=[torch.cuda.max_memory_allocated(d) for d in model.devices]),
                      ensure_ascii=False))

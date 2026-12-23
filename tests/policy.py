@@ -2,7 +2,7 @@ from pathlib import Path
 import sys
 import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'python'))
-from rcptc_native.policy import Profile, Policy, select
+from rcptc_native.policy import Profile, Policy, select, calibrated
 
 
 class Checks(unittest.TestCase):
@@ -13,6 +13,19 @@ class Checks(unittest.TestCase):
         self.assertEqual(select(options, 131072, [1<<30, 2000]).kv, 'i4r')
         with self.assertRaises(BufferError):
             select(options, 131072, [4<<30, 1999])
+
+    def test_identity_and_holdout(self):
+        key = {'model': 'm', 'tp': 1}
+        record = dict(schema=1, key=key, max_context=64, baseline_s=0.1,
+                      samples=[dict(depth=1, seconds=.05, tokens=2, same=True)]*3,
+                      holdout={'1': False})
+        with self.assertRaises(ValueError):
+            calibrated(record, dict(key, tp=2), 64)
+        with self.assertRaises(ValueError):
+            calibrated(record, key, 65)
+        self.assertEqual(calibrated(record, key, 64).banned, {1})
+        record['holdout']['1'] = True
+        self.assertIn(1, calibrated(record, key, 64).cost)
 
     def test_step(self):
         p = Policy(.01, 2)
