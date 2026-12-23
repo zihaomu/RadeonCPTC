@@ -1,0 +1,115 @@
+{
+  "fresh": [
+    {
+      "size": 128,
+      "rows": 8,
+      "equal": true,
+      "max_logits": 0.0,
+      "reference_s": 2.828752673929557,
+      "cpp_s": 0.8593253639992326
+    },
+    {
+      "size": 2112,
+      "rows": 8,
+      "equal": true,
+      "max_logits": 0.0,
+      "reference_s": 5.328562378883362,
+      "cpp_s": 4.067930127959698
+    }
+  ],
+  "concurrent_and_repeat": {
+    "http": [
+      {
+        "equal": true,
+        "steps": 6,
+        "stop": "length",
+        "reused": 0
+      },
+      {
+        "equal": true,
+        "steps": 2,
+        "stop": "eos",
+        "reused": 0
+      },
+      {
+        "equal": true,
+        "steps": 6,
+        "stop": "length",
+        "reused": 128
+      }
+    ],
+    "live": 0
+  },
+  "resume": [
+    {
+      "mode": "eager",
+      "context": 131072,
+      "steps": 8,
+      "equal": true,
+      "logits_equal": true,
+      "seconds": 0.8134377729147673,
+      "captured": 0,
+      "replays": 0
+    },
+    {
+      "mode": "cpp",
+      "context": 131072,
+      "steps": 8,
+      "equal": true,
+      "logits_equal": true,
+      "seconds": 0.6076203398406506,
+      "captured": 0,
+      "replays": 0
+    },
+    {
+      "mode": "fused",
+      "context": 131072,
+      "steps": 8,
+      "equal": true,
+      "logits_equal": true,
+      "seconds": 0.7754728610161692,
+      "captured": 0,
+      "replays": 0
+    },
+    {
+      "mode": "capture",
+      "context": 131072,
+      "steps": 8,
+      "equal": true,
+      "logits_equal": true,
+      "seconds": 1.004201445961371,
+      "captured": 35,
+      "replays": 245
+    },
+    {
+      "mode": "graph",
+      "context": 131072,
+      "steps": 8,
+      "equal": true,
+      "logits_equal": true,
+      "seconds": 0.684313832083717,
+      "captured": 35,
+      "replays": 525
+    },
+    {
+      "mode": "eager",
+      "context": 131072,
+      "steps": 8,
+      "equal": true,
+      "logits_equal": true,
+      "seconds": 0.8178073740564287,
+      "captured": 35,
+      "replays": 525
+    }
+  ],
+  "mixed_batch": [
+    {
+      "rows": 15,
+      "max_logits": 0.0
+    },
+    {
+      "rows": 19,
+      "max_logits": 0.0
+    }
+  ]
+}

@@ -26,6 +26,11 @@ def run(stack):
     p.add_argument('tokenizer', help='Qwen4 tokenizer.json')
     p.add_argument('prompt')
     p.add_argument('--tp', type=int, choices=(1, 2), default=1)
+    p.add_argument('--tp-layout',choices=('input','output'),default='input',
+                   help='input or output channel split of the routed TP2 Down projections')
+    p.add_argument('--cpp',action='store_true',help='TP1 C++ ATen greedy generation')
+    p.add_argument('--moe-graphs',action='store_true',help='capture eligible TP1 Decode projections')
+    p.add_argument('--fused',action='store_true',help='HIP convolution and FWHT256')
     p.add_argument('--kv', choices=('i4r', 'bf16'), default='i4r')
     p.add_argument('--max-new', type=int, default=32)
     p.add_argument('--chunk', type=int, default=1024)
@@ -51,7 +56,17 @@ def run(stack):
     speculative = bool(args.mtp or args.calibration)
     if speculative and (args.tp!=1 or args.kv!='i4r' or args.profiles):
         p.error('draft controls require TP1 and fixed i4r')
-    uniform.set(args.uniform or speculative)
+    if args.tp_layout=='output' and (args.tp!=2 or args.profiles):
+        p.error('output split requires TP2 and fixed configuration')
+    if args.moe_graphs and args.tp!=1:
+        p.error('MoE graphs require TP1')
+    if args.cpp and (args.tp!=1 or args.kv!='i4r' or args.profiles or speculative or
+                     args.moe_graphs or args.fused or experiment):
+        p.error('C++ mode uses TP1 i4r and no optional eager controls')
+    if args.fused:
+        from .accelerate import fused
+        stack.callback(fused.reset, fused.set(True))
+    stack.callback(uniform.reset, uniform.set(args.uniform or speculative or args.cpp))
     policy = None
     if args.calibration:
         policy = calibrated(json.loads(args.calibration.read_text()),
@@ -66,7 +81,21 @@ def run(stack):
         budgets = [torch.cuda.mem_get_info(i)[0]-args.reserve_mib*1024**2 for i in range(args.tp)]
         chosen = select(profiles, len(tokens)+args.max_new, budgets)
         args.kv = chosen.kv
-    model = Qwen4(args.model, args.tp, args.kv, lookahead=experiment)
+    model = Qwen4(args.model, args.tp, args.kv, lookahead=experiment, tp_layout=args.tp_layout)
+    if args.cpp:
+        from .executor import Executor
+        runner=Executor(model)
+        ready=time.monotonic()
+        generated,_=runner.generate(tokens,args.max_new,args.chunk)
+        print(json.dumps(dict(kv=args.kv,tp=1,executor='cpp',input_tokens=len(tokens),
+                              output=tokenizer.decode(generated),ids=generated,
+                              stop='eos' if generated[-1] in EOS else 'length',
+                              load_s=ready-start,prefill_and_decode_s=time.monotonic()-ready),
+                         ensure_ascii=False))
+        return
+    if args.moe_graphs:
+        from .accelerate import MoEGraphs
+        model.graphs=MoEGraphs(model)
     fallback = ''
     if args.mtp or (policy and min(policy.cost.values())<policy.cost[0]*(1-policy.margin)):
         try:
@@ -113,6 +142,8 @@ def run(stack):
     print(json.dumps(dict(kv=args.kv, tp=args.tp, input_tokens=len(tokens), output=tokenizer.decode(generated),
                           ids=generated, stop='eos' if generated[-1] in EOS else 'length',
                           **({'lookahead':experiment.summary()} if experiment else {}),
+                          tp_layout=args.tp_layout, fused=args.fused,
+                          graph_replays=model.graphs.replayed if model.graphs else 0,
                           uniform=uniform.get(), fallback=fallback, rounds=rounds,
                           load_s=ready-start, ttft_s=first-ready, generation_s=end-first,
                           peak_bytes=[torch.cuda.max_memory_allocated(d) for d in model.devices]),
