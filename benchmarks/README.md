@@ -116,3 +116,5 @@ python3 benchmarks/verify_recipe.py "$BF16" "$PREFIX/share/radeoncptc/quant/qwen
 ## Qwen4 speculative decoding
 
 [Isolated DFlash2 study](dflash2/README.md) covers the CPTC4 Down checkpoint, MTP3, seven block drafts, deferred adaptive branches and separate communication and HIP controls.
+
+[Same-step binary verification](native_tree/README.md) includes the TP2 selector fusion, cross-depth math controls, and mandatory sibling-isolation checks for the [Qwen4 experiment results](results/20261223-native-tree/README.md).
