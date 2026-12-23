@@ -9,6 +9,7 @@ import tempfile
 import torch
 from safetensors.torch import load, save
 from .model import EOS
+from .numerics import uniform
 
 
 def identity(model, tokenizer, tp=1, kv='i4r'):
@@ -16,7 +17,7 @@ def identity(model, tokenizer, tp=1, kv='i4r'):
         with open(path, 'rb') as f:
             return hashlib.file_digest(f, 'sha256').hexdigest()
     return dict(model=digest(model), tokenizer=digest(tokenizer), tp=tp, kv=kv,
-                path='qwen4-hc-bf16-a8-v1', template='qwen4-no-think-v1',
+                path='qwen4-hc-bf16-a8-v1'+('-uniform' if uniform.get() else ''), template='qwen4-no-think-v1',
                 torch=torch.__version__, hip=torch.version.hip)
 
 
@@ -47,6 +48,8 @@ class Frame:
                        stop='eos' if token in EOS else '')
 
     def validate(self, kv):
+        if any(k in self.state for k in ('draft', 'carry', 'verify')):
+            raise ValueError('MTP snapshots require a draft-aware schema')
         n = len(self.history)
         if not self.scope or n!=self.state['length'] or not 0<n<=1048576:
             raise ValueError('incompatible cursor')

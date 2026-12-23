@@ -1,6 +1,7 @@
 """QSA and a rotated 4-bit KV cache. See THIRD_PARTY.md for format provenance."""
 import torch
-from .weights import hadamard
+from .numerics import linear, uniform
+from .weights import hadamard, invoke, library
 
 SIGNS = (0xa80e5d37, 0xa09eeca0, 0x74da0220, 0x1e739660,
          0x63a4ec35, 0x42061f18, 0x392919a2, 0xb850ed2e)
@@ -49,17 +50,30 @@ def unpack(data):
     return (((q ^ 8).float()-7.5)*scale[..., None]).transpose(1, 2)
 
 
+def gather(cache, ids):
+    if (cache.dtype!=torch.uint8 or cache.shape[1:]!=(2, 260) or
+            ids.ndim!=2 or ids.dtype!=torch.long or not ids.numel()):
+        raise ValueError('invalid i4r cache or query')
+    out = torch.empty((*ids.shape, 2, 2, 256), dtype=torch.bfloat16, device=ids.device)
+    invoke(library().rcptc_selected_kv, [cache, ids.contiguous(), out], len(cache), ids.numel())
+    return out
+
+
 def attention(x, w, state, pos, sign, mode):
     """Append immutable cache blocks. Each query has its own causal block cutoff."""
     m = len(x)
+    # A verifier tile includes masked future positions. Keep the greedy
+    # attention lengths and reduction order in the strict short-row control.
+    if uniform.get() and 1<m<=4:
+        return torch.cat([attention(x[i:i+1], w, state, pos+i, sign, mode) for i in range(m)])
     device = x.device
     p = torch.arange(pos, pos+m, device=device)
-    q, gate = (x@w['attn_qg'].T).view(m, 16, 512).chunk(2, -1)
+    q, gate = (linear(x, w['attn_qg'])).view(m, 16, 512).chunk(2, -1)
     q = rope(norm(q, w['attn_q_norm']), p)
-    k = rope(norm((x@w['attn_k'].T).view(m, 2, 256), w['attn_k_norm']), p)
-    v = (x@w['attn_v'].T).view(m, 2, 256)
+    k = rope(norm((linear(x, w['attn_k'])).view(m, 2, 256), w['attn_k_norm']), p)
+    v = (linear(x, w['attn_v'])).view(m, 2, 256)
     kv = torch.stack((k, v), 1).bfloat16()
-    qk = (x@w['qsa_qk'].T).view(m, 5, 128)
+    qk = (linear(x, w['qsa_qk'])).view(m, 5, 128)
     index_q = rope(norm(qk[:, :4], w['qsa_q_norm']), p)
     old = state.get('tail', qk[:0, 4])
     raw = torch.cat((old, qk[:, 4]))
@@ -78,8 +92,6 @@ def attention(x, w, state, pos, sign, mode):
     all_kv = torch.cat(state['kv'])
     if len(all_kv) != pos+m:
         raise RuntimeError('KV cursor mismatch')
-    if mode == 'i4r':
-        all_kv = unpack(all_kv).bfloat16()
     keys = torch.cat(blocks) if blocks else None
     outputs = []
     # Avoid materializing the entire sequence x context attention mask.
@@ -102,7 +114,8 @@ def attention(x, w, state, pos, sign, mode):
             # Some rows in a tile can have fewer than 512 complete groups.
             mask[:, :2048] = body//4 < visible//4
             indices = indices.clamp_max(len(all_kv)-1)
-        k, v = all_kv[indices].unbind(2)
+        selected = gather(all_kv, indices) if mode=='i4r' else all_kv[indices]
+        k, v = selected.unbind(2)
         query = q[sl].reshape(-1, 2, 8, 256).bfloat16()
         score = (query@k.transpose(1, 2).transpose(2, 3)).float()/16
         prob = score.masked_fill(~mask[:, None, None, :], -torch.inf).softmax(-1)
@@ -110,4 +123,4 @@ def attention(x, w, state, pos, sign, mode):
     o = torch.cat(outputs).float()
     if mode == 'i4r':
         o = (hadamard(o, 256).view(-1, 16, 256)*sign/16).reshape(m, 4096)
-    return (o*gate.reshape(m, -1).float().sigmoid()).bfloat16()@w['attn_output'].T
+    return linear((o*gate.reshape(m, -1).float().sigmoid()).bfloat16(), w['attn_output'])

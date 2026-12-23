@@ -63,6 +63,7 @@ void Rad::parse() {
                 "bad RAD plane index");
         require(pos>=prev && pos<=bytes_ && len<=bytes_-pos,"overlapping RAD tensors");
         auto descriptor=data_+h(16)+568*enc;
+        require(read<uint32_t>(descriptor+48)==np,"descriptor plane count mismatch");
         Record r{field(descriptor,24),field(descriptor+24,24),{},{}};
         for(unsigned j=0;j<nd;++j) {
             auto dim=read(e+32+8*j);

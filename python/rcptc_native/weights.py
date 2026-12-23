@@ -1,8 +1,9 @@
 """Bounded RAD v2 views and gfx1201 weight dispatch for Qwen4-35B-A3B."""
 import ctypes as ct
-
 import os
+from functools import lru_cache
 import torch
+from .numerics import linear
 import torch.nn.functional as F
 
 
@@ -13,16 +14,18 @@ class Plane(ct.Structure):
         # Borrow read-only storage. These views must never be written to.
         dtype = {1: torch.float, 2: torch.half, 3: torch.bfloat16, 4: torch.float8_e4m3fn,
                  8: torch.int8, 12: torch.int64, 13: torch.uint32, 19: torch.uint8,
-                 26: torch.uint8}[self.kind]
+                 24: torch.uint8, 26: torch.uint8}[self.kind]
         return torch.frombuffer((ct.c_ubyte * self.size).from_address(self.address), dtype=dtype)
 
 
+@lru_cache(maxsize=1)
 def library():
     lib = ct.CDLL(os.getenv('RCPTC_HIP_LIB', 'librcptc_hip.so'))
     p, i = ct.c_void_p, ct.c_int
     for name, result, args in [
         ('rad_open', p, [ct.c_char_p]), ('rad_close', None, [p]),
         ('rad_view', i, [p, ct.c_char_p]+[p]*4), ('book', i, [p]),
+        ('selected_kv', i, [p]*3+[i, i, p]),
         ('gdn', i, [p]*6+[i, p]), ('transform', i, [p]*3+[i]*3+[p]),
         ('expert4', i, [p]*7+[i]*3+[p])]:
         f = getattr(lib, 'rcptc_'+name)
@@ -81,16 +84,28 @@ class Weights:
             scales = s.to(device).float().reshape(n, -1, 1)
             w = x.to(device).float().view(n, scales.shape[1], -1)
             w = (w*scales).view(n, k)
-        elif codec == b'trellis' and len(parts)==5 and parts[0].numel()*8 == n*k*5:
-            # The 5-bit trunk uses 256-row circular streams and a full LUT.
-            codes, gain, table, _, col = (x.to(device) for x in parts)
+        elif codec==b'affine' and len(parts)==4 and parts[0].numel()*2==n*k:
+            codes, gain, outer, book = (part.to(device) for part in parts)
+            q = torch.stack((codes & 15, codes >> 4), -1)
+            scale = (gain.float()*outer).bfloat16().float().reshape(-1, 1)
+            w = (book[q.long()].reshape(-1, 64)*scale).reshape(n, k)
+        elif codec==b'trellis' and len(parts) in (4, 5):
+            codes, gain, table, *_ = (x.to(device) for x in parts)
+            bits = codes.numel()*8//(n*k)
+            if bits not in (3, 4, 5) or codes.numel()*8!=n*k*bits or table.numel()!=65536:
+                raise ValueError(f'unsupported trellis {name}')
+            span = 128 if name=='blk.40.ffn_gate_up_shexp.weight' else 256
             data = F.pad(codes.view(n, -1).int(), (0, 1))
-            bit = torch.arange(k, device=device)*5
-            q = ((data[:, bit//8] | data[:, bit//8+1] << 8) >> (bit%8)) & 31
-            q = q.view(-1, 256, k)
-            state = sum(q.roll(j, 1) << (5*j) for j in range(4)) & 65535
-            w = table[state.long()].float().reshape(n, k)*gain[:, None]
-            w = (w.view(n, -1, 128)*col[:, None]).view(n, k)
+            bit = torch.arange(k, device=device)*bits
+            q = ((data[:, bit//8] | data[:, bit//8+1] << 8) >> (bit%8)) & ((1<<bits)-1)
+            q = q.view(-1, span, k)
+            state = sum(q.roll(j, 1) << (bits*j) for j in range((15+bits)//bits)) & 65535
+            w = table[state.long()].float().reshape(n, k)
+            if len(parts)==5:
+                w = w*gain[:, None]
+                w = (w.view(n, -1, 128)*parts[4].to(device)[:, None]).view(n, k)
+            else:
+                w = (w.view(-1, 128)*gain.float()[:, None]).view(n, k)
         else:
             raise ValueError(f'unsupported {name} shape={shape} codec={codec}')
         if basis == b'fwht128':
@@ -127,6 +142,11 @@ class Experts:
                 if basis != b'fwht128' or scheme != (b'cptc16q5' if down else b'trellis'):
                     raise ValueError(f'unsupported {name}')
                 bits, row, table, tag, col = p
+                if (bits.dtype!=torch.uint8 or row.dtype!=torch.float32 or
+                        col.dtype!=torch.float32 or table.dtype!=torch.int8 or
+                        len(row)!=shape[0] or len(col)!=shape[1]//128 or
+                        len(bits)*2!=shape[0]*shape[1]):
+                    raise ValueError(f'bad expert planes {name}')
                 if down:
                     if (tag.tolist() != [0x43505443, 0x9282a981] or
                             not torch.equal(table, model.levels)):
@@ -168,6 +188,6 @@ class Experts:
             sorted_ids = ids.to(self.device).flatten()[order]
             for e, (gu_w, down_w) in self.protected.items():
                 mask = sorted_ids == e
-                gate, up = F.linear(source[mask], gu_w).chunk(2, -1)
-                y[mask] = F.linear(F.silu(gate)*up, down_w)
+                gate, up = linear(source[mask], gu_w).chunk(2, -1)
+                y[mask] = linear(F.silu(gate)*up, down_w)
         return y

@@ -13,7 +13,7 @@ jobs:
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRCPTC_OPENMP=${{ matrix.openmp }}
       - run: cmake --build build --parallel 2
       - run: ctest --test-dir build --output-on-failure
-      - run: python3 -m py_compile runtime/radeoncptc runtime/*.py benchmarks/*.py tests/*.py
+      - run: python3 -m py_compile python/rcptc_native/*.py runtime/radeoncptc runtime/*.py benchmarks/*.py tests/*.py
       - run: bash -n runtime/build.sh && bash -n runtime/install.sh && bash -n runtime/package.sh
       - name: Report hardware coverage
         run: echo 'Portable tests only. ROCm, TP1, TP2 and model qualification were not run on this worker.' >> "$GITHUB_STEP_SUMMARY"

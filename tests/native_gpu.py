@@ -2,7 +2,7 @@
 import os
 import torch
 from rcptc_native.weights import Experts, Weights, invoke
-from rcptc_native.attention import pack, unpack, signs, hadamard
+from rcptc_native.attention import pack, unpack, signs, hadamard, gather
 
 
 def test_scan(lib):
@@ -54,6 +54,8 @@ def test_kv():
     a = pack(x, sign)
     assert a.shape==(13, 2, 260)
     assert torch.equal(a, torch.cat([pack(x[:3], sign), pack(x[3:], sign)]))
+    ids = torch.tensor([[2, 4, 6], [12, 1, 1]], device=x.device)
+    assert torch.equal(gather(a, ids), unpack(a).bfloat16()[ids])
     y = hadamard(unpack(a), 256)*sign/16
     assert torch.linalg.vector_norm(x-y) < .15*torch.linalg.vector_norm(x)
 

@@ -1,5 +1,6 @@
 """Qwen4-35B-A3B text trunk. Experimental eager ROCm executor."""
 import torch
+from .numerics import linear, uniform
 import torch.nn.functional as F
 from .weights import Weights, Experts, invoke
 from .attention import norm, signs, attention
@@ -15,13 +16,19 @@ PLE = ('ple_conv', 'ple_key', 'ple_value', 'ple_norm_key', 'ple_norm_query', 'pl
 
 
 def read_hc(h, w, prefix):
+    # Preserve the row-wise reduction used by greedy decode in short MTP blocks.
+    if uniform.get() and 1<len(h)<=4:
+        parts = [read_hc(row, w, prefix) for row in h.split(1)]
+        if prefix=='output_':
+            return torch.cat(parts)
+        return tuple(torch.cat(group) for group in zip(*parts))
     z = norm(h, w[prefix+'hc_norm'].view(4, 2048))
     flat = z.flatten(1).bfloat16()
-    mix = F.silu((flat@w[prefix+'hc_down'].T)/4)@w[prefix+'hc_up'].T
+    mix = linear(F.silu(linear(flat, w[prefix+'hc_down'])/4), w[prefix+'hc_up'])
     x = (mix.view_as(z).float().sigmoid()*z).mean(1).bfloat16()
     if prefix == 'output_':
         return x
-    inject = 2*((flat@w[prefix+'hc_inject'].T).float()/4).sigmoid()
+    inject = 2*((linear(flat, w[prefix+'hc_inject'])).float()/4).sigmoid()
     return x, inject[:, :, None]
 
 
@@ -35,8 +42,8 @@ def convolution(x, w, state, name, stride):
 
 
 def delta(x, w, state, lib):
-    z = x@w['ssm_inz'].T
-    a, b = (x@w['ssm_ab'].T).float().chunk(2, -1)
+    z = linear(x, w['ssm_inz'])
+    a, b = (linear(x, w['ssm_ab'])).float().chunk(2, -1)
     conv = convolution(z[:, :8192], w['ssm_conv1d'], state, 'conv', 1)
     q, k, v = conv.split([2048, 2048, 4096], -1)
     def unit(t):
@@ -52,7 +59,7 @@ def delta(x, w, state, lib):
     state['gdn'] = current
     o = o.view(-1, 32, 128)
     o = o*torch.rsqrt(o.square().mean(-1, keepdim=True)+1.e-6)*w['ssm_norm']
-    return (o.flatten(1)*z[:, 8192:].float().sigmoid()).bfloat16()@w['ssm_out'].T
+    return linear((o.flatten(1)*z[:, 8192:].float().sigmoid()).bfloat16(), w['ssm_out'])
 
 
 class Qwen4:
@@ -67,6 +74,7 @@ class Qwen4:
                 raise RuntimeError(f'{d} requires gfx1201')
         self.group = ExpertGroup(self.devices, transport)
         self.kv, self.tp = kv, tp
+        self.draft = None
         self.source = Weights(path)
         dev = self.devices[0]
         self.sign = signs(dev)
@@ -115,18 +123,22 @@ class Qwen4:
                 addresses.append(mixed[:, None]%self.vocab[sl]+self.offset[sl])
         rows = self.table[torch.cat(addresses, 1)]
         z = (rows.view(torch.float8_e4m3fn).float()*self.ple_scale).reshape(-1, 2048).bfloat16().to(h.device)
-        k = norm((z@w['ple_key'].T).view_as(h), w['ple_norm_key'].view(4, -1))
+        k = norm((linear(z, w['ple_key'])).view_as(h), w['ple_norm_key'].view(4, -1))
         q = norm(h, w['ple_norm_query'].view(4, -1))
         score = (k*q).sum(2, keepdim=True)*(2048**-0.5)
         gate = (score.sign()*score.abs().clamp_min(1.e-6).sqrt()).sigmoid()
-        value = gate*(z@w['ple_value'].T)[:, None, :]
+        value = gate*(linear(z, w['ple_value']))[:, None, :]
         gvn = norm(value, w['ple_norm_conv'].view(4, -1)).flatten(1)
         conv = convolution(gvn, w['ple_conv'], state, 'ple', 3)
         return (h+value+conv.view_as(h)).bfloat16()
 
     def moe(self, x, w, shards):
-        logits = (x@w['ffn_gate_inp'].T).float()
-        best, ids = logits.topk(8, dim=1)
+        logits = (linear(x, w['ffn_gate_inp'])).float()
+        if uniform.get():
+            ids = logits.argsort(dim=1, descending=True, stable=True)[:, :8].contiguous()
+            best = logits.gather(1, ids)
+        else:
+            best, ids = logits.topk(8, dim=1)
         order = ids.flatten().argsort(stable=True)
         # Fixed histogram size avoids synchronizing on a dynamic bincount length.
         ends = torch.zeros(256, device=x.device, dtype=torch.int32)
@@ -135,9 +147,9 @@ class Qwen4:
         total = self.group.reduce(x, ids, order, ends, shards)
         routed = total[order.argsort()].view(-1, 8, 2048)
         y = (best.softmax(1)[:, :, None]*routed).sum(1)
-        gate, up = (x@w['ffn_gate_up_shexp'].T).chunk(2, -1)
-        shared = (F.silu(gate)*up)@w['ffn_down_shexp'].T
-        return y+shared*(x@w['ffn_gate_shexp'].T).float().sigmoid()
+        gate, up = (linear(x, w['ffn_gate_up_shexp'])).chunk(2, -1)
+        shared = linear(F.silu(gate)*up, w['ffn_down_shexp'])
+        return y+shared*(linear(x, w['ffn_gate_shexp'])).float().sigmoid()
 
     def step(self, previous, tokens, *, logits=True, trace=None):
         return self.batch([(previous, tokens, logits)], trace)[0]
@@ -178,9 +190,14 @@ class Qwen4:
             h = (h+gate*y[:, None, :]).bfloat16()
             if trace:
                 trace(i, h, y)
-        for (_, _, logits), result, chunk in zip(work, results, h.split(sizes)):
+        for (previous, tokens, logits), result, chunk in zip(work, results, h.split(sizes)):
+            if self.draft is not None:
+                self.draft.advance(previous, tokens, chunk, result)
             if logits:
-                last = read_hc(chunk[-1:], self.final, 'output_')
-                result['logits'] = (last@self.lm_head.T).flatten().float()
+                selected = chunk if logits=='all' else chunk[-1:]
+                values = linear(read_hc(selected, self.final, 'output_'), self.lm_head).float()
+                result['logits'] = values[-1].clone()
+                if logits=='all':
+                    result['verify'] = values.argmax(-1).tolist()
         self.group.barrier()
         return results
