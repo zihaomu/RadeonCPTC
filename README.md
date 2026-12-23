@@ -1,6 +1,6 @@
 # RadeonCPTC
 
-[中文快速开始](README.zh-CN.md) · [Install and serve](docs/runtime.md) · [Benchmarks](benchmarks/results/20261223-tp1/README.md) · [Roadmap](ROADMAP.md) · [Milestones](CHANGELOG.md)
+[中文快速开始](README.zh-CN.md) · [Install and serve](docs/runtime.md) · [Benchmarks](benchmarks/results/20261223-tp1/README.md) · [Runtime proposal (中文)](docs/native-runtime.md) · [Roadmap](ROADMAP.md) · [Milestones](CHANGELOG.md)
 
 **1.0.0-dev** runs Qwen4-35B-A3B on one or two Radeon AI PRO R9700s (gfx1201). The package links the pinned Apache-2.0 Radiance core with native CPTC4 kernels, built-in model and quantization support, and an HTTP service. It needs the system ROCm stack and model files at runtime. See [provenance](THIRD_PARTY.md).
 

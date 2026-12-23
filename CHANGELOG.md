@@ -1,5 +1,9 @@
 # Milestones
 
+## Independent runtime proposal · 2026-12-23
+
+The [design](docs/native-runtime.md) and [roadmap](ROADMAP.md#独立引擎实施顺序) describe a standalone HIP kernel library, a C++ model runner, FreeToken-style scheduling and session recovery across VRAM, host memory and NVMe. Checkpoints and quantization recipes remain experimental. This milestone covers documentation only. Published timings still describe the integrated development build.
+
 ## Fresh BF16 conversion and recovery · 1.0.0-dev
 
 The [new checkpoint report](benchmarks/results/20261222-full/README.md) covers a complete 39.19 GiB encode and identical single-card recovery of 600 missing tensors, 2,880 scheduled requests, four paired near-1M prompts, and separate probability probes at two MTP depths. All nine median ratios reach parity. A separate Top-1 check on 32,768 new positions passed after the first inconclusive interval. Decode uncertainty and cross-depth behavior keep the release open.

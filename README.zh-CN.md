@@ -1,6 +1,6 @@
 # RadeonCPTC
 
-[安装与快速开始](docs/runtime.md) · [测试详情](benchmarks/results/20261223-tp1/README.md) · [开发路线图](ROADMAP.md) · [开发记录](CHANGELOG.md)
+[安装与快速开始](docs/runtime.md) · [测试详情](benchmarks/results/20261223-tp1/README.md) · [独立引擎设计](docs/native-runtime.md) · [开发路线图](ROADMAP.md) · [开发记录](CHANGELOG.md)
 
 **1.0.0-dev 开发版**面向 AMD Radeon AI PRO R9700（gfx1201），可运行 Qwen4-35B-A3B 的单卡、双卡推理和 HTTP 服务。支持正式 IQR-V4 和校准后的 CPTC Down 整模。CPU [编解码器](docs/format.md)支持 2、3、4 bit，HIP 计算路径使用 CPTC4 权重和 A8 激活。
 

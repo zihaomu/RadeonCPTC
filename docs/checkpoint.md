@@ -1,6 +1,8 @@
-# Qwen4 checkpoint contract
+# Qwen4 experimental checkpoints
 
-Version 1 of the product keeps the RAD v2 container. Existing IQR-V4 and the CPTC16Q5 Down variant can be compared without changing the tokenizer, metadata or draft block. The single-tensor RCPTC v1 files remain useful for kernel development.
+The 1.0.0-dev package reads and writes RAD v2. Existing IQR-V4 and the CPTC16Q5 Down variant can be compared without changing the tokenizer, metadata or draft block. RCPTC v1 describes a single tensor for kernel development.
+
+**Model weights remain experimental.** The [independent runtime proposal](native-runtime.md) leaves the checkpoint, recipe, codebook, protected experts and future container open. A digest identifies the input to one experiment. Changing weights requires fresh quality measurements and invalidates reuse of prior KV snapshots unless compatibility is verified.
 
 * The source inventory checks the sharded Safetensors index, tensor extents and 40 pairs of BF16 expert banks. The expected Down bank is 256 × 2048 × 512. Gate/Up is 256 × 1024 × 2048.
 * Offline calibration uses a local Qwen4 BF16 checkpoint with a compatible tokenizer under `tokenizer-compat/` and a Parquet corpus with a chat messages column. Keep evaluation data separate. The input ID file, reference logits and `bf16-grams/complete.json` identify the calibration run. The converter checks the 82 pooled RADGRAM2 matrices. Per-expert Down statistics are optional.
