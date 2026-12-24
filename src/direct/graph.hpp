@@ -11,6 +11,7 @@ struct Dispatch {
     const void *request,*reply;
     void* destination;
     size_t send_bytes,receive_bytes;
+    bool captured=false;
 };
 
 class DeviceGraph {

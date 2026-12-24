@@ -22,7 +22,20 @@ struct Fence {
 // Both projections retain the complete K axis. Each rank owns half the N
 // rows of every routed bank. The rank-1 stream owns both peer copies. The
 // primary cannot rewind the shared packet before it has waited on done.
+// Execute both copies on the worker stream inside the captured graph.
+// Packet bases are arena-aligned. A trailing candidate can be only 8 bytes.
+__global__ void copy_packet(uint2* dst,const uint2* src,size_t bytes) {
+    size_t i=blockIdx.x*blockDim.x+threadIdx.x;
+    if(i<bytes/8) dst[i]=src[i];
+    if(i<bytes%8) reinterpret_cast<U*>(dst)[bytes/8*8+i]=reinterpret_cast<const U*>(src)[bytes/8*8+i];
+}
+inline void capture_copy(hipStream_t s,void* dst,const void* src,size_t bytes) {
+    if(bytes) copy_packet<<<(bytes+2047)/2048,256,0,s>>>(static_cast<uint2*>(dst),static_cast<const uint2*>(src),bytes);
+}
+
 struct Peer {
+    bool graph_copies=enabled("RCPTC_GRAPH_COPY");
+    bool verify_tiles=enabled("RCPTC_TP_WMMA");
     struct Worker {
         Stream stream;
         Fence done;
@@ -47,11 +60,15 @@ struct Peer {
     // primary can run its local shard and shared branch before the join.
     template<class F> void issue(hipStream_t s,Dispatch packet,F project) {
         if(recording) {
+            packet.captured=graph_copies;
             recording->issue(packet,[&](DeviceGraph& remote) {
                 OnPeer guard;
                 Capture capture;
                 capture.begin(worker->stream.s);
+                if(packet.captured) capture_copy(worker->stream.s,worker->packet.ptr,packet.request,packet.send_bytes);
                 project(worker->stream.s);
+                if(packet.captured) capture_copy(worker->stream.s,packet.destination,packet.reply,packet.receive_bytes);
+                check(hipGetLastError());
                 capture.finish(remote);
             });
             return;
@@ -60,9 +77,9 @@ struct Peer {
         OnPeer guard;
         auto remote=worker->stream.s;
         ready.wait(remote);
-        check(hipMemcpyPeerAsync(worker->packet.ptr,1,packet.request,0,packet.send_bytes,remote));
+        if(!packet.captured) check(hipMemcpyPeerAsync(worker->packet.ptr,1,packet.request,0,packet.send_bytes,remote));
         project(remote);
-        check(hipMemcpyPeerAsync(packet.destination,0,packet.reply,1,packet.receive_bytes,remote));
+        if(!packet.captured) check(hipMemcpyPeerAsync(packet.destination,0,packet.reply,1,packet.receive_bytes,remote));
         worker->done.record(remote);
         ++calls;
         bytes+=packet.send_bytes+packet.receive_bytes;
@@ -84,6 +101,11 @@ struct Peer {
             require(supported,"TP2 requires bidirectional HIP peer access");
         }
         OnPeer device;
+        if(graph_copies) {
+            auto status=hipDeviceEnablePeerAccess(0,0);
+            if(status==hipErrorPeerAccessAlreadyEnabled) (void)hipGetLastError();
+            else check(status);
+        }
         worker=std::make_unique<Worker>(rows);
     }
     ~Peer() {
