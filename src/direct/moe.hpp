@@ -109,18 +109,9 @@ inline void quantized(hipStream_t s,Expert bank,const int* ends,int rows,int n,i
                       const I* quant,const float* scales,B* y) {
     check(rcptc_expert4(ends,bank.codes,bank.scales,bank.book,quant,scales,y,n,k,rows,s));
 }
-template<int N,int K,bool Broadcast=false,bool Owned=false>
-__global__ void cached_mv(Expert bank,const int* ids,const int* inverse,
-                          const I* x,const float* xs,B* y,int pitch,int rank=0) {
-    int r=inverse[blockIdx.y], expert=ids[blockIdx.y];
-    if constexpr(Owned) {
-        if(expert/128!=rank) return;
-        expert%=128;
-    }
-    int lane=threadIdx.x%16,col=blockIdx.x*8+threadIdx.x/16;
-    // Gate and Up see one common input for all eight routes. Down sees
-    // eight distinct activations in expert-sorted order.
-    int input=Broadcast?int(blockIdx.y)/8:r;
+template<int N,int K>
+__device__ inline B cached_value(Expert bank,const I* x,const float* xs,int expert,int input,int col) {
+    int lane=threadIdx.x%16;
     auto w=reinterpret_cast<const rcptc_device::i2v*>(bank.cache+(expert*N+col)*K);
     auto a=reinterpret_cast<const rcptc_device::i2v*>(x+input*K);
     auto scale=bank.scales+expert*(N+K/128);
@@ -134,7 +125,64 @@ __global__ void cached_mv(Expert bank,const int* ids,const int* inverse,
         for(int d=8;d;d/=2) v+=__shfl_xor(v,d,16);
         acc+=v*(xs[input*(K/128)+g]*scale[N+g]);
     }
-    if(!lane) y[r*pitch+col]=b(acc*scale[col]);
+    return b(acc*scale[col]);
+}
+
+// One CTA forms one 128-value Down input. First five Hadamard stages
+// are wave local. Preserve the checkpoint's unnormalised sign convention.
+__device__ inline void gated_group(float gate,float up,I* x,float* scales,int group) {
+    int t=threadIdx.x;
+    float a=gate/(1.f+expf(-gate))*up;
+    for(int h=1;h<32;h*=2) a=__shfl_xor(a,h,32)+((t&h)?-a:a);
+    __shared__ float data[128];
+    for(int h=32;h<128;h*=2) {
+        if(t<128) data[t]=a;
+        __syncthreads();
+        if(t<128) a=data[t^h]+((t&h)?-a:a);
+        __syncthreads();
+    }
+    float scale=reduce<true>(t<128?fabsf(a):0.f)/127.f;
+    if(!t) scales[group]=scale;
+    if(t<128) x[group*128+t]=scale>0?I(fminf(127.f,fmaxf(-127.f,nearbyintf(a/scale)))):0;
+}
+
+// With N sharding, consume the incoming Up values without interleaving
+// them into a full intermediate Gate/Up matrix first.
+__global__ void join_gate(const B* gu,const B* other,I* x,float* scales) {
+    int c=blockIdx.x*128+threadIdx.x;
+    gated_group(f(gu[(c/512)*1024+c%512]),f(other[c]),x,scales,blockIdx.x);
+}
+
+// With expert ownership, no remote values are needed. The BF16 Gate/Up
+// results never leave LDS. A second dispatch computes all local Down rows.
+__global__ void owned_gate(Expert bank,const int* ids,const int* inverse,const I* input,
+                           const float* gains,I* x,float* scales,int rank) {
+    int index=blockIdx.y,expert=ids[index],t=threadIdx.x;
+    if(expert/128!=rank) return;
+    __shared__ B pair[256];
+    for(int j=t/16;j<256;j+=16) {
+        int col=(j/128)*512+blockIdx.x*128+j%128;
+        B value=cached_value<1024,2048>(bank,input,gains,expert%128,index/8,col);
+        if(t%16==0) pair[j]=value;
+    }
+    __syncthreads();
+    gated_group(f(pair[t%128]),f(pair[t%128+128]),x,scales,inverse[index]*4+blockIdx.x);
+}
+
+template<int N,int K,bool Broadcast=false,bool Owned=false>
+__global__ void cached_mv(Expert bank,const int* ids,const int* inverse,
+                          const I* x,const float* xs,B* y,int pitch,int rank=0) {
+    int r=inverse[blockIdx.y], expert=ids[blockIdx.y];
+    if constexpr(Owned) {
+        if(expert/128!=rank) return;
+        expert%=128;
+    }
+    int lane=threadIdx.x%16,col=blockIdx.x*8+threadIdx.x/16;
+    // Gate and Up see one common input for all eight routes. Down sees
+    // eight distinct activations in expert-sorted order.
+    int input=Broadcast?int(blockIdx.y)/8:r;
+    B value=cached_value<N,K>(bank,x,xs,expert,input,col);
+    if(!lane) y[r*pitch+col]=value;
 }
 
 template<int N>
@@ -207,19 +255,23 @@ struct Protected {
 inline void owner_pipeline(hipStream_t s,Arena& scratch,int rank,Expert gu,Expert down,
                            int rows,const int* ids,const int* inverse,const int* ends,
                            const Tile* tiles,const int* tokens,const I* input,
-                           const float* scales,B* output) {
+                           const float* scales,B* output,bool fuse) {
     Mark reset(scratch);
     auto pair=scratch.take<B>(rows*1024);
     auto activated=scratch.take<I>(rows*512);
     auto gain=scratch.take<float>(rows*4);
-    // Inactive rows have no producer on this rank. Their Down projections
-    // are skipped and the merge never reads them.
-    check(hipMemsetAsync(pair,0,rows*1024*sizeof(B),s));
-    if(tiles)
-        tile_mm<1024,2048,true,true>(s,ends,tiles,rows,gu,input,scales,pair,1024,0,rank,tokens);
-    else
-        cached_mv<1024,2048,true,true><<<dim3(128,rows),128,0,s>>>(gu,ids,inverse,input,scales,pair,1024,rank);
-    check(rcptc_transform(pair,activated,gain,rows,512,true,s));
+    if(fuse && !tiles) {
+        owned_gate<<<dim3(4,rows),256,0,s>>>(gu,ids,inverse,input,scales,activated,gain,rank);
+    } else {
+        // Inactive rows have no producer on this rank. Their Down projections
+        // are skipped and the merge never reads them.
+        check(hipMemsetAsync(pair,0,rows*1024*sizeof(B),s));
+        if(tiles)
+            tile_mm<1024,2048,true,true>(s,ends,tiles,rows,gu,input,scales,pair,1024,0,rank,tokens);
+        else
+            cached_mv<1024,2048,true,true><<<dim3(128,rows),128,0,s>>>(gu,ids,inverse,input,scales,pair,1024,rank);
+        check(rcptc_transform(pair,activated,gain,rows,512,true,s));
+    }
     if(tiles)
         tile_mm<2048,512,true,true>(s,ends,tiles,rows,down,activated,gain,output,2048,0,rank);
     else
@@ -267,9 +319,9 @@ inline B* dispatch_owned(Math& op,Peer& peer,const Layer& l,int rows,int* ids,in
     };
     peer.issue(op.s,{begin,worker.output,remote,bytes,rows*2048*sizeof(B)},[&](hipStream_t s) {
         owner_pipeline(s,worker.staging,1,l.gu_peer,l.down_peer,rows,mirror(ids),mirror(inverse),
-                       mirror(ends),mirror(tiles),mirror(tokens),mirror(a),mirror(scales),worker.output);
+                       mirror(ends),mirror(tiles),mirror(tokens),mirror(a),mirror(scales),worker.output,peer.fuse);
     });
-    owner_pipeline(op.s,op.scratch,0,l.gu,l.down,rows,ids,inverse,ends,tiles,tokens,a,scales,result);
+    owner_pipeline(op.s,op.scratch,0,l.gu,l.down,rows,ids,inverse,ends,tiles,tokens,a,scales,result,peer.fuse);
     return remote;
 }
 
@@ -312,11 +364,14 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
     } else if(peer) {
         Mark packet(buf);
         auto second=parallel_experts<512,2048>(op,*peer,l.gu,l.gu_peer,rows,ids,inverse,ends,tiles,a,scales,gu);
-        collect_experts<512>(op,*peer,rows,gu,second);
+        if(peer->fuse) {
+            peer->join(s);
+            join_gate<<<rows*4,128,0,s>>>(gu,second,a,scales);
+        } else collect_experts<512>(op,*peer,rows,gu,second);
     } else if(m==1) expert_mv<1024,2048><<<dim3(128,rows),128,0,s>>>(l.gu,ids,inverse,a,scales,gu);
     else prompt_mm<1024,2048>(op,ends,tiles,rows,l.gu,a,scales,gu);
     if(!owned) {
-        check(rcptc_transform(gu,a,scales,rows,512,true,s));
+        if(!peer || !peer->fuse) check(rcptc_transform(gu,a,scales,rows,512,true,s));
         if(peer) second=parallel_experts<1024,512>(op,*peer,l.down,l.down_peer,rows,ids,inverse,ends,tiles,a,scales,result);
         else if(m==1) expert_mv<2048,512><<<dim3(256,rows),128,0,s>>>(l.down,ids,inverse,a,scales,result);
         else prompt_mm<2048,512>(op,ends,tiles,rows,l.down,a,scales,result);

@@ -157,6 +157,25 @@ void check_mv() {
         cached_mv<N,K,true><<<dim3(N/8,rows),128>>>(bank,chosen,order,quant,gain,small,N);
         check(hipGetLastError());
         require(host(full,rows*N)==host(small,rows*N),"compact Gate/Up activation mismatch");
+        // Compare the production activation ABI, peer-layout gather and
+        // fused expert gate, including the exact rounded A8 bytes and gains.
+        std::vector<B> up(rows*512);
+        auto gu=host(full,rows*N);
+        for(int r=0;r<rows;r++) std::copy_n(gu.data()+r*N+512,512,up.data()+r*512);
+        auto other_up=load(up);
+        auto ref_x=space.take<I>(rows*512),alt_x=space.take<I>(rows*512);
+        auto ref_s=space.take<float>(rows*4),alt_s=space.take<float>(rows*4);
+        check(rcptc_transform(full,ref_x,ref_s,rows,512,true,nullptr));
+        auto verify=[&] {
+            check(hipGetLastError());
+            require(host(alt_s,rows*4)==host(ref_s,rows*4),"fused Down scales");
+            require(host(alt_x,rows*512)==host(ref_x,rows*512),"fused Down activations");
+        };
+        join_gate<<<rows*4,128>>>(full,other_up,alt_x,alt_s);
+        verify();
+        check(hipMemset(alt_x,0,rows*512));
+        owned_gate<<<dim3(4,rows),256>>>(bank,chosen,order,quant,gain,alt_x,alt_s,0);
+        verify();
     }
 }
 
