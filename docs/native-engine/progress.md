@@ -2,9 +2,13 @@
 
 [九项任务](#九项任务) · [验收清单](#验收清单) · [真机基线](#真机基线) · [进展记录](#进展记录) · [八阶段计划](README.md) · [构建与复现](run.md)
 
+**2026-12-24 · [Direct 原生 Prefill、TP2 和 MTP](../../benchmarks/results/20261224-direct-parallel/README.md)**　执行器已接入有效专家分块、TP1 临时展开、双卡路由专家与词表投影分片，以及一至三个草稿的验证和回滚。单卡和双卡各四组模式在 11 条短请求上全部逐 ID 对齐。8K 和 128K 的结果以报告中的实际配置为准。
+
+双卡仍以 GPU 0 承担注意力和递归计算。多槽和 MTP 不能同时启用，TP2 暂用显式流。下一步应单独计量长输入的 QSA 成本，评估注意力分片和基于实际接受率的草稿深度选择。旧版的 HTTP、持久化和跨后端一致性门槛继续独立跟踪。
+
 **2026-12-24 · [Direct](direct.md)**　新增独立 C++ / HIP 执行器，覆盖 40 层 Qwen4、分页 i4r、槽位隔离、整步图重放和设备端贪心采样。新版本开关图及双槽交错的 11 条响应逐 ID 和停止原因一致。ATen 对照与 Direct 在两个不同长度的代码输入上发生分歧。单卡 128 token 短输入 16.20 → 43.96 tok/s，8K 代码题两次为 36.27 和 42.24 tok/s。最终安装版的 128K 加法题为 701.34 tok/s Prefill、40.77 tok/s Decode，函数通过 AST 检查，回答达到 192 token 上限。[数据和复测方法](../../benchmarks/results/20261224-direct/README.md)
 
-Direct 暂未接管旧版的多卡、HTTP 和持久化能力。本页原有 2 / 9 项验收记录属于前一版本。下一轮应先检查分歧前的层输出、路由和 QSA 选块，然后对长输入的 Prefill 分算子计时。
+此处首版记录先于 Direct 的多卡和 MTP 实现。本页原有 2 / 9 项验收记录属于前一版本。下一轮应先检查分歧前的层输出、路由和 QSA 选块，然后对长输入的 Prefill 分算子计时。
 
 **2026-12-23 更新** · **2 / 9 项通过本页验收** · [长输入质量与通信复测](../../benchmarks/results/20261223-native-focus/README.md) · [首轮 QSA 与双卡结果](../../benchmarks/results/20261223-native-triad/README.md) · [前一轮记录](../../benchmarks/results/20261223-native-progress/README.md)
 

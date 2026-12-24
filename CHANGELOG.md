@@ -1,5 +1,9 @@
 # Milestones
 
+## Native prefill, tensor parallelism and MTP · 2026-12-24
+
+[Direct](docs/native-engine/direct.md) now compacts live expert tiles, shares grouped V decoding and reuses a TP1 prefill workspace. TP2 shards routed expert banks and vocabulary rows. Native MTP verifies up to three drafts and commits only the accepted recurrent state. [Hardware measurements](benchmarks/results/20261224-direct-parallel/README.md) include 8K and 128K prompts, acceptance counts and comparisons with greedy output.
+
 ## RadeonCPTC Direct · 2026-12-24
 
 [Direct](docs/native-engine/direct.md) adds a TP1 executor with no dependency on PyTorch, ATen or the integrated runtime. It uses a shared KV page budget, per-slot recurrent state, full-step HIP Graph replay and a single-row expert kernel. [Reproduction and measurements](benchmarks/results/20261224-direct/README.md) cover graph parity, interleaved requests, task checks and differences from the ATen control.

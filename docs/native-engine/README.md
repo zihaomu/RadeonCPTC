@@ -4,7 +4,7 @@
 
 **[P0–P2 最新进展](progress.md)** · 查看独立引擎接管服务前的九项任务、下一步和实测记录。
 
-**[Direct 执行器](direct.md)**　运行无 ATen 的 TP1 版本，查看原生页表、独立递归状态和整步 HIP Graph。接管范围见[对照报告](../../benchmarks/results/20261224-direct/README.md)。
+**[Direct 执行器](direct.md)**　运行无 ATen 的 TP1 或 TP2 版本，查看原生分页、MTP 验证和状态回滚。接管范围见[对照报告](../../benchmarks/results/20261224-direct-parallel/README.md)。
 
 **首个端到端演示**是在一张 32 GiB R9700 上，让 Qwen4-35B-A3B 处理 128K 输入，退出进程后恢复同一会话，再让三个 Agent 共享历史并独立生成。用户应能看到恢复省去了多少重算、共享节约了多少内存，以及每条分支是否与单独运行一致。
 

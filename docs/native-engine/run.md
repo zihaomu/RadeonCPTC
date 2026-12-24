@@ -2,7 +2,7 @@
 
 [八阶段进度](README.md) · [实测与限制](../../benchmarks/results/20261223-native-engine/README.md) · [集成版服务](../runtime.md)
 
-要使用脱离 PyTorch 和 ATen 的单卡版本，请从 [Direct 构建与运行](direct.md) 开始。以下命令保留给旧执行器对照和仍依赖旧路径的功能。
+要使用脱离 PyTorch 和 ATen 的单卡或双卡版本，请从 [Direct 构建与运行](direct.md) 开始。以下命令保留给旧执行器对照和仍依赖旧路径的功能。
 
 这条路径直接构建仓库内的 C++ 与 HIP 代码，使用 ROCm PyTorch 执行张量运算和 Python 调度。它提供文本 CLI、C++ token ID 命令行和本机实验 HTTP 接口。生产接口仍使用集成版。权重配方和快照格式均处于实验期。
 

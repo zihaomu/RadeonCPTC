@@ -1,6 +1,6 @@
 # RadeonCPTC Direct · Qwen4 的 C++ / HIP 执行器
 
-[实测与差异](../../benchmarks/results/20261224-direct/README.md) · [进度表](progress.md) · [历史 ATen 对照](run.md)
+[TP1、TP2 和 MTP 实测](../../benchmarks/results/20261224-direct-parallel/README.md) · [首版与 ATen 的差异](../../benchmarks/results/20261224-direct/README.md) · [进度表](progress.md) · [历史 ATen 对照](run.md)
 
 `rcptc-direct` 从 RAD 文件读取 Qwen4-35B-A3B，完成整段 Prefill、增量 Decode 和贪心采样。编译和运行 ID 接口都只需 C++、HIP、rocBLAS 和本仓库内核。默认单卡，单流。旧 ATen 实验程序是单独的目标，Direct 没有回退到它的代码。现有集成版服务保持不变。
 
@@ -42,6 +42,26 @@ PYTHONPATH=python python3 -m rcptc_native.direct \
   '法国的首都是哪里？只输出城市名称。'
 ```
 
+### 双卡与推测解码
+
+使用两张空闲的 R9700，确认同一进程能看见两张卡并支持双向 HIP P2P。第 0 张卡管理主干、请求和缓存，第 1 张持有自己的专家分片和词表分片。以下命令分别运行 TP1 原生图、TP2 贪心、TP2 加一个 MTP 草稿。它们均使用 512 token 一块的原生 Prefill。
+
+```bash
+"$EXE" "$MODEL" --tp 1 --graph --bf16-index --chunk 512 --max-new 192 < prompts.ids
+"$EXE" "$MODEL" --tp 2 --bf16-index --chunk 512 --max-new 192 < prompts.ids
+"$EXE" "$MODEL" --tp 2 --bf16-index --chunk 512 --max-new 192 --mtp 1 < prompts.ids
+```
+
+使用文本接口试跑双卡推测解码时，可以直接执行下面的命令。先设置好上文的三个环境变量。
+
+```bash
+PYTHONPATH=python python3 -m rcptc_native.direct \
+  "$EXE" "$MODEL" "$TOKENIZER" --tp 2 --mtp 1 --chunk 512 --bf16-index \
+  '写一个 Python 函数，返回两个整数之和。'
+```
+
+`--mtp 1` 是一个起点。需要对特殊请求测量实际接受率后再决定是否增加到 2 或 3。短答案可能在第一轮就遇到 EOS。每轮会为全部草稿支付计算成本，增加深度可能降低吞吐。回复中 `rounds` 表示实际验证轮数，`proposed` 和 `accepted` 分别统计提出和接受的草稿数。匹配的 EOS 算作接受，修正 token 和额外采样 token 不计入接受数。关闭 MTP 时三个计数均为零。
+
 ### 参数与边界
 
 | 选项 | ID 程序默认值 | 作用 |
@@ -50,6 +70,9 @@ PYTHONPATH=python python3 -m rcptc_native.direct \
 | `--chunk` | 256 | 每轮最多处理的输入行数，1 至 1024。分块会影响归约形状。 |
 | `--max-new` | 32 | 每个请求的生成上限，文本适配器默认 192。须满足 输入长度 + 上限 − 1 ≤ context。 |
 | `--slots` | 1 | 1 至 16 个固定递归状态槽。多槽适合已备好的离线输入文件，读取下一行时可能阻塞。 |
+| `--tp` | 1 | 1 或 2。TP2 使用双流和事件，暂不支持 `--graph`。 |
+| `--mtp` | 0 | 每轮 0 至 3 个草稿。非零时需要模型内置的预测层、一个请求槽，且 chunk 大于草稿数。 |
+| `--packed-prefill` | 关 | TP1 保持打包专家路径，省去 512 MiB 临时区。TP2 使用常驻分片，不能与该项组合。 |
 | `--graph` | 关 | 每槽首次增量解码捕获一次整步 HIP Graph，之后用新位置、ID 和页表重放。 |
 | `--bf16-index` | 关 | QSA 索引计算使用 BF16 舍入，KV 仍为 i4r。实测报告显式打开。 |
 
@@ -66,12 +89,19 @@ PYTHONPATH=python python3 -m rcptc_native.direct \
 | `scheduler/prefill.py` 和 `decode.py` | [离线循环](../../src/direct/main.hip) 每次推进一个输入块或一个新 token。请求结束后槽位可立即复用，输出按输入顺序提交。多槽按轮次交错，仍在一个流上串行执行。 |
 | `engine/graph.py` | 每槽固定设备指针、共享临时区。图中包含 40 层、末端投影和 GPU argmax。PLE 选行、输入上传、结果 ID 回读和同步在图外。 |
 
-[加载器](../../src/direct/weights.hpp) 将稠密投影一次展开成 BF16，大部分路由专家仍保留 4 bit。预留 23 GiB 权重区，当前模型实际占用约 20.44 GiB。另有 KV 页池、状态池、算子临时区和 ROCm 库开销。PLE 大表保留在主机文件映射中，每 token 选 16 行，合计 2048 个 BF16 值传给 GPU。冷页缺失会影响实际延迟。
+[加载器](../../src/direct/weights.hpp) 将稠密投影一次展开成 BF16，大部分路由专家仍保留 4 bit。预留 23 GiB 权重区，当前模型在 TP1 关闭 MTP 时实际占用约 20.44 GiB。另有 KV 页池、状态池、算子临时区和 ROCm 库开销。PLE 大表保留在主机文件映射中，每 token 选 16 行，合计 2048 个 BF16 值传给 GPU。冷页缺失会影响实际延迟。
 
 多行稠密投影使用 rocBLAS，单行使用 wave32 GEMV。[MoE](../../src/direct/moe.hpp) 在 GPU 上完成 top-8、分桶、量化、专家投影和合并。多行走已有的 WMMA 路径，单行使用有符号整型点积内核。受保护专家保留 BF16。[QSA](../../src/direct/attention.hpp) 每四个 token 形成一组，超过 512 个完整组后取分数最高的 512 组，同分优先早期位置，末尾未成组的 token 保持可见。
 
+## 原生 Prefill、TP2 和 MTP 的执行细节
+
+- **Prefill**　GPU 按路由分桶，直接列出有效的 16 行 WMMA 计算块。QSA 复用每四个位置的页地址，并让四个查询头共用一次 V 解码。TP1 在分块上限至少 256、显存余量至少 1 GiB 时分配 512 MiB 临时区。实际输入块有 256 行以上才启用，按层展开命中专家的 INT8 查表结果。区间重用，不保留整模展开结果。启动日志的 `prefill_scratch` 表示预留的字节数。
+- **TP2**　按输出通道切分每层的路由专家 Gate/Up、Down 和词表投影。每块保留完整 K 维，分界对齐到 trellis 周期。每张卡都把自己的专家查表结果展开成常驻 INT8。权重文件和量化值不变，但两张卡合计使用更多显存。GPU 0 将量化激活和路由元数据传给 GPU 1，取回结果后拼接。每个投影通过两条流和 HIP 事件协调。QSA、GDN、PLE、共享专家、受保护专家和草稿层主体仍由 GPU 0 负责。TP2 的 `peer_projections` 和 `peer_bytes` 统计跨卡投影次数及显式拷贝字节数，不包括加载权重。
+- **MTP**　使用模型内置的第 40 号预测层和独立的移位 KV。预填充只建立所需的预测层历史。每轮一次性验证待处理 token 和全部草稿，保持单 token 的归约顺序。命中时推进，首次不匹配时提交主干修正。在输出预算不足一整块时回到逐 token 生成。没有外置草稿模型。
+- **状态回滚**　为一轮内每个候选前缀暂存 GDN 矩阵、卷积和 PLE 历史。验证结束只提交接受位置对应的版本。QSA 页以提交位置限定可见范围，保留最近八行原始索引键，用于跨四行边界回滚。预测层用主干隐藏状态重写接受前缀。TP1 可分别捕获提案图、验证图和最后的单步图，`replays` 汇总图启动次数。
+
 ## 验证与未覆盖范围
 
-将构建参数中的 `BUILD_TESTING` 改为 `ON` 并构建全部目标，可在空闲 GPU 上运行 `ctest --test-dir build-direct --output-on-failure`。仓库的完整测试套件额外需要 Python。单独构建和使用 ID 程序无此要求。固定模型复测命令见[实测报告](../../benchmarks/results/20261224-direct/README.md)。
+将构建参数中的 `BUILD_TESTING` 改为 `ON` 并构建全部目标，可在空闲 GPU 上运行 `ctest --test-dir build-direct --output-on-failure`。仓库的完整测试套件额外需要 Python。单独构建和使用 ID 程序无此要求。固定模型复测命令见[实测报告](../../benchmarks/results/20261224-direct-parallel/README.md)。
 
-这个版本支持 TP1、贪心和离线交错请求。尚未接入 TP2、MTP、DFlash2、跨请求共享前缀、SSD 快照、并行批量前向或 HTTP 服务。旧路径的数值对齐、恢复能力及吞吐数据不能沿用到这里。
+这个版本支持 TP1、TP2、贪心、可选 MTP 和关闭 MTP 时的离线交错请求。尚未接入 DFlash2、跨请求共享前缀、SSD 快照、并行批量前向或 HTTP 服务。旧路径的数值对齐、恢复能力及吞吐数据不能沿用到这里。

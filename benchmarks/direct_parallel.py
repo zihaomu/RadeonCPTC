@@ -63,22 +63,22 @@ def score(folder, cases, tok):
     results = {}
     for name, depth, graph in [('zero', 0, True), ('m1', 1, True), ('m2', 2, True),
                                ('m3', 3, True), ('p0', 0, False), ('p1', 1, False),
-                               ('p3', 3, False)]:
+                               ('p2', 2, False), ('p3', 3, False)]:
         rows = load(name, 'check')
         result = compare(baseline, rows, depth, graph)
         result['tasks'] = [tok.decode(rows[i]['ids'], skip_special_tokens=True).strip() == expected
                            for i, expected in ((4, 'MINT-4073'), (5, '5'), (6, '巴黎'))]
         results[name] = result
-    if (folder / 'mscale.jsonl').exists():
-        reference = load('oldscale', 'scale')
-        for name in ('dscale', 'mscale'):
+    windows = [('s0', 0, True), ('s1', 1, True), ('fscale', 0, False), ('mscale', 1, False)]
+    if (folder / 't3scale.jsonl').exists():
+        windows.append(('t3scale', 3, False))
+    if any((folder / (name + '.jsonl')).exists() for name, _, _ in windows):
+        # An optional earlier greedy control checks cross-revision parity.
+        reference = load('oldscale' if (folder / 'oldscale.jsonl').exists() else 's0', 'scale')
+        for name, depth, graph in windows:
             rows = load(name, 'scale')
-            if name == 'dscale':
-                for r in rows:
-                    # Early TP2 build predates speculation counters.
-                    for key in ('accepted', 'proposed', 'rounds'):
-                        r.setdefault(key, 0)
-            result = compare(reference, rows, int(name == 'mscale'), False)
+            result = compare(reference, rows, depth, graph)
+            result['repeat_8192'] = mismatch(rows[0], rows[2]) is None
             result['tasks'] = [passed('recall' if i == 1 else 'old',
                                       tok.decode(r['ids'], skip_special_tokens=True))
                                for i, r in enumerate(rows)]
@@ -104,5 +104,5 @@ if __name__ == '__main__':
         summary = score(args.folder, cases, tok)
         print(json.dumps(summary, indent=2))
         ok = all(v['same_ids_and_stop'] and v.get('repeat_128', True)
-                 and all(v['tasks']) for v in summary.values())
+                 and v.get('repeat_8192', True) and all(v['tasks']) for v in summary.values())
         raise SystemExit(0 if ok else 1)

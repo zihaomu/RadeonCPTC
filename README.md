@@ -4,11 +4,28 @@
 
 **1.0.0-dev** runs Qwen4-35B-A3B on one or two Radeon AI PRO R9700s (gfx1201). The package links the pinned Apache-2.0 Radiance core with native CPTC4 kernels, built-in model and quantization support, and an HTTP service. It needs the system ROCm stack and model files at runtime. See [provenance](THIRD_PARTY.md).
 
-**[RadeonCPTC Direct](docs/native-engine/direct.md)** runs all 40 Qwen4 layers in a standalone C++/HIP process with rocBLAS, paged i4r KV and a greedy decode graph. On one R9700, the [matched 128-token test](benchmarks/results/20261224-direct/README.md) measured **43.96 tok/s** with Direct and **16.20 tok/s** with the ATen prototype. Direct is experimental, TP1 only. Some greedy outputs differ. The integrated MTP3 numbers below are separate.
+## Direct native engine
 
-**Independent engine prototype** · [P0–P2 progress tracker (中文)](docs/native-engine/progress.md) · [Build and run](docs/native-engine/run.md) · [Eight-phase hardware report](benchmarks/results/20261223-native-engine/README.md). [Native C++ measurements](benchmarks/results/20261223-native-focus/README.md) show TP2 decode rising from 12.49 to 16.02 tok/s on a short prompt with HIP Graphs and coalesced transfers. With the original 128K coding prompt and a 192-token budget, experimental BF16 rounding of QSA index operands yielded the requested function. This is a single task result. The table below measures the integrated package.
+[Quick start (中文)](docs/native-engine/direct.md) · [Measurements and reproduction](benchmarks/results/20261224-direct-parallel/README.md) · [Progress](docs/native-engine/progress.md)
 
-## Qwen4-35B-A3B performance
+Direct runs Qwen4 in C++, HIP and rocBLAS without PyTorch, ATen or the integrated service. The local CLI runs below use Qwen4-35B-A3B, CPTC4 Down, MAD Gate/Up, i4r KV, R9700, batch 1. TP1 uses full-step graphs. TP2 shards the routed experts and output vocabulary, with resident INT8 expert operands.
+
+| Input | Mode | Prefill | Decode | First token | End to end |
+|---|---|---:|---:|---:|---:|
+| 8K | TP1 | 1.55K tok/s | 42.13 tok/s | 5.30 s | 8.34 s |
+| 8K | TP1 + MTP1 | 1.50K tok/s | 48.02 tok/s | 5.47 s | 8.14 s |
+| 8K | TP2 | 2.49K tok/s | 43.99 tok/s | 3.29 s | 6.20 s |
+| 8K | TP2 + MTP1 | 2.41K tok/s | 84.34 tok/s | 3.40 s | 4.92 s |
+| 8K | TP2 + MTP3 | 2.32K tok/s | 92.02 tok/s | 3.53 s | 4.92 s |
+| 128K | TP1 | 1.36K tok/s | 39.79 tok/s | 96.33 s | 101.13 s |
+| 128K | TP1 + MTP1 | 1.33K tok/s | 51.81 tok/s | 98.45 s | 102.13 s |
+| 128K | TP2 | 1.98K tok/s | 48.50 tok/s | 66.06 s | 70.00 s |
+| 128K | TP2 + MTP1 | 1.98K tok/s | 80.66 tok/s | 66.06 s | 68.43 s |
+| 128K | TP2 + MTP3 | 1.97K tok/s | 85.94 tok/s | 66.52 s | 68.74 s |
+
+Each row is one request. The repeated 8K coding prompt ended at EOS after 129 tokens. At 128K the model produced the requested function and hit the 192-token limit during the explanation. IDs and stop reasons matched across configurations. See [the original ATen comparison](benchmarks/results/20261224-direct/README.md) for differences between backends. The integrated service results below use a separate workload.
+
+## Integrated runtime performance
 
 **TP1** uses one Radeon AI PRO R9700 (32 GiB). **TP2** uses two. Both runs used batch 1, MTP3, i4r KV and the same checkpoint with CPTC4 Down and MAD Gate/Up. TP2 used WHT6.
 

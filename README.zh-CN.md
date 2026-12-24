@@ -4,11 +4,28 @@
 
 **1.0.0-dev 开发版**面向 AMD Radeon AI PRO R9700（gfx1201），可运行 Qwen4-35B-A3B 的单卡、双卡推理和 HTTP 服务。支持正式 IQR-V4 和校准后的 CPTC Down 整模。CPU [编解码器](docs/format.md)支持 2、3、4 bit，HIP 计算路径使用 CPTC4 权重和 A8 激活。
 
-**[RadeonCPTC Direct 快速开始](docs/native-engine/direct.md)**　C++、HIP 和 rocBLAS 直接执行 Qwen4 全部 40 层，使用分页 i4r 和整步贪心解码图，无需 PyTorch 或 ATen。单张 R9700 上，[同一 128 token 短输入实测](benchmarks/results/20261224-direct/README.md)中 Direct 为 **43.96 tok/s**，旧 ATen 原型为 **16.20 tok/s**。目前限 TP1，部分输出与旧版有分歧。下方 MTP3 性能表属于集成版。
+## Direct 原生引擎
 
-**独立引擎原型** · [P0–P2 最新进展](docs/native-engine/progress.md) · [构建和运行](docs/native-engine/run.md) · [八阶段实测报告](benchmarks/results/20261223-native-engine/README.md)。[原生 C++ 复测](benchmarks/results/20261223-native-focus/README.md)中，双卡短输入 Decode 由 12.49 提高到 16.02 tok/s。保持原始 128K 输入和 192 步预算，实验选项 `--bf16-index` 让模型给出了加法函数。该结果限本题。下表为集成开发版的性能。
+[快速开始](docs/native-engine/direct.md) · [实测与复测](benchmarks/results/20261224-direct-parallel/README.md) · [进度表](docs/native-engine/progress.md)
 
-## Qwen4-35B-A3B 推理速度
+Direct 使用 C++、HIP 和 rocBLAS，执行时无需 PyTorch、ATen 或集成服务。下表为 Qwen4-35B-A3B、CPTC4 Down、MAD Gate/Up、i4r KV、R9700、Batch 1 的本地 CLI 结果。TP1 使用整步图，TP2 切分路由专家和词表投影，常驻展开后的 INT8 专家权重。
+
+| 输入 | 配置 | Prefill | Decode | 首 token | 端到端 |
+|---|---|---:|---:|---:|---:|
+| 8K | TP1 | 1.55K tok/s | 42.13 tok/s | 5.30 s | 8.34 s |
+| 8K | TP1 + MTP1 | 1.50K tok/s | 48.02 tok/s | 5.47 s | 8.14 s |
+| 8K | TP2 | 2.49K tok/s | 43.99 tok/s | 3.29 s | 6.20 s |
+| 8K | TP2 + MTP1 | 2.41K tok/s | 84.34 tok/s | 3.40 s | 4.92 s |
+| 8K | TP2 + MTP3 | 2.32K tok/s | 92.02 tok/s | 3.53 s | 4.92 s |
+| 128K | TP1 | 1.36K tok/s | 39.79 tok/s | 96.33 s | 101.13 s |
+| 128K | TP1 + MTP1 | 1.33K tok/s | 51.81 tok/s | 98.45 s | 102.13 s |
+| 128K | TP2 | 1.98K tok/s | 48.50 tok/s | 66.06 s | 70.00 s |
+| 128K | TP2 + MTP1 | 1.98K tok/s | 80.66 tok/s | 66.06 s | 68.43 s |
+| 128K | TP2 + MTP3 | 1.97K tok/s | 85.94 tok/s | 66.52 s | 68.74 s |
+
+每行一次请求，8K 取第二次代码题，输出 129 个 token 后遇到 EOS。128K 输出了所需函数，解释在 192 token 上限处截断。各配置输出 ID 和停止原因一致。首版与 ATen 的输出差异见[历史对照](benchmarks/results/20261224-direct/README.md)。下方集成版采用独立的服务测试。
+
+## 集成版 Qwen4-35B-A3B 推理速度
 
 **TP1** 使用单张 Radeon AI PRO R9700（32 GiB），**TP2** 使用两张。两组均采用 Batch 1、MTP3、i4r KV 和同一份 CPTC4 Down、MAD Gate/Up 权重。双卡通信使用 WHT6。
 
