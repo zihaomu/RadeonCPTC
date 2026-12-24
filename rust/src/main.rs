@@ -25,6 +25,9 @@ struct Args {
     tp: u32,
     #[arg(long, default_value_t = 0)]
     mtp: u32,
+    /// Local Qwen4 DFlash2 pack. Single slot, seven candidates.
+    #[arg(long)]
+    dflash2: Option<String>,
     #[arg(long)]
     graph: bool,
     #[arg(long)]
@@ -84,6 +87,9 @@ fn main() -> Result<()> {
     if !(1..=4096).contains(&a.queue) {
         return Err("invalid queue length".into());
     }
+    if a.dflash2.is_some() && (a.mtp != 0 || a.slots != 1 || a.chunk < 8 || a.state_dir.is_some()) {
+        return Err("DFlash2 requires one slot, chunk >= 8, no MTP or sessions".into());
+    }
     let cfg = Config {
         abi: 1,
         size: std::mem::size_of::<Config>() as u32,
@@ -91,7 +97,7 @@ fn main() -> Result<()> {
         chunk: a.chunk,
         slots: a.slots,
         tp: a.tp,
-        mtp: a.mtp,
+        mtp: if a.dflash2.is_some() { 7 } else { a.mtp },
         graph: a.graph as u32,
         bf16_index: a.bf16_index as u32,
         packed: a.packed_prefill as u32,
@@ -125,7 +131,7 @@ fn main() -> Result<()> {
     let (tx, rx) = mpsc::channel(a.queue);
     let (ready, started) = std::sync::mpsc::sync_channel(1);
     let worker = std::thread::spawn(move || {
-        let engine = Native::new(&library, &a.model, &cfg)?;
+        let engine = Native::new(&library, &a.model, &cfg, a.dflash2.as_deref())?;
         ready.send(()).map_err(|_| "startup interrupted")?;
         scheduler::serve(engine, cfg, rx)
     });

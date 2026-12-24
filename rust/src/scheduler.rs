@@ -218,6 +218,7 @@ pub fn serve(mut backend: impl Backend, cfg: Config, mut inbox: mpsc::Receiver<J
         }
         for ((a, w), o) in chosen.iter().zip(&work).zip(&results) {
             if o.handle != w.handle
+                || o.count as usize > o.ids.len()
                 || o.count > cfg.mtp + 1
                 || o.position != w.position + if decode { o.count } else { w.rows }
                 || (decode && o.count == 0)
@@ -305,7 +306,7 @@ mod tests {
                     Output {
                         handle: w.handle + u64::from(self.stale),
                         position,
-                        ids: [13; 4],
+                        ids: [13; 8],
                         count: u32::from(position >= n),
                         done: u32::from(position == n + limit - 1),
                         ..Default::default()
