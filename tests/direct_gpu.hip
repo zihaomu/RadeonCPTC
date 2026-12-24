@@ -328,8 +328,8 @@ void check_vocabulary() {
 // A winning logit and every BF16 tie must survive pruning. Check each
 // surviving value against the original GEMV, not a quantized reference.
 void check_heads() {
-    constexpr int n=512,k=2048,m=8;
-    Arena space(12<<20);
+    constexpr int n=1280,k=2048,m=8;
+    Arena space(16<<20);
     std::mt19937 rng(54321);
     std::vector<B> weights(n*k),rows(m*k);
     for(auto& v:weights) v=pack_bf((int(rng()%201)-100)*0.003f);
@@ -356,6 +356,11 @@ void check_heads() {
         }
     }
     require(skipped>0,"head screen skipped no logits");
+    for(int count:{1,2,3,4}) {
+        screen.project(nullptr,x,lm,out,count);
+        auto narrow=host(out,n*count);
+        require(std::equal(narrow.begin(),narrow.end(),got.begin()),"screen width changes candidates");
+    }
     // Alternating exact multiples of the group scale exercise both signs
     // and nibble lanes. All-one activations quantize exactly to 127.
     for(int j=0;j<n*k;j++) weights[j]=pack_bf(float((j%128+j/k)%15-7));
