@@ -15,3 +15,7 @@ The installer copies both projects' LICENSE and NOTICE, the pinned vendor UPSTRE
 The RAD v2 reader, Qwen4 math and rotated KV layout in the standalone prototype follow the pinned Apache-2.0 reference above. The i4r sign words and scale search are adapted from its abi/rad_kv_i4r.h. The grouped projection reuses the attributed wave32 primitives. No upstream core, plugin, tokenizer code or model file is linked or bundled by this path. The Python client uses the user's ROCm PyTorch and Hugging Face tokenizers installations.
 
 The optional speculative benchmark reads [RadixArk Qwen4-35B-A3B-Dflash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) config and BF16 weights supplied by the user. Its model files are distributed separately under their own terms. The ATen executor and CLI dynamically link against the user's ROCm PyTorch installation.
+
+## Direct service
+
+The independent service is built from the Rust workspace and the Direct library in this repository. Its [locked dependencies](rust/Cargo.lock) include Tokio, Axum, Hugging Face Tokenizers, Oniguruma, Clap, Serde, BLAKE3 and libloading. The build script installs the lockfile for traceability. System ROCm, model weights and tokenizer data are supplied separately. The local build is for validation. Binary redistribution requires a separate review of the linked dependency licenses and notices.

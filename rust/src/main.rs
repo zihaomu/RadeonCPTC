@@ -13,8 +13,8 @@ use tokio::sync::mpsc;
 struct Args {
     #[arg(long)]
     model: String,
-    #[arg(long, default_value = "librcptc_direct.so")]
-    library: String,
+    #[arg(long)]
+    library: Option<String>,
     #[arg(long, default_value_t = 8192)]
     context: u32,
     #[arg(long, default_value_t = 512)]
@@ -111,10 +111,21 @@ fn main() -> Result<()> {
             )
         })
         .transpose()?;
+    let library = match a.library {
+        Some(path) => path,
+        None => std::env::current_exe()
+            .map_err(|e| e.to_string())?
+            .parent()
+            .ok_or("missing executable directory")?
+            .join("../lib/librcptc_direct.so")
+            .into_os_string()
+            .into_string()
+            .map_err(|_| "non-UTF8 install path")?,
+    };
     let (tx, rx) = mpsc::channel(a.queue);
     let (ready, started) = std::sync::mpsc::sync_channel(1);
     let worker = std::thread::spawn(move || {
-        let engine = Native::new(&a.library, &a.model, &cfg)?;
+        let engine = Native::new(&library, &a.model, &cfg)?;
         ready.send(()).map_err(|_| "startup interrupted")?;
         scheduler::serve(engine, cfg, rx)
     });
