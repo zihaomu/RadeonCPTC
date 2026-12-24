@@ -2,6 +2,10 @@
 
 [九项任务](#九项任务) · [验收清单](#验收清单) · [真机基线](#真机基线) · [进展记录](#进展记录) · [八阶段计划](README.md) · [构建与复现](run.md)
 
+**2026-12-24 · [Direct](direct.md)**　新增独立 C++ / HIP 执行器，覆盖 40 层 Qwen4、分页 i4r、槽位隔离、整步图重放和设备端贪心采样。新版本开关图及双槽交错的 11 条响应逐 ID 和停止原因一致。ATen 对照与 Direct 在两个不同长度的代码输入上发生分歧。单卡 128 token 短输入 16.20 → 43.96 tok/s，8K 代码题两次为 36.27 和 42.24 tok/s。最终安装版的 128K 加法题为 701.34 tok/s Prefill、40.77 tok/s Decode，函数通过 AST 检查，回答达到 192 token 上限。[数据和复测方法](../../benchmarks/results/20261224-direct/README.md)
+
+Direct 暂未接管旧版的多卡、HTTP 和持久化能力。本页原有 2 / 9 项验收记录属于前一版本。下一轮应先检查分歧前的层输出、路由和 QSA 选块，然后对长输入的 Prefill 分算子计时。
+
 **2026-12-23 更新** · **2 / 9 项通过本页验收** · [长输入质量与通信复测](../../benchmarks/results/20261223-native-focus/README.md) · [首轮 QSA 与双卡结果](../../benchmarks/results/20261223-native-triad/README.md) · [前一轮记录](../../benchmarks/results/20261223-native-progress/README.md)
 
 本阶段的目标是让独立引擎接管 Qwen4 的执行、调度、状态管理和对外服务。当前独立原型已能运行完整 40 层并恢复 128K 会话，本机实验服务已接入 C++ 批执行，生产接口与安装包仍待验收。

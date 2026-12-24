@@ -1,5 +1,9 @@
 # Milestones
 
+## RadeonCPTC Direct · 2026-12-24
+
+[Direct](docs/native-engine/direct.md) adds a TP1 executor with no dependency on PyTorch, ATen or the integrated runtime. It uses a shared KV page budget, per-slot recurrent state, full-step HIP Graph replay and a single-row expert kernel. [Reproduction and measurements](benchmarks/results/20261224-direct/README.md) cover graph parity, interleaved requests, task checks and differences from the ATen control.
+
 ## Configurable QSA lookahead · 2026-12-23
 
 [Experimental controls and 128K results](docs/native-engine/kv-lookahead.md) cover an optional early index callback, interchangeable predictors and bounded host prefetch in the standalone Qwen4 executor. The target layer still selects every group used by attention. The feature is off by default.

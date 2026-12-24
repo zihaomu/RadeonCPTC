@@ -1,0 +1,696 @@
+{
+  "checks": {
+    "graph_captures": true,
+    "graph_replays": true,
+    "graph_repeat": true,
+    "eager_same_ids_and_stop": true,
+    "eager_captures": true,
+    "eager_replays": true,
+    "eager_repeat": true,
+    "slots_same_ids_and_stop": true,
+    "slots_captures": true,
+    "slots_replays": true,
+    "used_both_slots": true,
+    "slots_repeat": true,
+    "base_repeat": true,
+    "arithmetic": true,
+    "city": true,
+    "receipt_2112": true,
+    "repeat_8192": true
+  },
+  "warm_128": {
+    "graph": {
+      "prefill_tps": 494.85,
+      "decode_tps": 43.96,
+      "ttft_ms": 258.67,
+      "end_ms": 971.85
+    },
+    "eager": {
+      "prefill_tps": 492.87,
+      "decode_tps": 41.54,
+      "ttft_ms": 259.7,
+      "end_ms": 1006.36
+    },
+    "base": {
+      "prefill_tps": 429.05,
+      "decode_tps": 16.2,
+      "ttft_ms": 298.34,
+      "end_ms": 2209.9
+    }
+  },
+  "first_mismatch_vs_base_1_based": [
+    9,
+    9,
+    9,
+    9,
+    null,
+    null,
+    null,
+    null,
+    null,
+    7,
+    9
+  ],
+  "capture_us": 4413,
+  "eight": [
+    {
+      "prefill_tps": 725.0,
+      "decode_tps": 36.27,
+      "ttft_ms": 11299.37,
+      "end_ms": 14828.29,
+      "output": 129,
+      "stop": "eos",
+      "task": "addition",
+      "passed": true,
+      "ids_sha256": "ab27bf6d0eee28492d0277df8127f3431266eb66e732dc1bb6db1e23053a4c8a"
+    },
+    {
+      "prefill_tps": 609.34,
+      "decode_tps": 42.29,
+      "ttft_ms": 13444.1,
+      "end_ms": 13609.62,
+      "output": 8,
+      "stop": "eos",
+      "task": "receipt",
+      "passed": true,
+      "ids_sha256": "1ef2e0071a36680b567b3009ae212c4d7dcad7530169695d99d58b6d091fc7ea"
+    },
+    {
+      "prefill_tps": 751.57,
+      "decode_tps": 42.24,
+      "ttft_ms": 10899.84,
+      "end_ms": 13929.98,
+      "output": 129,
+      "stop": "eos",
+      "task": "addition",
+      "passed": true,
+      "ids_sha256": "ab27bf6d0eee28492d0277df8127f3431266eb66e732dc1bb6db1e23053a4c8a"
+    }
+  ],
+  "long": [
+    {
+      "prefill_tps": 701.34,
+      "decode_tps": 40.77,
+      "ttft_ms": 186887.9,
+      "end_ms": 191573.19,
+      "output": 192,
+      "stop": "length",
+      "task": "addition",
+      "passed": true,
+      "ids_sha256": "a87da67affd15218a533c1e92a354ee0e8638a8b28408ca643f4914e944e0e31"
+    },
+    {
+      "prefill_tps": 669.36,
+      "decode_tps": 36.84,
+      "ttft_ms": 195815.6,
+      "end_ms": 196005.6,
+      "output": 8,
+      "stop": "eos",
+      "task": "receipt",
+      "passed": true,
+      "ids_sha256": "1ef2e0071a36680b567b3009ae212c4d7dcad7530169695d99d58b6d091fc7ea"
+    }
+  ],
+  "task_checks": {
+    "eight": true,
+    "long": true
+  },
+  "long_case_builds": [
+    "7f230b1 installed, physical 1, expert GEMV",
+    "earlier Direct, physical 2, expert WMMA"
+  ],
+  "long_code_same_ids_and_stop_vs_wmma": true,
+  "long_code_wmma_control": {
+    "input_tokens": 131072,
+    "stop": "length",
+    "prefill_us": 186097404,
+    "decode_us": 5617420,
+    "slot": 0,
+    "replays": 191,
+    "capture_us": 4696,
+    "output": 192,
+    "ids_sha256": "a87da67affd15218a533c1e92a354ee0e8638a8b28408ca643f4914e944e0e31"
+  },
+  "inputs_sha256": {
+    "suite": "4de591ecd450cb46a2cebe90a899aca6e891d70718b176b049ec6e282c49fb3b",
+    "eight": "3b97fbda401e90013d97ea2b997c4d3279beaff8de3523a304f93251dcd16197",
+    "long": "991c7e873df0567774ea26255ae72c0b878b8600e7025a556f1f9ad5c98199b2"
+  },
+  "samples": {
+    "base": [
+      {
+        "input_tokens": 128,
+        "stop": "length",
+        "prefill_us": 2202253,
+        "decode_us": 2254240,
+        "output": 32,
+        "ids_sha256": "445fa34cb247b1ebd7ec63bd23f0d1c8ef9be9618ef97f391f63034ab6497778"
+      },
+      {
+        "input_tokens": 128,
+        "stop": "length",
+        "prefill_us": 299784,
+        "decode_us": 2019643,
+        "output": 32,
+        "ids_sha256": "445fa34cb247b1ebd7ec63bd23f0d1c8ef9be9618ef97f391f63034ab6497778"
+      },
+      {
+        "input_tokens": 128,
+        "stop": "length",
+        "prefill_us": 297183,
+        "decode_us": 1921093,
+        "output": 32,
+        "ids_sha256": "445fa34cb247b1ebd7ec63bd23f0d1c8ef9be9618ef97f391f63034ab6497778"
+      },
+      {
+        "input_tokens": 128,
+        "stop": "length",
+        "prefill_us": 296168,
+        "decode_us": 1905355,
+        "output": 32,
+        "ids_sha256": "445fa34cb247b1ebd7ec63bd23f0d1c8ef9be9618ef97f391f63034ab6497778"
+      },
+      {
+        "input_tokens": 23,
+        "stop": "eos",
+        "prefill_us": 181119,
+        "decode_us": 67053,
+        "output": 2,
+        "ids_sha256": "98549a148c211f4d491a348345851d112ce93acbe7d0935d40c537e584256243"
+      },
+      {
+        "input_tokens": 21,
+        "stop": "eos",
+        "prefill_us": 167997,
+        "decode_us": 66206,
+        "output": 2,
+        "ids_sha256": "d7825e45f1a5b9c56a15cbab0ed1fa58964eaeeaec77445011ad30fe283dc810"
+      },
+      {
+        "input_tokens": 19,
+        "stop": "length",
+        "prefill_us": 152344,
+        "decode_us": 2046244,
+        "output": 32,
+        "ids_sha256": "e16afa2aef1e3a58339d398b7cd858a7a479a04ed90508633886dc445518c971"
+      },
+      {
+        "input_tokens": 19,
+        "stop": "length",
+        "prefill_us": 168581,
+        "decode_us": 2045205,
+        "output": 32,
+        "ids_sha256": "ad20631d5bf3c0c46bf6320cf1a61826ed75d7376663cee4a46ffbfb13910622"
+      },
+      {
+        "input_tokens": 2112,
+        "stop": "eos",
+        "prefill_us": 4468197,
+        "decode_us": 452127,
+        "output": 8,
+        "ids_sha256": "1ef2e0071a36680b567b3009ae212c4d7dcad7530169695d99d58b6d091fc7ea"
+      },
+      {
+        "input_tokens": 2112,
+        "stop": "length",
+        "prefill_us": 3931159,
+        "decode_us": 2070902,
+        "output": 32,
+        "ids_sha256": "f3e55af53571a66b023e3fc39ab7ba425aad241d384c6b92035e63636391c2f0"
+      },
+      {
+        "input_tokens": 128,
+        "stop": "length",
+        "prefill_us": 299495,
+        "decode_us": 1899400,
+        "output": 32,
+        "ids_sha256": "445fa34cb247b1ebd7ec63bd23f0d1c8ef9be9618ef97f391f63034ab6497778"
+      }
+    ],
+    "eager": [
+      {
+        "input_tokens": 128,
+        "stop": "length",
+        "prefill_us": 718326,
+        "decode_us": 733052,
+        "slot": 0,
+        "replays": 0,
+        "capture_us": 0,
+        "output": 32,
+        "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c"
+      },
+      {
+        "input_tokens": 128,
+        "stop": "length",
+        "prefill_us": 259173,
+        "decode_us": 727329,
+        "slot": 0,
+        "replays": 0,
+        "capture_us": 0,
+        "output": 32,
+        "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c"
+      },
+      {
+        "input_tokens": 128,
+        "stop": "length",
+        "prefill_us": 259588,
+        "decode_us": 763922,
+        "slot": 0,
+        "replays": 0,
+        "capture_us": 0,
+        "output": 32,
+        "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c"
+      },
+      {
+        "input_tokens": 128,
+        "stop": "length",
+        "prefill_us": 259817,
+        "decode_us": 729396,
+        "slot": 0,
+        "replays": 0,
+        "capture_us": 0,
+        "output": 32,
+        "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c"
+      },
+      {
+        "input_tokens": 23,
+        "stop": "eos",
+        "prefill_us": 113781,
+        "decode_us": 23549,
+        "slot": 0,
+        "replays": 0,
+        "capture_us": 0,
+        "output": 2,
+        "ids_sha256": "98549a148c211f4d491a348345851d112ce93acbe7d0935d40c537e584256243"
+      },
+      {
+        "input_tokens": 21,
+        "stop": "eos",
+        "prefill_us": 104077,
+        "decode_us": 23423,
+        "slot": 0,
+        "replays": 0,
+        "capture_us": 0,
+        "output": 2,
+        "ids_sha256": "d7825e45f1a5b9c56a15cbab0ed1fa58964eaeeaec77445011ad30fe283dc810"
+      },
+      {
+        "input_tokens": 19,
+        "stop": "length",
+        "prefill_us": 125720,
+        "decode_us": 724897,
+        "slot": 0,
+        "replays": 0,
+        "capture_us": 0,
+        "output": 32,
+        "ids_sha256": "e16afa2aef1e3a58339d398b7cd858a7a479a04ed90508633886dc445518c971"
+      },
+      {
+        "input_tokens": 19,
+        "stop": "length",
+        "prefill_us": 107880,
+        "decode_us": 774342,
+        "slot": 0,
+        "replays": 0,
+        "capture_us": 0,
+        "output": 32,
+        "ids_sha256": "ad20631d5bf3c0c46bf6320cf1a61826ed75d7376663cee4a46ffbfb13910622"
+      },
+      {
+        "input_tokens": 2112,
+        "stop": "eos",
+        "prefill_us": 3279903,
+        "decode_us": 169542,
+        "slot": 0,
+        "replays": 0,
+        "capture_us": 0,
+        "output": 8,
+        "ids_sha256": "1ef2e0071a36680b567b3009ae212c4d7dcad7530169695d99d58b6d091fc7ea"
+      },
+      {
+        "input_tokens": 2112,
+        "stop": "length",
+        "prefill_us": 3218220,
+        "decode_us": 750858,
+        "slot": 0,
+        "replays": 0,
+        "capture_us": 0,
+        "output": 32,
+        "ids_sha256": "fb42900c5ad7a2cf0efa5de77e71e62426c2d68b231a892113483adcad1bcce7"
+      },
+      {
+        "input_tokens": 128,
+        "stop": "length",
+        "prefill_us": 262093,
+        "decode_us": 773342,
+        "slot": 0,
+        "replays": 0,
+        "capture_us": 0,
+        "output": 32,
+        "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c"
+      }
+    ],
+    "graph": [
+      {
+        "input_tokens": 128,
+        "stop": "length",
+        "prefill_us": 781617,
+        "decode_us": 717391,
+        "slot": 0,
+        "replays": 31,
+        "capture_us": 4413,
+        "output": 32,
+        "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c"
+      },
+      {
+        "input_tokens": 128,
+        "stop": "length",
+        "prefill_us": 257365,
+        "decode_us": 705294,
+        "slot": 0,
+        "replays": 31,
+        "capture_us": 0,
+        "output": 32,
+        "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c"
+      },
+      {
+        "input_tokens": 128,
+        "stop": "length",
+        "prefill_us": 257235,
+        "decode_us": 704943,
+        "slot": 0,
+        "replays": 31,
+        "capture_us": 0,
+        "output": 32,
+        "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c"
+      },
+      {
+        "input_tokens": 128,
+        "stop": "length",
+        "prefill_us": 276363,
+        "decode_us": 704672,
+        "slot": 0,
+        "replays": 31,
+        "capture_us": 0,
+        "output": 32,
+        "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c"
+      },
+      {
+        "input_tokens": 23,
+        "stop": "eos",
+        "prefill_us": 112972,
+        "decode_us": 22706,
+        "slot": 0,
+        "replays": 1,
+        "capture_us": 0,
+        "output": 2,
+        "ids_sha256": "98549a148c211f4d491a348345851d112ce93acbe7d0935d40c537e584256243"
+      },
+      {
+        "input_tokens": 21,
+        "stop": "eos",
+        "prefill_us": 103211,
+        "decode_us": 22674,
+        "slot": 0,
+        "replays": 1,
+        "capture_us": 0,
+        "output": 2,
+        "ids_sha256": "d7825e45f1a5b9c56a15cbab0ed1fa58964eaeeaec77445011ad30fe283dc810"
+      },
+      {
+        "input_tokens": 19,
+        "stop": "length",
+        "prefill_us": 104179,
+        "decode_us": 701498,
+        "slot": 0,
+        "replays": 31,
+        "capture_us": 0,
+        "output": 32,
+        "ids_sha256": "e16afa2aef1e3a58339d398b7cd858a7a479a04ed90508633886dc445518c971"
+      },
+      {
+        "input_tokens": 19,
+        "stop": "length",
+        "prefill_us": 107424,
+        "decode_us": 721943,
+        "slot": 0,
+        "replays": 31,
+        "capture_us": 0,
+        "output": 32,
+        "ids_sha256": "ad20631d5bf3c0c46bf6320cf1a61826ed75d7376663cee4a46ffbfb13910622"
+      },
+      {
+        "input_tokens": 2112,
+        "stop": "eos",
+        "prefill_us": 3248516,
+        "decode_us": 164557,
+        "slot": 0,
+        "replays": 7,
+        "capture_us": 0,
+        "output": 8,
+        "ids_sha256": "1ef2e0071a36680b567b3009ae212c4d7dcad7530169695d99d58b6d091fc7ea"
+      },
+      {
+        "input_tokens": 2112,
+        "stop": "length",
+        "prefill_us": 3174366,
+        "decode_us": 728678,
+        "slot": 0,
+        "replays": 31,
+        "capture_us": 0,
+        "output": 32,
+        "ids_sha256": "fb42900c5ad7a2cf0efa5de77e71e62426c2d68b231a892113483adcad1bcce7"
+      },
+      {
+        "input_tokens": 128,
+        "stop": "length",
+        "prefill_us": 259975,
+        "decode_us": 730614,
+        "slot": 0,
+        "replays": 31,
+        "capture_us": 0,
+        "output": 32,
+        "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c"
+      }
+    ],
+    "slots": [
+      {
+        "input_tokens": 128,
+        "stop": "length",
+        "prefill_us": 724955,
+        "decode_us": 1664329,
+        "slot": 0,
+        "replays": 31,
+        "capture_us": 5698,
+        "output": 32,
+        "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c"
+      },
+      {
+        "input_tokens": 128,
+        "stop": "length",
+        "prefill_us": 986931,
+        "decode_us": 1424982,
+        "slot": 1,
+        "replays": 31,
+        "capture_us": 4196,
+        "output": 32,
+        "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c"
+      },
+      {
+        "input_tokens": 128,
+        "stop": "length",
+        "prefill_us": 274604,
+        "decode_us": 1651640,
+        "slot": 0,
+        "replays": 31,
+        "capture_us": 0,
+        "output": 32,
+        "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c"
+      },
+      {
+        "input_tokens": 128,
+        "stop": "length",
+        "prefill_us": 537593,
+        "decode_us": 1411279,
+        "slot": 1,
+        "replays": 31,
+        "capture_us": 0,
+        "output": 32,
+        "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c"
+      },
+      {
+        "input_tokens": 23,
+        "stop": "eos",
+        "prefill_us": 114689,
+        "decode_us": 126767,
+        "slot": 0,
+        "replays": 1,
+        "capture_us": 0,
+        "output": 2,
+        "ids_sha256": "98549a148c211f4d491a348345851d112ce93acbe7d0935d40c537e584256243"
+      },
+      {
+        "input_tokens": 21,
+        "stop": "eos",
+        "prefill_us": 218702,
+        "decode_us": 45417,
+        "slot": 1,
+        "replays": 1,
+        "capture_us": 0,
+        "output": 2,
+        "ids_sha256": "d7825e45f1a5b9c56a15cbab0ed1fa58964eaeeaec77445011ad30fe283dc810"
+      },
+      {
+        "input_tokens": 19,
+        "stop": "length",
+        "prefill_us": 105476,
+        "decode_us": 1526528,
+        "slot": 0,
+        "replays": 31,
+        "capture_us": 0,
+        "output": 32,
+        "ids_sha256": "e16afa2aef1e3a58339d398b7cd858a7a479a04ed90508633886dc445518c971"
+      },
+      {
+        "input_tokens": 19,
+        "stop": "length",
+        "prefill_us": 214098,
+        "decode_us": 1440427,
+        "slot": 1,
+        "replays": 31,
+        "capture_us": 0,
+        "output": 32,
+        "ids_sha256": "ad20631d5bf3c0c46bf6320cf1a61826ed75d7376663cee4a46ffbfb13910622"
+      },
+      {
+        "input_tokens": 2112,
+        "stop": "eos",
+        "prefill_us": 6348896,
+        "decode_us": 515344,
+        "slot": 0,
+        "replays": 7,
+        "capture_us": 0,
+        "output": 8,
+        "ids_sha256": "1ef2e0071a36680b567b3009ae212c4d7dcad7530169695d99d58b6d091fc7ea"
+      },
+      {
+        "input_tokens": 2112,
+        "stop": "length",
+        "prefill_us": 6557609,
+        "decode_us": 1693096,
+        "slot": 1,
+        "replays": 31,
+        "capture_us": 0,
+        "output": 32,
+        "ids_sha256": "fb42900c5ad7a2cf0efa5de77e71e62426c2d68b231a892113483adcad1bcce7"
+      },
+      {
+        "input_tokens": 128,
+        "stop": "length",
+        "prefill_us": 287305,
+        "decode_us": 1282343,
+        "slot": 0,
+        "replays": 31,
+        "capture_us": 0,
+        "output": 32,
+        "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c"
+      }
+    ],
+    "eight": [
+      {
+        "input_tokens": 8192,
+        "stop": "eos",
+        "prefill_us": 11299373,
+        "decode_us": 3528913,
+        "slot": 0,
+        "replays": 128,
+        "capture_us": 4836,
+        "output": 129,
+        "ids_sha256": "ab27bf6d0eee28492d0277df8127f3431266eb66e732dc1bb6db1e23053a4c8a"
+      },
+      {
+        "input_tokens": 8192,
+        "stop": "eos",
+        "prefill_us": 13444096,
+        "decode_us": 165528,
+        "slot": 0,
+        "replays": 7,
+        "capture_us": 0,
+        "output": 8,
+        "ids_sha256": "1ef2e0071a36680b567b3009ae212c4d7dcad7530169695d99d58b6d091fc7ea"
+      },
+      {
+        "input_tokens": 8192,
+        "stop": "eos",
+        "prefill_us": 10899837,
+        "decode_us": 3030145,
+        "slot": 0,
+        "replays": 128,
+        "capture_us": 0,
+        "output": 129,
+        "ids_sha256": "ab27bf6d0eee28492d0277df8127f3431266eb66e732dc1bb6db1e23053a4c8a"
+      }
+    ],
+    "long": [
+      {
+        "input_tokens": 131072,
+        "stop": "length",
+        "prefill_us": 186887898,
+        "decode_us": 4685291,
+        "slot": 0,
+        "replays": 191,
+        "capture_us": 6109,
+        "output": 192,
+        "ids_sha256": "a87da67affd15218a533c1e92a354ee0e8638a8b28408ca643f4914e944e0e31"
+      },
+      {
+        "input_tokens": 131072,
+        "stop": "eos",
+        "prefill_us": 195815598,
+        "decode_us": 189997,
+        "slot": 0,
+        "replays": 7,
+        "capture_us": 0,
+        "output": 8,
+        "ids_sha256": "1ef2e0071a36680b567b3009ae212c4d7dcad7530169695d99d58b6d091fc7ea"
+      }
+    ]
+  },
+  "dependencies": [
+    "linux-vdso.so.1",
+    "librcptc_hip.so",
+    "librocblas.so.5",
+    "libgomp.so.1",
+    "libamdhip64.so.7",
+    "libstdc++.so.6",
+    "libm.so.6",
+    "libgcc_s.so.1",
+    "libc.so.6",
+    "libroctx64.so.4",
+    "libhipblaslt.so.1",
+    "libpthread.so.0",
+    "ld-linux-x86-64.so.2",
+    "libdl.so.2",
+    "librocm_kpack.so.0",
+    "librocprofiler-register.so.0",
+    "librt.so.1",
+    "libamd_comgr.so.3",
+    "libhsa-runtime64.so.1",
+    "liborigami.so.1",
+    "librocm_sysdeps_z.so.1",
+    "librocroller.so.1",
+    "librocm_sysdeps_zstd.so.1",
+    "libclang-cpp.so.24.0git",
+    "libLLVM.so.24.0git",
+    "librocm_sysdeps_elf.so.1",
+    "librocm_sysdeps_drm.so.2",
+    "librocm_sysdeps_drm_amdgpu.so.1",
+    "librocm_sysdeps_numa.so.1",
+    "librocm_sysdeps_liblzma.so.5",
+    "librocm_sysdeps_bz2.so"
+  ],
+  "text_adapter": [
+    "5",
+    "巴黎"
+  ]
+}

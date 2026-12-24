@@ -4,6 +4,8 @@
 
 **1.0.0-dev 开发版**面向 AMD Radeon AI PRO R9700（gfx1201），可运行 Qwen4-35B-A3B 的单卡、双卡推理和 HTTP 服务。支持正式 IQR-V4 和校准后的 CPTC Down 整模。CPU [编解码器](docs/format.md)支持 2、3、4 bit，HIP 计算路径使用 CPTC4 权重和 A8 激活。
 
+**[RadeonCPTC Direct 快速开始](docs/native-engine/direct.md)**　C++、HIP 和 rocBLAS 直接执行 Qwen4 全部 40 层，使用分页 i4r 和整步贪心解码图，无需 PyTorch 或 ATen。单张 R9700 上，[同一 128 token 短输入实测](benchmarks/results/20261224-direct/README.md)中 Direct 为 **43.96 tok/s**，旧 ATen 原型为 **16.20 tok/s**。目前限 TP1，部分输出与旧版有分歧。下方 MTP3 性能表属于集成版。
+
 **独立引擎原型** · [P0–P2 最新进展](docs/native-engine/progress.md) · [构建和运行](docs/native-engine/run.md) · [八阶段实测报告](benchmarks/results/20261223-native-engine/README.md)。[原生 C++ 复测](benchmarks/results/20261223-native-focus/README.md)中，双卡短输入 Decode 由 12.49 提高到 16.02 tok/s。保持原始 128K 输入和 192 步预算，实验选项 `--bf16-index` 让模型给出了加法函数。该结果限本题。下表为集成开发版的性能。
 
 ## Qwen4-35B-A3B 推理速度
