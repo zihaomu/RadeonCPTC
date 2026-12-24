@@ -13,6 +13,7 @@ from direct_parallel import check_counters, compare
 from service_trace import summarize
 from service_pairs import paired
 from direct_decode import score as score_decode
+from direct_tp2 import expert_bytes, expected_saving
 
 
 class Score(unittest.TestCase):
@@ -71,6 +72,16 @@ class Score(unittest.TestCase):
             with self.assertRaises(ValueError):
                 paired(folder)
 
+    def test_compact_packets(self):
+        self.assertEqual([expert_bytes(i,False) for i in range(1,5)],
+                         [49664,95744,141824,188416])
+        self.assertEqual([expert_bytes(i,True) for i in range(1,5)],
+                         [32256,62976,94208,124928])
+        row = dict(input_tokens=128,stop='length',output=8,rounds=2,accepted=4)
+        self.assertEqual(expected_saving([row],3), (2*63488+17408)*40)
+        with self.assertRaises(ValueError):
+            expected_saving([dict(row,input_tokens=513)],3)
+
     def test_decode_fixture(self):
         with TemporaryDirectory() as tmp:
             folder = Path(tmp)
@@ -93,10 +104,18 @@ class Score(unittest.TestCase):
             other = score_decode(folder, fixture, reverse, 0, False, baab=True)
             self.assertEqual(other["order"], reverse)
             self.assertEqual(other["speedup"], result["speedup"])
+            with self.assertRaises(ValueError):
+                score_decode(folder,fixture,launches,0,False,candidate_graph=True)
+            for name in ('b0','b1'):
+                path = folder / (name+'.jsonl')
+                signals = [dict(json.loads(line),replays=95) for line in path.read_text().splitlines()]
+                path.write_text("".join(json.dumps(r)+"\n" for r in signals))
+            mixed = score_decode(folder,fixture,launches,0,False,candidate_graph=True)
+            self.assertEqual(mixed["speedup"], result["speedup"])
             rows[-1]["ids"][-1] = 8
             dest.write_text("".join(json.dumps(r)+"\n" for r in rows))
             with self.assertRaises(ValueError):
-                score_decode(folder,fixture,launches,0,False)
+                score_decode(folder,fixture,launches,0,False,candidate_graph=True)
 
     def test_published_decode(self):
         # Check the public timings independently without weights or prompt text.

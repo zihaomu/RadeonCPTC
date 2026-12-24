@@ -40,7 +40,7 @@ def summarize(values):
     return result
 
 
-def score(folder, fixture, names, depth, graph, *, baab=False):
+def score(folder, fixture, names, depth, graph, *, baab=False, candidate_graph=False):
     if len(names) != 4 or len(set(names)) != 4:
         raise ValueError('four independent launches required')
     inputs = [list(map(int, line.split())) for line in fixture.read_text().splitlines()]
@@ -52,7 +52,9 @@ def score(folder, fixture, names, depth, graph, *, baab=False):
     for i,j in ((0,1),(1,3),(3,5),(2,4),(6,7)):
         if inputs[i]!=inputs[j] or ref[i]['ids']!=ref[j]['ids']:
             raise ValueError('repeated prompt or output differs')
-    launches = {n:launch(folder,n,inputs,depth,graph,ref) for n in names}
+    design = 'BAAB' if baab else 'ABBA'
+    launches = {n:launch(folder,n,inputs,depth,graph or (candidate_graph and variant=='B'),ref)
+                for n,variant in zip(names,design)}
     # Pair by prompt ordinal. Only the first request of each process is warmup.
     # Keep the actual launch sequence in the report, independent of the ratio.
     pairs = ((1,0), (2,3)) if baab else ((0,1), (3,2))
@@ -70,7 +72,8 @@ def score(folder, fixture, names, depth, graph, *, baab=False):
                                      'proposed','accepted','stop','capture_us','replays')}
         digest = sha256(json.dumps(row['ids']).encode()).hexdigest()
         return dict(**values, output=len(row['ids']), output_sha256=digest)
-    return dict(mtp=depth, graph=graph, order=names, design='BAAB' if baab else 'ABBA',
+    return dict(mtp=depth, graph=graph, candidate_graph=graph or candidate_graph,
+                order=names, design=design,
                 fixture_sha256=sha256(fixture.read_bytes()).hexdigest(),
                 all_ids_stops_counters_match=True,
                 speedup={g:{k:summarize(v) for k,v in values.items()} for g,values in groups.items()},
@@ -89,10 +92,14 @@ if __name__=='__main__':
     command.add_argument('names',nargs=4,help='four JSONL file stems in launch order')
     command.add_argument('--baab',action='store_true',help='run order is BAAB instead of ABBA')
     command.add_argument('--mtp',type=int, choices=range(4), default=0)
-    command.add_argument('--graph',action='store_true')
+    flags = command.add_mutually_exclusive_group()
+    flags.add_argument('--graph',action='store_true',help='both versions replay graphs')
+    flags.add_argument('--candidate-graph',action='store_true',help='only version B replays graphs')
     args = ap.parse_args()
     if args.action=='prepare':
         from tokenizers import Tokenizer
         prepare(Tokenizer.from_file(args.tokenizer),args.fixture)
     else:
-        print(json.dumps(score(args.folder, args.fixture, args.names, args.mtp, args.graph, baab=args.baab),indent=2))
+        result = score(args.folder, args.fixture, args.names, args.mtp, args.graph,
+                       baab=args.baab, candidate_graph=args.candidate_graph)
+        print(json.dumps(result,indent=2))
