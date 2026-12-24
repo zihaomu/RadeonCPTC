@@ -95,6 +95,35 @@ __global__ void norm_hc(const B* h,const B* w,B* flat,float* z) {
         flat[base+i]=b(v);
     }
 }
+// Both HC projections read the same 8192 normalized channels. One block
+// handles the four injection gates. The other 64 blocks compute the 256
+// hidden channels, preserving the two BF16 roundings before SiLU.
+template<int Rows>
+__global__ void hc_project(const B* x,const B* down,const B* inject,B* hidden,B* gates) {
+    int lane=threadIdx.x%32;
+    bool gate=blockIdx.x==0;
+    int j=(gate?0:int(blockIdx.x)-1)*4+threadIdx.x/32;
+    auto w=(gate?inject:down)+j*8192;
+    float acc[Rows]{};
+#pragma unroll 8
+    for(int i=8*lane;i<8192;i+=256) {
+        Vec weight=*reinterpret_cast<const Vec*>(w+i);
+#pragma unroll
+        for(int r=0;r<Rows;r++) {
+            Vec a=*reinterpret_cast<const Vec*>(x+r*8192+i);
+#pragma unroll
+            for(int d=0;d<8;d++) acc[r]=fmaf(f(a[d]),f(weight[d]),acc[r]);
+        }
+    }
+#pragma unroll
+    for(int r=0;r<Rows;r++) {
+        B v=b(wave_sum(acc[r]));
+        if(!lane) {
+            if(gate) gates[r*4+j]=v;
+            else hidden[r*256+j]=b(silu(roundb(f(v)/4)));
+        }
+    }
+}
 __global__ void silu_quarter(B* x) {
     int i=blockIdx.x*256+threadIdx.x;
     x[i]=b(silu(f(b(f(x[i])/4))));
@@ -113,11 +142,24 @@ inline void hc(Math& op,const Layer& l,const std::string& p,const B* h,B* x,B* g
     auto flat=op.scratch.take<B>(m*8192);
     auto z=op.scratch.take<float>(m*8192);
     norm_hc<<<m*4,256,0,op.s>>>(h,l.get(p+"hc_norm").data,flat,z);
-    auto hidden=op.proj(flat,l.get(p+"hc_down"),m);
-    silu_quarter<<<m,256,0,op.s>>>(hidden);
+    auto down=l.get(p+"hc_down");
+    auto hidden=op.scratch.take<B>(m*256);
+    bool fused=g && (m==1 || (op.strict && m<=4));
+    if(fused) {
+        auto inject=l.get(p+"hc_inject");
+        switch(m) {
+            case 1: hc_project<1><<<65,128,0,op.s>>>(flat,down.data,inject.data,hidden,g);break;
+            case 2: hc_project<2><<<65,128,0,op.s>>>(flat,down.data,inject.data,hidden,g);break;
+            case 3: hc_project<3><<<65,128,0,op.s>>>(flat,down.data,inject.data,hidden,g);break;
+            case 4: hc_project<4><<<65,128,0,op.s>>>(flat,down.data,inject.data,hidden,g);break;
+        }
+    } else {
+        op.linear(flat,down,hidden,m);
+        silu_quarter<<<m,256,0,op.s>>>(hidden);
+    }
     auto mix=op.proj(hidden,l.get(p+"hc_up"),m);
     collapse<<<m*8,256,0,op.s>>>(z,mix,x);
-    if(g) op.linear(flat,l.get(p+"hc_inject"),g,m);
+    if(g && !fused) op.linear(flat,l.get(p+"hc_inject"),g,m);
 }
 template<typename T>
 __global__ void inject(B* h,const B* g,const T* y) {

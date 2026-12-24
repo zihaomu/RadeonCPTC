@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "../src/direct/attention.hpp"
-#include "../src/direct/moe.hpp"
+#include "../src/direct/predictor.hpp"
+#include "../src/direct/weights.hpp"
 #include <numeric>
 #include <random>
 
@@ -86,6 +86,109 @@ void check_trials() {
         require(host(rows+i*ple_size,ple_size)==host(data+(i+1)*8192,ple_size),"PLE rollback mismatch");
 }
 
+// The full vocabulary and both shards must select the same global ID.
+// Cover ties across devices, the final column and invalid logits.
+void check_vocabulary() {
+    Arena space(12<<20);
+    constexpr int m=4,n=vocab_size/2;
+    std::vector<B> all(m*vocab_size,pack_bf(-3.f));
+    all[5]=all[n+1]=pack_bf(1.f);
+    all[2*vocab_size-1]=pack_bf(9.f);
+    all[2*vocab_size+n]=pack_bf(4.f);
+    all[3*vocab_size+n+9]=pack_bf(INFINITY);
+    auto blocks=space.take<Candidate>(m*vocab_groups);
+    auto winners=space.take<Candidate>(m);
+    auto output=space.take<int>(m);
+    auto full=space.upload<B>(all.data(),all.size());
+    vocab_blocks<<<dim3(vocab_groups,m),256>>>(full,blocks,0);
+    top_token<vocab_groups><<<m,256>>>(blocks,nullptr,nullptr,output);
+    const std::vector<int> expected{5,vocab_size-1,n,-1};
+    require(host(output,m)==expected,"full vocabulary winner");
+    for(int rank:{1,0}) {
+        std::vector<B> shard(m*n);
+        for(int i=0;i<m;i++)
+            std::copy_n(all.data()+i*vocab_size+rank*n,n,shard.data()+i*n);
+        auto values=space.upload<B>(shard.data(),shard.size());
+        vocab_blocks<<<dim3(shard_groups,m),256>>>(values,blocks,rank*n);
+        if(rank) top_token<shard_groups><<<m,256>>>(blocks,nullptr,winners,nullptr);
+        else top_token<shard_groups><<<m,256>>>(blocks,winners,nullptr,output);
+    }
+    check(hipGetLastError());
+    require(host(output,m)==expected,"sharded vocabulary winner");
+}
+
+template<int Rows>
+void check_hc() {
+    Arena space(8<<20);
+    std::mt19937 gen(1234+Rows);
+    auto data=[&](int n) {
+        std::vector<B> v(n);
+        for(auto& x:v) x=pack_bf((int(gen()%8192)-4096)*0.0001f);
+        return space.upload<B>(v.data(),v.size());
+    };
+    Matrix down{data(256*8192),256,8192},inject{data(4*8192),4,8192};
+    auto x=data(Rows*8192);
+    auto ref=space.take<B>(Rows*256);
+    auto ref_gate=space.take<B>(Rows*4);
+    auto compare=[&](Matrix w,B* out) {
+        if constexpr(Rows==1) gemv<<<(w.n+7)/8,256>>>(x,w,out);
+        else verify_mv<Rows><<<(w.n+7)/8,256>>>(x,w,out);
+    };
+    compare(down,ref);
+    silu_quarter<<<Rows,256>>>(ref);
+    compare(inject,ref_gate);
+    auto y=space.take<B>(Rows*256);
+    auto gate=space.take<B>(Rows*4);
+    hc_project<Rows><<<65,128>>>(x,down.data,inject.data,y,gate);
+    check(hipGetLastError());
+    require(host(y,Rows*256)==host(ref,Rows*256),"fused HC SiLU drift");
+    require(host(gate,Rows*4)==host(ref_gate,Rows*4),"fused HC injection drift");
+}
+
+// A non-contiguous map, a page transition, complete groups and partial
+// tails ensure that a shared key never crosses head or position boundaries.
+void check_shared_keys() {
+    Arena space(12<<20);
+    constexpr int m=4;
+    std::mt19937 gen(927);
+    std::vector<KVPage> pages(9);
+    for(auto& page:pages) for(auto& kv:page.kv) for(auto& v:kv) {
+        for(int i=0;i<256;i++) v[i]=U(gen());
+        v[256]=v[258]=0;
+        v[257]=v[259]=U(0x30+gen()%10);
+    }
+    std::vector<int> map{1,3,5,7,0,2,4,6,8};
+    std::vector<B> q(m*4096);
+    for(auto& x:q) x=pack_bf((int(gen()%2048)-1024)*0.001f);
+    auto query=space.upload<B>(q.data(),q.size());
+    Step step{0,2047};
+    KV cache{space.upload<KVPage>(pages.data(),pages.size()),
+             space.upload<int>(map.data(),map.size()),space.upload<Step>(&step,1),nullptr,9};
+    std::vector<int> index(m*window);
+    for(int r=0;r<m;r++) for(int i=0;i<2048+r;i++)
+        index[r*window+i]=i<2048?(511-i/4)*4+i%4:i;
+    auto ids=space.upload<int>(index.data(),index.size());
+    int size=m*16*window;
+    auto reference=space.take<float>(size);
+    auto shared=space.take<float>(size);
+    for(auto p:{reference,shared}) check(hipMemset(p,0xff,size*sizeof(float)));
+    attention_scores<1><<<dim3(257,m,16),256>>>(cache,ids,query,reference);
+    attention_scores<8><<<dim3(257,m,2),256>>>(cache,ids,query,shared);
+    check(hipGetLastError());
+    auto a=host(reference,size),b=host(shared,size);
+    require(!std::memcmp(a.data(),b.data(),size*sizeof(float)),"grouped query score mismatch");
+    softmax<<<16*m,256>>>(cache,reference);
+    int n=m*16*slices*256;
+    auto ref=space.take<float>(n);
+    auto val=space.take<float>(n);
+    for(auto p:{ref,val}) check(hipMemset(p,0xff,n*sizeof(float)));
+    attend_values<4><<<dim3(slices,m,4),128>>>(cache,ids,reference,ref);
+    attend_values<8><<<dim3(slices,m,2),128>>>(cache,ids,reference,val);
+    check(hipGetLastError());
+    a=host(ref,n);b=host(val,n);
+    require(!std::memcmp(a.data(),b.data(),n*sizeof(float)),"grouped value mismatch");
+}
+
 void check_selection() {
     Arena space(2<<20);
     for(int visible:{1,2048,2051,2052,2055,131071,262144}) {
@@ -119,6 +222,9 @@ int main() try {
     check_mv<2048,512>();
     check_selection();
     check_trials();
+    check_vocabulary();
+    check_hc<1>();check_hc<2>();check_hc<3>();check_hc<4>();
+    check_shared_keys();
     return 0;
 } catch(const std::exception& ex) {
     std::cerr<<ex.what()<<'\n';

@@ -159,19 +159,33 @@ __device__ inline int length(int visible) {return min(visible/4,512)*4+visible%4
 __device__ inline float dequant(int code,float scale) {
     return roundb((float((code^8)-8)+0.5f)*scale);
 }
+// Each i4r K head serves eight query heads. Decode its eight packed
+// nibbles once per wave, then keep the original FP32 FMA and wave order
+// independently for every query. No changes to the causal ID list.
+template<int Heads>
 __global__ void attention_scores(KV cache,const int* ids,const B* q,float* logits) {
-    int r=blockIdx.y,h=blockIdx.z,j=blockIdx.x*8+threadIdx.x/32,t=threadIdx.x%32;
+    static_assert(Heads>0 && 8%Heads==0);
+    int r=blockIdx.y,h=blockIdx.z*Heads,j=blockIdx.x*8+threadIdx.x/32,t=threadIdx.x%32;
     if(j>=length(cache.step->pos+r+1)) return;
     int id=ids[r*window+j];
     auto row=cache.page(id).kv[id%page_size][h/8];
     float scale=__half2float(reinterpret_cast<const __half*>(row+256)[0]);
     unsigned bits=reinterpret_cast<const unsigned*>(row)[t];
-    Vec v=reinterpret_cast<const Vec*>(q)[(r*16+h)*32+t];
-    float dot=0;
+    Vec query[Heads];
 #pragma unroll
-    for(int i=0;i<8;i++) dot=fmaf(f(v[i]),dequant((bits>>(4*i))&15,scale),dot);
-    dot=wave_sum(dot);
-    if(!t) logits[(r*16+h)*window+j]=roundb(dot)/16;
+    for(int u=0;u<Heads;u++) query[u]=reinterpret_cast<const Vec*>(q)[(r*16+h+u)*32+t];
+    float dot[Heads]{};
+#pragma unroll
+    for(int i=0;i<8;i++) {
+        float key=dequant((bits>>(4*i))&15,scale);
+#pragma unroll
+        for(int u=0;u<Heads;u++) dot[u]=fmaf(f(query[u][i]),key,dot[u]);
+    }
+#pragma unroll
+    for(int u=0;u<Heads;u++) {
+        float value=wave_sum(dot[u]);
+        if(!t) logits[(r*16+h+u)*window+j]=roundb(value)/16;
+    }
 }
 __global__ void softmax(KV cache,float* logits) {
     logits+=blockIdx.x*window;
@@ -189,13 +203,14 @@ __global__ void softmax(KV cache,float* logits) {
     for(int j=threadIdx.x;j<n;j+=256) logits[j]=roundb(logits[j]/sum);
 }
 constexpr int slices=(window+63)/64;
+template<int Heads>
 __global__ void attend_values(KV cache,const int* ids,const float* logits,float* partial) {
-    int r=blockIdx.y,h=blockIdx.z*4,t=threadIdx.x;
+    int r=blockIdx.y,h=blockIdx.z*Heads,t=threadIdx.x;
     int start=blockIdx.x*64,n=length(cache.step->pos+r+1);
     if(start>=n) return;
-    float a[4]{},c[4]{};
+    float a[Heads]{},c[Heads]{};
     // Selection always emits complete groups in order, followed by a
-    // partial group. Four tokens share the same page, four heads share V.
+    // partial group. Four tokens share the same page, neighboring heads share V.
     for(int j=start;j<min(n,start+64);j+=4) {
         int id=ids[r*window+j];
         auto& page=cache.page(id);
@@ -206,7 +221,7 @@ __global__ void attend_values(KV cache,const int* ids,const float* logits,float*
             int v=row[128+t];
             float lo=dequant(v&15,scale),hi=dequant(v>>4,scale);
 #pragma unroll
-            for(int u=0;u<4;u++) {
+            for(int u=0;u<Heads;u++) {
                 float p=logits[(r*16+h+u)*window+j+d];
                 a[u]=fmaf(p,lo,a[u]);
                 c[u]=fmaf(p,hi,c[u]);
@@ -214,7 +229,7 @@ __global__ void attend_values(KV cache,const int* ids,const float* logits,float*
         }
     }
 #pragma unroll
-    for(int u=0;u<4;u++) {
+    for(int u=0;u<Heads;u++) {
         auto dst=partial+((r*16+h+u)*slices+blockIdx.x)*256;
         dst[t*2]=a[u];
         dst[t*2+1]=c[u];
@@ -251,9 +266,11 @@ inline void attention(Math& op,const Layer& l,KV cache,const B* x,B* y,int m,int
     auto partial=op.scratch.take<float>(m*16*slices*256);
     auto result=op.scratch.take<B>(m*4096);
     int bound=std::min(max_pos,window);
-    attention_scores<<<dim3((bound+7)/8,m,16),256,0,s>>>(cache,ids,q,logits);
+    attention_scores<8><<<dim3((bound+7)/8,m,2),256,0,s>>>(cache,ids,q,logits);
     softmax<<<m*16,256,0,s>>>(cache,logits);
-    attend_values<<<dim3((bound+63)/64,m,4),128,0,s>>>(cache,ids,logits,partial);
+    // Single-row decode still needs enough blocks to fill the device.
+    if(m<4) attend_values<4><<<dim3((bound+63)/64,m,4),128,0,s>>>(cache,ids,logits,partial);
+    else attend_values<8><<<dim3((bound+63)/64,m,2),128,0,s>>>(cache,ids,logits,partial);
     finish_attention<<<dim3(16,m),256,0,s>>>(cache,qg,partial,result);
     op.linear(result,l.get("attn_output"),y,m);
 }

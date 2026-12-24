@@ -7,67 +7,91 @@ namespace direct {
 constexpr int vocab_size=248320;
 struct Candidate {float value;int id;};
 constexpr int vocab_groups=(vocab_size+255)/256;
-__global__ void argmax(const B* logits,Candidate* blocks,int* output) {
+static_assert(vocab_size%512==0);
+constexpr int shard_groups=vocab_groups/2;
+
+__device__ inline Candidate best_in_block(Candidate c) {
+    float peak=reduce<true>(c.value);
+    int id=-int(reduce<true>(peak==c.value?-float(c.id):-float(vocab_size)));
+    return {peak,id};
+}
+
+// The two shards span contiguous ranges of full 256-token blocks. Preserve
+// global IDs so ties always select the smallest token across both ranks.
+__global__ void vocab_blocks(const B* logits,Candidate* blocks,int first) {
     int i=blockIdx.x*256+threadIdx.x;
-    float v=-INFINITY;
-    int id=vocab_size;
-    blocks+=blockIdx.y*vocab_groups;
-    if(logits) {
-        if(i<vocab_size) {v=f(logits[blockIdx.y*vocab_size+i]);id=i;}
-    } else {
-        for(;i<vocab_groups;i+=256) {
-            Candidate next=blocks[i];
-            if(next.value>v || (next.value==v && next.id<id)) {v=next.value;id=next.id;}
-        }
+    int row=blockIdx.y*gridDim.x;
+    Candidate best=best_in_block({f(logits[row*256+i]),first+i});
+    if(!threadIdx.x) blocks[row+blockIdx.x]=best;
+}
+template<int Groups>
+__global__ void top_token(const Candidate* blocks,const Candidate* peer,
+                          Candidate* winner,int* output) {
+    int row=blockIdx.x,t=threadIdx.x;
+    Candidate best={-INFINITY,vocab_size};
+    if(!t && peer) best=peer[row];
+    for(int i=t;i<Groups;i+=256) {
+        auto v=blocks[row*Groups+i];
+        if(v.value>best.value || (v.value==best.value && v.id<best.id)) best=v;
     }
-    float peak=reduce<true>(v);
-    int result=-int(reduce<true>(peak==v?-float(id):-float(vocab_size)));
-    if(!threadIdx.x) {
-        if(output) output[blockIdx.y]=isfinite(peak)?result:-1;
-        else blocks[blockIdx.x]={peak,result};
+    best=best_in_block(best);
+    if(!t) {
+        if(winner) winner[row]=best;
+        else output[row]=isfinite(best.value)?best.id:-1;
     }
 }
-// Vocabulary rows are independent. Keep all hidden channels on each
-// device and gather only the second range of logits for stable argmax.
-inline void vocabulary(Peer& peer,Math& op,const B* x,Matrix lm,B* out,int m) {
+
+// Each rank reduces its own vocabulary. Transfer a single (score, ID)
+// pair per row, including every position of a verification block.
+inline void vocabulary(Peer& peer,Math& op,const B* x,Matrix lm,int* next,int m) {
     auto& worker=*peer.worker;
-    size_t bytes=m*2048*sizeof(B);
-    require(bytes<=peer.capacity && m>=1 && m<=4,"invalid TP2 vocabulary packet");
-    auto run=[&](hipStream_t stream,Matrix w,const B* a,B* y,int pitch) {
-        int blocks=(w.n+7)/8;
-        if(m==1) gemv<<<blocks,256,0,stream>>>(a,w,y);
-        if(m==2) verify_mv<2><<<blocks,256,0,stream>>>(a,w,y,pitch);
-        if(m==3) verify_mv<3><<<blocks,256,0,stream>>>(a,w,y,pitch);
-        if(m==4) verify_mv<4><<<blocks,256,0,stream>>>(a,w,y,pitch);
+    size_t bytes=m*2048*sizeof(B), reply=m*sizeof(Candidate);
+    require(m>=1 && m<=4 && lm.n==vocab_size/2 && bytes<=peer.capacity &&
+            reply*(shard_groups+1)<=peer.capacity,"invalid TP2 vocabulary packet");
+    auto logits=op.scratch.take<B>(m*lm.n);
+    auto blocks=op.scratch.take<Candidate>(m*shard_groups);
+    auto remote=op.scratch.take<Candidate>(m);
+    auto run=[&](hipStream_t stream,Matrix w,const B* a,B* y) {
+        int grid=w.n/8;
+        if(m==1) gemv<<<grid,256,0,stream>>>(a,w,y);
+        if(m==2) verify_mv<2><<<grid,256,0,stream>>>(a,w,y);
+        if(m==3) verify_mv<3><<<grid,256,0,stream>>>(a,w,y);
+        if(m==4) verify_mv<4><<<grid,256,0,stream>>>(a,w,y);
         check(hipGetLastError());
     };
     peer.ready.record(op.s);
-    run(op.s,lm,x,out,vocab_size);
+    run(op.s,lm,x,logits);
+    vocab_blocks<<<dim3(shard_groups,m),256,0,op.s>>>(logits,blocks,0);
     {
         OnPeer device;
         auto s=worker.stream.s;
         peer.ready.wait(s);
         auto input=static_cast<B*>(worker.packet.ptr);
         check(hipMemcpyPeerAsync(input,1,x,0,bytes,s));
-        run(s,worker.lm,input,worker.output,lm.n);
-        for(int i=0;i<m;i++)
-            check(hipMemcpyPeerAsync(out+i*vocab_size+lm.n,0,worker.output+i*lm.n,1,lm.n*sizeof(B),s));
+        run(s,worker.lm,input,worker.output);
+        // The input packet is free after GEMV on this same stream.
+        auto local=static_cast<Candidate*>(worker.packet.ptr);
+        auto winner=local+shard_groups*m;
+        vocab_blocks<<<dim3(shard_groups,m),256,0,s>>>(worker.output,local,lm.n);
+        top_token<shard_groups><<<m,256,0,s>>>(local,nullptr,winner,nullptr);
+        check(hipGetLastError());
+        check(hipMemcpyPeerAsync(remote,0,winner,1,reply,s));
         worker.done.record(s);
     }
     worker.done.wait(op.s);
+    top_token<shard_groups><<<m,256,0,op.s>>>(blocks,remote,nullptr,next);
     peer.calls++;
-    peer.bytes+=bytes+m*lm.n*sizeof(B);
+    peer.bytes+=bytes+reply;
 }
 inline void sample_rows(Math& op,const Layer& head,Matrix lm,const B* h,int* next,int m,Peer* peer) {
     Mark mark(op.scratch);
     auto x=op.scratch.take<B>(m*2048);
     hc(op,head,"output_",h,x,nullptr,m);
-    auto logits=op.scratch.take<B>(m*vocab_size);
-    if(peer) vocabulary(*peer,op,x,lm,logits,m);
-    else op.linear(x,lm,logits,m);
+    if(peer) return vocabulary(*peer,op,x,lm,next,m);
+    auto logits=op.proj(x,lm,m);
     auto blocks=op.scratch.take<Candidate>(vocab_groups*m);
-    argmax<<<dim3(vocab_groups,m),256,0,op.s>>>(logits,blocks,nullptr);
-    argmax<<<dim3(1,m),256,0,op.s>>>(nullptr,blocks,next);
+    vocab_blocks<<<dim3(vocab_groups,m),256,0,op.s>>>(logits,blocks,0);
+    top_token<vocab_groups><<<m,256,0,op.s>>>(blocks,nullptr,nullptr,next);
 }
 __global__ void draft_position(Step* dst,const Step* source,int delta) {
     *dst={source->slot,source->pos+delta};
