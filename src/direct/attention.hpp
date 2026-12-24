@@ -78,19 +78,37 @@ __global__ void preserve_tail(KV cache,const B* qk,int m) {
 }
 // A group is visible only after its fourth token. The remaining 0..3 rows
 // always participate in attention, even beyond the sparse cutoff.
-__global__ void index_scores(KV cache,const float* query,float* scores,int stride) {
-    int r=blockIdx.y,count=(cache.step->pos+r+1)/4;
-    int group=blockIdx.x*256+threadIdx.x;
-    if(count<=512 || group>=count) return;
-    auto key=cache.page(group*4).index[group%(page_size/4)];
-    float a[4]={};
-#pragma unroll 8
-    for(int t=0;t<128;t++) {
-        float k=f(key[t]);
+// Load each paged key as sixteen aligned vectors. During prefill a lane
+// reuses the key for eight adjacent queries. Every query keeps its own
+// causal cutoff and the same sequence of 128 FP32 multiply-adds per head.
+template<int Rows>
+__global__ void index_scores(KV cache,const float* __restrict__ query,float* scores,int stride,int rows) {
+    int r=blockIdx.y*Rows,group=blockIdx.x*128+threadIdx.x;
+    int last=min(r+Rows,rows);
+    int end=(cache.step->pos+last)/4;
+    if(end<=512 || group>=end) return;
+    auto k=reinterpret_cast<const Vec*>(cache.page(group*4).index[group%(page_size/4)]);
+    float acc[Rows][4]{};
+#pragma unroll 2
+    for(int i=0;i<16;i++) {
+        Vec chunk=k[i];
 #pragma unroll
-        for(int h=0;h<4;h++) a[h]=fmaf(query[r*512+h*128+t],k,a[h]);
+        for(int a=0;a<Rows;a++) {
+            auto q=query+min(r+a,rows-1)*512+i*8;
+#pragma unroll
+            for(int h=0;h<4;h++)
+#pragma unroll
+                for(int t=0;t<8;t++) acc[a][h]=fmaf(q[h*128+t],f(chunk[t]),acc[a][h]);
+        }
     }
-    scores[r*stride+group]=(fmaxf(a[0],0.f)+fmaxf(a[1],0.f))+(fmaxf(a[2],0.f)+fmaxf(a[3],0.f));
+#pragma unroll
+    for(int a=0;a<Rows;a++) {
+        int count=(cache.step->pos+r+a+1)/4;
+        if(r+a<last && count>512 && group<count) {
+            auto p=acc[a];
+            scores[(r+a)*stride+group]=(fmaxf(p[0],0.f)+fmaxf(p[1],0.f))+(fmaxf(p[2],0.f)+fmaxf(p[3],0.f));
+        }
+    }
 }
 // Find the 512th largest nonnegative FP32 score by radix selection. Break
 // ties by earliest position and sort only the retained groups.
@@ -259,7 +277,11 @@ inline void attention(Math& op,const Layer& l,KV cache,const B* x,B* y,int m,int
     if(seed_only) return;
     int stride=max_pos/4;
     auto scores=op.scratch.take<float>(m*stride);
-    if(stride>512) index_scores<<<dim3((stride+255)/256,m),256,0,s>>>(cache,query,scores,stride);
+    if(stride>512) {
+        int blocks=(stride+127)/128;
+        if(m<8) index_scores<1><<<dim3(blocks,m),128,0,s>>>(cache,query,scores,stride,m);
+        else index_scores<8><<<dim3(blocks,(m+7)/8),128,0,s>>>(cache,query,scores,stride,m);
+    }
     auto ids=op.scratch.take<int>(m*window);
     select_blocks<<<m,256,0,s>>>(cache,scores,stride,ids);
     auto logits=op.scratch.take<float>(m*16*window);

@@ -145,6 +145,47 @@ void check_hc() {
     require(host(gate,Rows*4)==host(ref_gate,Rows*4),"fused HC injection drift");
 }
 
+// Cross the sparse cutoff, a non-contiguous page boundary and the end
+// of a partial eight-query tile. Masked scores must remain untouched.
+void check_index_scores() {
+    Arena space(4<<20);
+    std::mt19937 rng(382);
+    constexpr int m=15,pos=2045,stride=640;
+    std::vector<KVPage> pages(9);
+    auto sample=[&] {return float(int(rng()%4096)-2048)/1024.f;};
+    for(auto& page:pages)
+        for(auto& k:page.index)
+            for(auto& v:k) v=pack_bf(sample());
+    int map[]={8,0,1,2,3,4,5,6,7};
+    Step step{0,pos};
+    KV cache{space.upload<KVPage>(pages.data(),pages.size()),space.upload<int>(map,9),
+             space.upload<Step>(&step,1),nullptr,9};
+    std::vector<float> q(m*512),reference(m*stride,-1.f);
+    for(auto& v:q) v=sample();
+    auto query=space.upload<float>(q.data(),q.size());
+    auto single=space.upload<float>(reference.data(),reference.size());
+    auto tile=space.upload<float>(reference.data(),reference.size());
+    index_scores<1><<<dim3(stride/128,m),128>>>(cache,query,single,stride,m);
+    index_scores<8><<<dim3(stride/128,(m+7)/8),128>>>(cache,query,tile,stride,m);
+    check(hipGetLastError());
+    for(int r=0;r<m;r++) {
+        int count=(pos+r+1)/4;
+        if(count<=512) continue;
+        for(int group=0;group<count;group++) {
+            const auto& key=pages[map[group/64]].index[group%64];
+            float sums[4]{};
+            for(int h=0;h<4;h++) {
+                for(int i=0;i<128;i++)
+                    sums[h]=std::fma(q[r*512+h*128+i],unpack(key[i]),sums[h]);
+                sums[h]=std::max(sums[h],0.f);
+            }
+            reference[r*stride+group]=(sums[0]+sums[1])+(sums[2]+sums[3]);
+        }
+    }
+    require(host(single,m*stride)==reference,"single-row index mismatch");
+    require(host(tile,m*stride)==reference,"tiled index mismatch");
+}
+
 // A non-contiguous map, a page transition, complete groups and partial
 // tails ensure that a shared key never crosses head or position boundaries.
 void check_shared_keys() {
@@ -225,6 +266,7 @@ int main() try {
     check_vocabulary();
     check_hc<1>();check_hc<2>();check_hc<3>();check_hc<4>();
     check_shared_keys();
+    check_index_scores();
     return 0;
 } catch(const std::exception& ex) {
     std::cerr<<ex.what()<<'\n';
