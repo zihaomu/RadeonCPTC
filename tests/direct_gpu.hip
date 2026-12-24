@@ -519,7 +519,7 @@ int main() try {
     check_graph_sequence();
     check_i8();
     check_gdn_projection<1>();check_gdn_projection<2>();
-    check_gdn_projection<3>();check_gdn_projection<4>();
+    check_gdn_projection<3>();check_gdn_projection<4>();check_gdn_projection<8>();
     check_mv<1024,2048>();
     check_mv<2048,512>();
     check_selection();

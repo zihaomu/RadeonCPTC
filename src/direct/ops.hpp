@@ -104,6 +104,7 @@ inline void linear_i8(hipStream_t stream,const B* x,Matrix w,B* y,int m) {
 
 struct Math {
     bool strict=false;
+    bool wide=enabled("RCPTC_WIDE_VERIFY");
     I* temp_weights=nullptr;
     rocblas_handle handle{};
     hipStream_t s;

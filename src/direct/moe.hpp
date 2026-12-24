@@ -198,7 +198,8 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
     // Only the WMMA path consumes tile metadata on the peer. Place ends
     // outside the small packet and size the reused buffers for the larger
     // of one 2048-wide token and its eight 512-wide routed activations.
-    bool compact=peer && !peer->packed_down && rows<=32 && (m==1 || !peer->verify_tiles);
+    bool compact=peer && !peer->packed_down && (rows<=32 || (m==8 && peer->wide && op.strict)) &&
+                 (m==1 || !peer->verify_tiles);
     int* ends=compact?nullptr:buf.take<int>(256);
     Tile* tiles=compact?nullptr:buf.take<Tile>(1+tile_capacity(rows));
     int width=compact?512:2048;

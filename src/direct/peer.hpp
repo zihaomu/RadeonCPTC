@@ -36,6 +36,7 @@ inline void capture_copy(hipStream_t s,void* dst,const void* src,size_t bytes) {
 struct Peer {
     bool graph_copies=enabled("RCPTC_GRAPH_COPY");
     bool packed_down=enabled("RCPTC_TP_PACKED");
+    bool wide=enabled("RCPTC_WIDE_VERIFY");
     bool verify_tiles=enabled("RCPTC_TP_WMMA");
     struct Worker {
         Stream stream;
@@ -46,9 +47,9 @@ struct Peer {
         std::unique_ptr<Arena> quant;
         Matrix lm;
         B* output;
-        explicit Worker(size_t rows) {
+        Worker(size_t rows,bool wide) {
             packet.allocate(rows*2304+8192);
-            output=weights.take<B>(std::max(rows*1024,size_t(4)*124160));
+            output=weights.take<B>(std::max(rows*1024,size_t(wide?8:4)*124160));
         }
         ~Worker() {(void)hipStreamSynchronize(stream.s);}
     };
@@ -107,7 +108,7 @@ struct Peer {
             if(status==hipErrorPeerAccessAlreadyEnabled) (void)hipGetLastError();
             else check(status);
         }
-        worker=std::make_unique<Worker>(rows);
+        worker=std::make_unique<Worker>(rows,wide);
     }
     ~Peer() {
         if(worker) {
