@@ -35,6 +35,7 @@ inline void capture_copy(hipStream_t s,void* dst,const void* src,size_t bytes) {
 
 struct Peer {
     bool graph_copies=enabled("RCPTC_GRAPH_COPY");
+    bool packed_down=enabled("RCPTC_TP_PACKED");
     bool verify_tiles=enabled("RCPTC_TP_WMMA");
     struct Worker {
         Stream stream;

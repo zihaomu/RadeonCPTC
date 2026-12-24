@@ -237,8 +237,13 @@ struct Loader {
                     std::copy_n(src+rank*half,half,dst);
                     std::copy_n(src+n,k/128,dst+half);
                 }
-                shard.cache=memory.take<I>(size_t(256)*half*k);
                 shard.scales=memory.upload<float>(gain.data(),gain.size());
+                if(down && peer->packed_down) {
+                    shard.codes=memory.upload<unsigned>(part.data(),part.size()/4);
+                    shard.book=memory.upload<I>(lut.data(),lut.size());
+                    return;
+                }
+                shard.cache=memory.take<I>(size_t(256)*half*k);
                 auto words=temp.upload<unsigned>(part.data(),part.size()/4);
                 auto book=temp.upload<I>(lut.data(),lut.size());
                 materialize<<<half*k/8,256>>>(words,book,shard.cache,k);

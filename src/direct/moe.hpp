@@ -158,7 +158,8 @@ inline B* parallel_experts(Math& op,Peer& peer,Expert here,Expert there,int rows
         if(!tiles) {
             cached_mv<N,K,K==2048><<<dim3(N/8,rows),128,0,stream>>>(bank,map(ids),map(inverse),
                                                            map(x),map(xs),dest,pitch);
-        } else if(rows<=32 && K==512) {
+        } else if(!bank.cache) {
+            require(bank.codes && bank.book,"missing packed expert bank");
             tile_mm<N,K,false>(stream,map(ends),map(tiles),rows,bank,map(x),map(xs),dest,pitch);
         } else {
             tile_mm<N,K,true>(stream,map(ends),map(tiles),rows,bank,map(x),map(xs),dest,pitch);
@@ -197,7 +198,7 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
     // Only the WMMA path consumes tile metadata on the peer. Place ends
     // outside the small packet and size the reused buffers for the larger
     // of one 2048-wide token and its eight 512-wide routed activations.
-    bool compact=peer && rows<=32 && (m==1 || !peer->verify_tiles);
+    bool compact=peer && !peer->packed_down && rows<=32 && (m==1 || !peer->verify_tiles);
     int* ends=compact?nullptr:buf.take<int>(256);
     Tile* tiles=compact?nullptr:buf.take<Tile>(1+tile_capacity(rows));
     int width=compact?512:2048;
@@ -208,7 +209,7 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
     auto logits=op.proj(x,l.get("ffn_gate_inp"),m);
     route<<<m,256,0,s>>>(logits,ids,gates);
     bin_routes<<<1,256,0,s>>>(ids,ends,inverse,rows);
-    if(m>1 && tiles) pack_tiles<<<1,256,0,s>>>(ends,tiles);
+    if((m>1 || peer) && tiles) pack_tiles<<<1,256,0,s>>>(ends,tiles);
     auto src=buf.take<B>(rows*2048);
     auto gu=buf.take<B>(rows*1024);
     auto result=buf.take<B>(rows*2048);
