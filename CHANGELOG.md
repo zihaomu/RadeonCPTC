@@ -1,5 +1,9 @@
 # Milestones
 
+## Direct HC, QSA and TP2 vocabulary kernels · 2026-12-24
+
+Direct fuses HC projections for decode and verification, shares i4r dequantization across heads and reuses paged index keys across adjacent queries. The second rank returns one eight-byte vocabulary candidate per position. [Paired tests and streaming checks](benchmarks/results/20261224-decode/README.md) cover TP1 Graph, TP2, greedy output, MTP, HTTP and state recovery. Across 28 paired TP2 greedy requests the median decode improvement was 7.3%. The checkpoint, KV layout and default draft depth are unchanged.
+
 ## Direct service on Radeon · 2026-12-24
 
 The [independent service](docs/native-engine/service.md) runs the same native executor as the C++ CLI. Rust handles request queues, SSE, session publication and tiered storage. Direct supports independent decode rows, versioned slot handles, shared sealed KV pages and explicit drain. The [qualification report](benchmarks/results/20261224-service/README.md) separates service, CLI and restart measurements. A separate test executable simulates a missing TP2 acknowledgement. The existing integrated package retains its entry points.

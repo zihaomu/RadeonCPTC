@@ -10,7 +10,20 @@
 
 The independent Rust and Tokio service runs Qwen4 through a C ABI, C++ Direct and HIP. It provides streaming chat, continuous batching, cancellation, immutable session snapshots and shared agent branches. The service uses a text-only OpenAI-compatible subset and greedy decoding. Set `MODEL` to a local CPTC4 Down RAD file and `TOKENIZER` to its matching tokenizer.json.
 
-In a single R9700 streaming test with greedy decoding and no speculation, time to first visible content was 5.36 s at 8K and 96.91 s at 128K. Both responses reached the 192-token cap and matched the CLI text. A separate 128K session resumed from NVMe and returned eight more tokens in 0.95 s after model startup. [Test configuration and limits](benchmarks/results/20261224-service/README.md)
+### Direct on two R9700s
+
+Qwen4-35B-A3B, TP2, one slot, MTP3, CPTC4 Down, MAD Gate/Up and i4r KV. These are single observations from the Rust ID interface. The 8K row uses the repeated coding request.
+
+| Input | Prefill | Decode | First token | Engine time |
+|---|---:|---:|---:|---:|
+| 8K | 3.25K tok/s | 94.28 tok/s | 2.52 s | 3.88 s |
+| 128K | 2.78K tok/s | 100.43 tok/s | 47.16 s | 49.06 s |
+
+[Streaming and paired measurements](benchmarks/results/20261224-decode/README.md) include separate HTTP chats with the standard template. At 8K, visible content arrived at 2.54 s and the request finished at 5.21 s. At 128K the times were 47.22 s and 49.76 s. Both reached the 192-token limit and matched the greedy CLI text and stop reason. Long-input rates depend on load and draft acceptance.
+
+For a separate 8K CLI workload with a fixed 96-token output, median warm decode was **44.57 tok/s on TP1**, **54.65 on TP2** and **88.88 on TP2 with MTP3**. The first two runs used greedy decoding without speculation.
+
+In a previous single-card R9700 streaming test with greedy decoding and no speculation, time to first visible content was 5.36 s at 8K and 96.91 s at 128K. Both responses reached the 192-token cap and matched the CLI text. A separate 128K session resumed from NVMe and returned eight more tokens in 0.95 s after model startup. [Test configuration and limits](benchmarks/results/20261224-service/README.md)
 
 ```bash
 # Linux, ROCm + rocBLAS, CMake, Ninja, C/C++17, Rust 1.90 and Cargo.
@@ -19,9 +32,17 @@ HIP_VISIBLE_DEVICES=0 out/direct-01/bin/rcptc-service --model "$MODEL" --tokeniz
   --listen 127.0.0.1:8140 --context 16384 --slots 4 --graph --bf16-index
 ```
 
-[Quick start (中文)](docs/native-engine/direct.md) · [Architecture diagram (中文)](docs/native-engine/direct-architecture.png) · [Measurements and reproduction](benchmarks/results/20261224-direct-parallel/README.md) · [Progress](docs/native-engine/progress.md)
+```bash
+# Start separately with the HIP ordinals of two idle cards.
+HIP_VISIBLE_DEVICES=0,1 out/direct-01/bin/rcptc-service --model "$MODEL" --tokenizer "$TOKENIZER" \
+  --listen 127.0.0.1:8140 --context 133120 --slots 1 --tp 2 --mtp 3 --bf16-index --chunk 512 --max-new 192
+```
 
-Direct runs Qwen4 in C++, HIP and rocBLAS without PyTorch, ATen or the integrated service. The local CLI runs below use Qwen4-35B-A3B, CPTC4 Down, MAD Gate/Up, i4r KV, R9700, batch 1. TP1 uses full-step graphs. TP2 shards the routed experts and output vocabulary, with resident INT8 expert operands.
+### Earlier Direct CLI baseline
+
+[Quick start (中文)](docs/native-engine/direct.md) · [Architecture diagram (中文)](docs/native-engine/direct.md#数据流和资源归属) · [Measurements and reproduction](benchmarks/results/20261224-direct-parallel/README.md) · [Progress](docs/native-engine/progress.md)
+
+Direct runs Qwen4 in C++, HIP and rocBLAS without PyTorch, ATen or the integrated service. The table below preserves the earlier CLI measurements before the HC and QSA changes. The runs used Qwen4-35B-A3B, CPTC4 Down, MAD Gate/Up, i4r KV, R9700, batch 1. TP1 uses full-step graphs. TP2 shards the routed experts and output vocabulary, with resident INT8 expert operands.
 
 | Input | Mode | Prefill | Decode | First token | End to end |
 |---|---|---:|---:|---:|---:|

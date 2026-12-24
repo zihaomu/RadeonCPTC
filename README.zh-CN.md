@@ -10,7 +10,20 @@
 
 Rust + Tokio 负责请求调度、会话和存储策略，通过批次级 C ABI 驱动 C++ Direct 与 HIP。独立服务支持文本流式生成、连续批处理、取消、跨进程恢复和 Agent 分支。使用匹配的 CPTC4 Down 权重与分词器，按实际部署设置 `MODEL` 和 `TOKENIZER`。
 
-单卡贪心、关闭推测时，8K 和 128K 的首段可见文本分别在 5.36 秒和 96.91 秒到达。各测一次，均达到 192 token 上限，文本与 CLI 一致。另一次会话测试中，模型已就绪时从 NVMe 恢复 128K 状态并续写 8 枚 token 用时 0.95 秒。[测量条件与限制](benchmarks/results/20261224-service/README.md)
+### 双卡 Direct 实测
+
+Qwen4-35B-A3B，双 R9700，TP2，单槽，MTP3，CPTC4 Down，MAD Gate/Up，i4r KV。下表使用 Rust 服务的 ID 入口。每行一次代码题，8K 取重复请求，128K 取近满窗请求。
+
+| 输入 | Prefill | Decode | 首 token | 引擎总耗时 |
+|---|---:|---:|---:|---:|
+| 8K | 3.25K tok/s | 94.28 tok/s | 2.52 s | 3.88 s |
+| 128K | 2.78K tok/s | 100.43 tok/s | 47.16 s | 49.06 s |
+
+[真实 HTTP 流式测试和配对复测](benchmarks/results/20261224-decode/README.md)另用标准聊天模板。8K 首段可见文本 2.54 秒，5.21 秒完成。128K 首段 47.22 秒，49.76 秒完成。两次均在 192 token 处截断，可见文本和停止原因与关闭推测的 CLI 一致。单次长输入结果受负载与草稿接受率影响。
+
+另用同一条 8K 代码请求、固定 96 个输出 token 做 CLI 热跑，Decode 中位数分别为 **TP1 44.57**、**TP2 54.65** 和 **TP2 + MTP3 88.88 tok/s**。其中 TP1、TP2 关闭推测。
+
+[上一版单卡实测](benchmarks/results/20261224-service/README.md)使用贪心、关闭推测，8K 和 128K 的首段可见文本分别在 5.36 秒和 96.91 秒到达。各测一次，均达到 192 token 上限，文本与 CLI 一致。另一次会话测试中，模型已就绪时从 NVMe 恢复 128K 状态并续写 8 枚 token 用时 0.95 秒。[测量条件与限制](benchmarks/results/20261224-service/README.md)
 
 ```bash
 # 需要 Linux、ROCm、rocBLAS、CMake、Ninja、C/C++17、Rust 1.90 和 Cargo。
@@ -19,9 +32,17 @@ HIP_VISIBLE_DEVICES=0 out/direct-01/bin/rcptc-service --model "$MODEL" --tokeniz
   --listen 127.0.0.1:8140 --context 16384 --slots 4 --graph --bf16-index
 ```
 
-[快速开始](docs/native-engine/direct.md) · [双卡架构图](docs/native-engine/direct-architecture.png) · [实测与复测](benchmarks/results/20261224-direct-parallel/README.md) · [进度表](docs/native-engine/progress.md)
+```bash
+# 单独启动双卡单槽服务，先将可见设备改为两张空闲卡的 HIP 序号。
+HIP_VISIBLE_DEVICES=0,1 out/direct-01/bin/rcptc-service --model "$MODEL" --tokenizer "$TOKENIZER" \
+  --listen 127.0.0.1:8140 --context 133120 --slots 1 --tp 2 --mtp 3 --bf16-index --chunk 512 --max-new 192
+```
 
-Direct 使用 C++、HIP 和 rocBLAS，执行时无需 PyTorch、ATen 或集成服务。下表为 Qwen4-35B-A3B、CPTC4 Down、MAD Gate/Up、i4r KV、R9700、Batch 1 的本地 CLI 结果。TP1 使用整步图，TP2 切分路由专家和词表投影，常驻展开后的 INT8 专家权重。
+### 早期 Direct CLI 基线
+
+[快速开始](docs/native-engine/direct.md) · [双卡架构图](docs/native-engine/direct.md#数据流和资源归属) · [实测与复测](benchmarks/results/20261224-direct-parallel/README.md) · [进度表](docs/native-engine/progress.md)
+
+Direct 使用 C++、HIP 和 rocBLAS，执行时无需 PyTorch、ATen 或集成服务。下表保留优化前的 CLI 数据，使用 Qwen4-35B-A3B、CPTC4 Down、MAD Gate/Up、i4r KV、R9700、Batch 1。TP1 使用整步图，TP2 切分路由专家和词表投影，常驻展开后的 INT8 专家权重。
 
 | 输入 | 配置 | Prefill | Decode | 首 token | 端到端 |
 |---|---|---:|---:|---:|---:|

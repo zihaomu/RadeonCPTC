@@ -1,6 +1,7 @@
 """Portable checks for ID comparisons and the timing denominator."""
 import json
 from pathlib import Path
+from statistics import median
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -96,6 +97,90 @@ class Score(unittest.TestCase):
             dest.write_text("".join(json.dumps(r)+"\n" for r in rows))
             with self.assertRaises(ValueError):
                 score_decode(folder,fixture,launches,0,False)
+
+    def test_published_decode(self):
+        # Check the public timings independently without weights or prompt text.
+        folder = root / 'benchmarks/results/20261224-decode'
+        oracle = None
+        fixture = None
+        ratios = {}
+        for mode, depth, graph in [('tp2', 0, False), ('repeat', 0, False), ('spec', 3, False), ('tp1', 0, True)]:
+            report = json.loads((folder / (mode + '.json')).read_text())
+            self.assertEqual((report['mtp'], report['graph']), (depth, graph))
+            self.assertTrue(report['all_ids_stops_counters_match'])
+            fixture = fixture or report['fixture_sha256']
+            self.assertEqual(report['fixture_sha256'], fixture)
+            baab = mode == 'repeat'
+            self.assertEqual(report['design'], 'BAAB' if baab else 'ABBA')
+            order = ('b0','a0','a1','b1') if baab else ('a0','b0','b1','a1')
+            self.assertEqual(report['order'], [mode+'-'+s for s in order])
+            runs = [report['launches'][key] for key in report['order']]
+            counters = None
+            for rows in runs:
+                self.assertEqual([r['input_tokens'] for r in rows],
+                                 [128,128,2112,128,2112,128,8192,8192])
+                outputs = [r['output_sha256'] for r in rows]
+                oracle = oracle or outputs
+                self.assertEqual(outputs, oracle)
+                current = [(r['accepted'],r['proposed'],r['rounds']) for r in rows]
+                counters = counters or current
+                self.assertEqual(current, counters)
+                for row in rows:
+                    self.assertEqual((row['stop'],row['output']), ('length',96))
+                    self.assertEqual(row['proposed'], depth*row['rounds'])
+                    self.assertLessEqual(row['accepted'], row['proposed'])
+                    self.assertEqual(row['replays'], 95 if graph else 0)
+            if baab:
+                runs = [runs[1],runs[0],runs[3],runs[2]]
+            pairs = list(zip(runs[0][1:],runs[1][1:])) + list(zip(runs[3][1:],runs[2][1:]))
+            self.assertEqual(set(report['speedup']), {'128','2112','8192','all'})
+            for key, data in report['speedup'].items():
+                samples = [(x,y) for x,y in pairs if key=='all' or str(x['input_tokens'])==key]
+                for metric, fields in [('prefill',('prefill_us',)), ('decode',('decode_us',)),
+                                       ('seconds',('prefill_us','decode_us'))]:
+                    values = [sum(x[f] for f in fields)/sum(y[f] for f in fields) for x,y in samples]
+                    entry = data[metric]
+                    group = 'tp2' if mode == 'repeat' else mode
+                    ratios.setdefault((group, key, metric), []).extend(values)
+                    self.assertEqual(entry['n'], len(values))
+                    for a,b in zip(values, entry['values'], strict=True):
+                        self.assertAlmostEqual(a,b)
+                    self.assertAlmostEqual(median(values), entry['median'])
+                    self.assertAlmostEqual(sorted(values)[1], entry['inner_range'][0])
+                    self.assertAlmostEqual(sorted(values)[-2], entry['inner_range'][1])
+
+        pooled = json.loads((folder/'pooled.json').read_text())
+        for (group, key, metric), values in ratios.items():
+            entry = pooled[group][key]['paired'][metric]
+            self.assertEqual(entry['n'], len(values))
+            self.assertAlmostEqual(entry['median'], median(values))
+            self.assertEqual(entry['wins'], sum(x > 1 for x in values))
+
+    def test_decode_service_results(self):
+        folder = root / 'benchmarks/results/20261224-decode'
+        matrix = json.loads((folder/'matrix.json').read_text())
+        self.assertEqual(len(matrix),8)
+        windows = json.loads((folder/'window.json').read_text())
+        tasks = json.loads((folder/'tasks.json').read_text())
+        for groups, count in [(matrix,11),(windows,4)]:
+            reference = None
+            for key, data in groups.items():
+                self.assertTrue(data['same_ids_and_stop'])
+                self.assertEqual(len(data['requests']),count)
+                output = [(r['ids_sha256'],r['output'],r['stop']) for r in data['requests']]
+                reference = reference or output
+                self.assertEqual(output,reference)
+                checks = tasks['window-'+key if count==4 else key]
+                self.assertEqual(checks, [True]*(4 if count==4 else 3))
+        for a,b in zip(windows['base']['requests'],windows['optimized']['requests']):
+            for key in ('accepted','proposed','rounds'):
+                self.assertEqual(a[key],b[key])
+        stream = json.loads((folder/'sse-tp2.json').read_text())
+        self.assertEqual([r['input_tokens'] for r in stream],[128,8192,131072])
+        for row in stream:
+            self.assertTrue(row['text_and_stop_match'] and row['addition_ast'])
+            self.assertEqual((row['tp'],row['cli_mtp'],row['server_mtp']),(2,0,3))
+            self.assertTrue(0 < row['first_content_s'] <= row['done_s'])
 
     def test_fail_closed(self):
         with TemporaryDirectory() as folder:

@@ -1,0 +1,54 @@
+{
+  "window-base": [
+    true,
+    true,
+    true,
+    true
+  ],
+  "window-optimized": [
+    true,
+    true,
+    true,
+    true
+  ],
+  "final-tp1-0": [
+    true,
+    true,
+    true
+  ],
+  "final-tp1-1": [
+    true,
+    true,
+    true
+  ],
+  "final-tp1-2": [
+    true,
+    true,
+    true
+  ],
+  "final-tp1-3": [
+    true,
+    true,
+    true
+  ],
+  "final-tp2-0": [
+    true,
+    true,
+    true
+  ],
+  "final-tp2-1": [
+    true,
+    true,
+    true
+  ],
+  "final-tp2-2": [
+    true,
+    true,
+    true
+  ],
+  "final-tp2-3": [
+    true,
+    true,
+    true
+  ]
+}

@@ -1,6 +1,6 @@
 # RadeonCPTC Direct 服务
 
-[架构与里程碑](rust-control-plane.md) · [原生 CLI](direct.md) · [测试报告](../../benchmarks/results/20261224-service/README.md) · [进度](progress.md)
+[架构与里程碑](rust-control-plane.md) · [原生 CLI](direct.md) · [测试报告](../../benchmarks/results/20261224-service/README.md) · [双卡 MTP3 流式实测](../../benchmarks/results/20261224-decode/README.md) · [进度](progress.md)
 
 这是 Rust + Tokio、C++ Direct 和 HIP 的独立开发版。先在一张空闲 R9700 上跑通，再测双卡。使用隔离的本地端口。服务没有内置鉴权，状态目录包含可恢复的会话内容。仅向同一访问域的可信客户端开放。
 
@@ -42,7 +42,7 @@ curl -N -H 'Content-Type: application/json' http://127.0.0.1:8140/v1/chat/comple
 HIP_VISIBLE_DEVICES=0,1 rcptc-service --model "$MODEL" --tokenizer "$TOKENIZER" \
   --listen 127.0.0.1:8140 --context 16384 --slots 2 --tp 2 --bf16-index
 HIP_VISIBLE_DEVICES=0,1 rcptc-service --model "$MODEL" --tokenizer "$TOKENIZER" \
-  --listen 127.0.0.1:8140 --context 133120 --slots 1 --tp 2 --mtp 3 --bf16-index
+  --listen 127.0.0.1:8140 --context 133120 --slots 1 --tp 2 --mtp 3 --bf16-index --chunk 512 --max-new 192
 ```
 
 ### 能力边界

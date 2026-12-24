@@ -2,6 +2,13 @@
 
 [九项任务](#九项任务) · [验收清单](#验收清单) · [真机基线](#真机基线) · [进展记录](#进展记录) · [八阶段计划](README.md) · [构建与复现](run.md)
 
+**2026-12-24 · [Direct 内核与服务复测](../../benchmarks/results/20261224-decode/README.md)**　双卡贪心 Decode 的配对中位数提升 7.3%，28 对中 24 对变快。8K 单槽 MTP3 固定 96 token 的热请求 Decode 中位数为 88.88 tok/s。另一次 128K 代码题首 token 用时 47.16 秒，HTTP 标准模板首段为 47.22 秒。长输入各一次。
+
+- [x] 固定输出与逐条校验，完成 ABBA 和 BAAB 双卡对照。关闭推测的 5% 本机目标通过。
+- [x] 融合 1–4 行 HC 投影与激活，复用 i4r K/V 和 QSA 索引键，按词表分片归约候选。单卡与双卡各测 MTP0–3。
+- [x] 核对长输入、真实流式内容、取消、分支与回滚。三条提前选 KV 的探索仍保留在[原计划](kv-lookahead.md)中。
+- [ ] 下一步分解 GDN、路由专家、跨流等待，测 128K 多组逆序对照和混合流量长尾。双卡 Graph、多槽 MTP 及 DFlash2 仍未接入这条路径。
+
 **2026-12-24 · [独立服务](service.md)**　Rust 已接入 C++ Direct，支持多槽连续批处理、HTTP/SSE、快照和分支。TP2 多槽与单槽推测分开验证。[里程碑](rust-control-plane.md#实施顺序) · [测试证据与限制](../../benchmarks/results/20261224-service/README.md)。旧版九项任务的计数不变。
 
 **2026-12-24 · [主线计划与架构图](rust-control-plane.md)**　确定 Rust + Tokio 管理服务、调度和分层存储，C++ Direct 管理逐轮执行与物理资源，HIP 负责计算。[首批任务](rust-control-plane.md#首批提交)先固定 CLI 对照，拆出共用执行器与 C ABI。下方旧原型的完成数不计入新服务验收。
@@ -103,6 +110,7 @@
 
 | 日期 | 涉及任务 | 变化与结论 | 证据 |
 |---|---|---|---|
+| 2026-12-24 | 01、02、05、06、09 | HC 融合、i4r 与索引复用、词表归约、双向配对及 SSE 检验 | [固定输入](https://github.com/zihaomu/RadeonCPTC/commit/00d3261) · [HC、KV 与词表](https://github.com/zihaomu/RadeonCPTC/commit/36d5725) · [索引复用](https://github.com/zihaomu/RadeonCPTC/commit/6bc531e) · [流式检查](https://github.com/zihaomu/RadeonCPTC/commit/7a72f5c) · [反序复测](https://github.com/zihaomu/RadeonCPTC/commit/43b0c22) · [结果](../../benchmarks/results/20261224-decode/README.md) |
 | 2026-12-24 | 03、06、07、08 | 分块边界回归、取消与安装包实测 | [分块修复](https://github.com/zihaomu/RadeonCPTC/commit/bf32d56) · [取消与跟踪](https://github.com/zihaomu/RadeonCPTC/commit/3979e5d) · [恢复测量](https://github.com/zihaomu/RadeonCPTC/commit/4f4c8e6) · [在线聊天](https://github.com/zihaomu/RadeonCPTC/commit/d657cc9) · [测试报告](../../benchmarks/results/20261224-service/README.md) |
 | 2026-12-24 | 03、08 | 共用执行器、Rust 驱动与流式连续批处理 | [M1](https://github.com/zihaomu/RadeonCPTC/commit/d92530f) · [M2](https://github.com/zihaomu/RadeonCPTC/commit/ac7b565) · [M3](https://github.com/zihaomu/RadeonCPTC/commit/eecfb7a) · [M4](https://github.com/zihaomu/RadeonCPTC/commit/d76658c) |
 | 2026-12-24 | 06–09 | 持久化、分支、双卡错误隔离和独立安装 | [M5](https://github.com/zihaomu/RadeonCPTC/commit/451b5d6) · [M6](https://github.com/zihaomu/RadeonCPTC/commit/9fa3ff3) · [M7](https://github.com/zihaomu/RadeonCPTC/commit/a642190) · [M8](https://github.com/zihaomu/RadeonCPTC/commit/9a500d1) |

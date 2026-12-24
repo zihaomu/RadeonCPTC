@@ -86,7 +86,7 @@ PYTHONPATH=python python3 -m rcptc_native.direct \
 
 [查看高清 PNG](direct-architecture.png) · [可编辑 SVG](direct-architecture.svg)
 
-图中展示的是双卡执行路径。主机负责调度与提交，GPU 0 持有主干状态。两张卡分别计算路由专家和词表投影的一半输出通道。GPU 0 拼接专家结果，词表只合并每张卡的贪心候选。实现见 [Runner](../../src/direct/engine.hpp)、[专家分片](../../src/direct/moe.hpp) 和 [MTP 预测与状态提交](../../src/direct/predictor.hpp)。
+图中展示的是早期双卡执行路径。图中的“后半 logits”箭头已在 [6bc531e 版](../../benchmarks/results/20261224-decode/README.md)改为每个位置回传 8 字节候选。主机负责调度与提交，GPU 0 持有主干状态。两张卡分别计算路由专家和词表投影的一半输出通道。GPU 0 拼接专家结果，词表只合并每张卡的贪心候选。实现见 [Runner](../../src/direct/engine.hpp)、[专家分片](../../src/direct/moe.hpp) 和 [MTP 预测与状态提交](../../src/direct/predictor.hpp)。
 
 图下方以三个草稿 A、B、C 为例。主干接受 A，在第二个位置预测 X，因此本轮输出 A、X，丢弃 B、C。此时状态包含已处理的 A，X 将作为下一轮输入。若草稿全部命中且未遇到 EOS，主干会多给出一个 token。
 
