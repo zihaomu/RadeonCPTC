@@ -3,7 +3,7 @@ use crate::native::{Backend, Config, Output, Result, Work};
 use crate::sessions::Snapshot;
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::{mpsc, oneshot};
 
 pub struct Job {
@@ -67,7 +67,19 @@ struct Active {
 // One worker owns one backend. Closing the reply receiver cancels a request.
 // A full reply queue stalls only its own slot. Poll at a bounded rate if all stall.
 pub fn serve(mut backend: impl Backend, cfg: Config, mut inbox: mpsc::Receiver<Job>) -> Result<()> {
+    // Opt-in because writing a record per round distorts inter-round latency.
+    // Use monotonic time for durations. Wall time only ties a local client to a retire.
+    let trace = std::env::var_os("RCPTC_TRACE_SCHEDULER").is_some_and(|v| v == "1");
+    macro_rules! record {
+        ($($field:tt)*) => {
+            if trace {
+                let wall_us = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_micros();
+                eprintln!("scheduler {}", serde_json::json!({"wall_us":wall_us,$($field)*}));
+            }
+        }
+    }
     let capacity = backend.capacity()?;
+    let mut batch_id = 0u64;
     eprintln!("Direct ready {cfg:?} {capacity:?}");
     let mut active = VecDeque::<Active>::new();
     let mut pending = VecDeque::<Job>::new();
@@ -96,6 +108,7 @@ pub fn serve(mut backend: impl Backend, cfg: Config, mut inbox: mpsc::Receiver<J
             {
                 backend.retire(a.handle)?;
                 cancelled += 1;
+                record!("event":"cancel","handle":a.handle,"position":a.pos);
             } else {
                 if a.job.tx.capacity() == 0 {
                     a.stalled.get_or_insert_with(Instant::now);
@@ -134,6 +147,7 @@ pub fn serve(mut backend: impl Backend, cfg: Config, mut inbox: mpsc::Receiver<J
             let (share, shared_pages) = sibling(&job);
             let mut pos = 0;
             let mut parent = None;
+            let queued_us = trace.then(|| job.queued.elapsed().as_micros());
             let h = if let Some(s) = job.prefix.as_ref() {
                 pos = s.pos();
                 parent = Some(s.digest);
@@ -147,6 +161,8 @@ pub fn serve(mut backend: impl Backend, cfg: Config, mut inbox: mpsc::Receiver<J
                 pending.push_front(job);
                 break;
             };
+            record!("event":"admit","handle":handle,"input":job.ids.len(),"queued_us":queued_us,
+                    "restored":pos,"shared_pages":shared_pages,"free_pages":backend.capacity()?.pages);
             job.prefix = None;
             active.push_back(Active {
                 job,
@@ -193,7 +209,9 @@ pub fn serve(mut backend: impl Backend, cfg: Config, mut inbox: mpsc::Receiver<J
                 },
             })
             .collect();
+        let started = trace.then(Instant::now);
         let results = backend.step(&work)?;
+        let step_us = started.map(|t| t.elapsed().as_micros());
         max_batch = max_batch.max(work.len());
         if results.len() != chosen.len() {
             return Err("incomplete batch".into());
@@ -208,12 +226,18 @@ pub fn serve(mut backend: impl Backend, cfg: Config, mut inbox: mpsc::Receiver<J
                 return Err("stale or inconsistent completion".into());
             }
         }
+        batch_id += 1;
+        record!("event":"step","batch":batch_id,"decode":decode,"step_us":step_us,
+            "rows":work.iter().map(|w|w.rows).sum::<u32>(),
+            "items":results.iter().map(|o|serde_json::json!({"handle":o.handle,"position":o.position,
+                "count":o.count,"proposed":o.proposed,"accepted":o.accepted,"eos":o.eos})).collect::<Vec<_>>());
         for (mut a, o) in chosen.into_iter().zip(results) {
             a.pos = o.position;
             a.generated += o.count;
             if a.job.tx.is_closed() || (o.count > 0 && a.job.tx.try_send(o).is_err()) {
                 cancelled += 1;
                 backend.retire(a.handle)?;
+                record!("event":"cancel","handle":a.handle,"position":a.pos);
             } else if o.done != 0 {
                 if let Some(save) = a.job.checkpoint.take() {
                     if !save.is_closed() {
@@ -223,6 +247,7 @@ pub fn serve(mut backend: impl Backend, cfg: Config, mut inbox: mpsc::Receiver<J
                 }
                 completed += 1;
                 backend.retire(a.handle)?;
+                record!("event":"finish","handle":a.handle,"position":a.pos);
             } else {
                 active.push_back(a)
             }

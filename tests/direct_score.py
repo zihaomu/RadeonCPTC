@@ -9,6 +9,8 @@ root = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(root/'benchmarks'), str(root/'python')]
 from direct import mismatch, rates, read
 from direct_parallel import check_counters, compare
+from service_trace import summarize
+from service_pairs import paired
 
 
 class Score(unittest.TestCase):
@@ -38,6 +40,34 @@ class Score(unittest.TestCase):
                             accepted=0, replays=4), 3, True)
         with self.assertRaises(ValueError):
             check_counters(dict(row, replays=0, proposed=0, accepted=0, rounds=0), 1, False)
+
+    def test_scheduler_trace(self):
+        def trace(*entries):
+            return ['scheduler ' + json.dumps(event) for event in entries]
+        admit = dict(event='admit', handle=16, queued_us=3, shared_pages=0, restored=0)
+        step = dict(event='step', batch=1, decode=False, rows=4, step_us=100, wall_us=101,
+                    items=[dict(handle=16, position=4, count=1)])
+        end = dict(event='cancel', handle=16, position=4)
+        self.assertEqual(summarize(trace(admit, step, end))['events']['cancel'], 1)
+        for events in [(admit, step), (admit, step, dict(end, position=3)),
+                       (admit, step, end, admit), (admit, dict(step, batch=2), end)]:
+            with self.assertRaises(ValueError):
+                summarize(trace(*events))
+
+    def test_pair_denominators_and_output_parity(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            def write(name, rows):
+                (folder / (name+'.jsonl')).write_text(''.join(json.dumps(r)+'\n' for r in rows))
+            rows = [dict(self.row, input_tokens=n) for n in [128]+[8192,131072]*5]
+            for name in ('a1','b1','b2','a2'):
+                write(name, rows)
+            for result in paired(folder).values():
+                self.assertEqual(result['candidate_over_cli']['decode']['values'], [1.0]*10)
+            rows[-1]['ids'] = [2,3,248046]
+            write('b2', rows)
+            with self.assertRaises(ValueError):
+                paired(folder)
 
     def test_fail_closed(self):
         with TemporaryDirectory() as folder:

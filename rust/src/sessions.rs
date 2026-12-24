@@ -307,7 +307,6 @@ impl Sessions {
             (None, 0)
         };
         let pos = prefix.as_ref().map_or(0, |s| s.pos());
-        let loaded = start.elapsed().as_micros();
         let is_group = cmd.branches.is_some();
         let extending = is_group || cmd.fork.is_some();
         let resuming = !extending && !cmd.reuse && prefix.is_some();
@@ -352,6 +351,7 @@ impl Sessions {
                 None
             };
         }
+        let loaded = start.elapsed().as_micros();
         let restored = prefix.as_ref().map_or(0, |s| s.pos());
         let mut receivers = vec![];
         for ids in inputs {
