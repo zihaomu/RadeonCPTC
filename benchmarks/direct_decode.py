@@ -1,4 +1,4 @@
-"""Reproduce the decode fixture or compare uninstrumented Direct ABBA launches."""
+"""Reproduce the decode fixture or compare uninstrumented Direct ABBA or BAAB launches."""
 from argparse import ArgumentParser
 from collections import defaultdict
 from hashlib import sha256
@@ -40,8 +40,8 @@ def summarize(values):
     return result
 
 
-def score(folder, fixture, names, depth, graph):
-    if len(set(names)) != 4:
+def score(folder, fixture, names, depth, graph, *, baab=False):
+    if len(names) != 4 or len(set(names)) != 4:
         raise ValueError('four independent launches required')
     inputs = [list(map(int, line.split())) for line in fixture.read_text().splitlines()]
     if list(map(len, inputs)) != [128,128,2112,128,2112,128,8192,8192]:
@@ -53,10 +53,12 @@ def score(folder, fixture, names, depth, graph):
         if inputs[i]!=inputs[j] or ref[i]['ids']!=ref[j]['ids']:
             raise ValueError('repeated prompt or output differs')
     launches = {n:launch(folder,n,inputs,depth,graph,ref) for n in names}
-    # A B B A, pairing by prompt ordinal in each launch pair. Only the
-    # first request of each process is warmup. The middle prompt is 2112.
+    # Pair by prompt ordinal. Only the first request of each process is warmup.
+    # Keep the actual launch sequence in the report, independent of the ratio.
+    pairs = ((1,0), (2,3)) if baab else ((0,1), (3,2))
     groups = defaultdict(lambda: defaultdict(list))
-    for control, candidate in ((names[0],names[1]), (names[3],names[2])):
+    for a_index, b_index in pairs:
+        control, candidate = names[a_index], names[b_index]
         for a,b in zip(launches[control][1:],launches[candidate][1:]):
             x,y = metrics(a), metrics(b)
             for key in x:
@@ -68,7 +70,8 @@ def score(folder, fixture, names, depth, graph):
                                      'proposed','accepted','stop','capture_us','replays')}
         digest = sha256(json.dumps(row['ids']).encode()).hexdigest()
         return dict(**values, output=len(row['ids']), output_sha256=digest)
-    return dict(mtp=depth, graph=graph, order=names, fixture_sha256=sha256(fixture.read_bytes()).hexdigest(),
+    return dict(mtp=depth, graph=graph, order=names, design='BAAB' if baab else 'ABBA',
+                fixture_sha256=sha256(fixture.read_bytes()).hexdigest(),
                 all_ids_stops_counters_match=True,
                 speedup={g:{k:summarize(v) for k,v in values.items()} for g,values in groups.items()},
                 launches={name:list(map(sample,rows)) for name,rows in launches.items()})
@@ -83,7 +86,8 @@ if __name__=='__main__':
     command = sub.add_parser('score')
     command.add_argument('folder',type=Path)
     command.add_argument('fixture',type=Path)
-    command.add_argument('names',nargs=4,help='four JSONL file stems in ABBA order')
+    command.add_argument('names',nargs=4,help='four JSONL file stems in launch order')
+    command.add_argument('--baab',action='store_true',help='run order is BAAB instead of ABBA')
     command.add_argument('--mtp',type=int, choices=range(4), default=0)
     command.add_argument('--graph',action='store_true')
     args = ap.parse_args()
@@ -91,4 +95,4 @@ if __name__=='__main__':
         from tokenizers import Tokenizer
         prepare(Tokenizer.from_file(args.tokenizer),args.fixture)
     else:
-        print(json.dumps(score(args.folder, args.fixture, args.names, args.mtp, args.graph),indent=2))
+        print(json.dumps(score(args.folder, args.fixture, args.names, args.mtp, args.graph, baab=args.baab),indent=2))

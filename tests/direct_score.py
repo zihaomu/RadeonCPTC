@@ -88,6 +88,10 @@ class Score(unittest.TestCase):
             result = score_decode(folder, fixture, launches, 0, False)
             self.assertEqual(result["speedup"]["all"]["decode"]["n"],14)
             self.assertEqual(result["speedup"]["8192"]["seconds"]["values"],[2.0]*4)
+            reverse = ["b0","a0","a1","b1"]
+            other = score_decode(folder, fixture, reverse, 0, False, baab=True)
+            self.assertEqual(other["order"], reverse)
+            self.assertEqual(other["speedup"], result["speedup"])
             rows[-1]["ids"][-1] = 8
             dest.write_text("".join(json.dumps(r)+"\n" for r in rows))
             with self.assertRaises(ValueError):
