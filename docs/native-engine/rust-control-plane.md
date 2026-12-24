@@ -52,7 +52,7 @@ flowchart TB
 
 | 已经可以运行的部分 | 可以复用什么 | 还需补齐什么 |
 |---|---|---|
-| [Direct 入口](../../src/direct/main.hip) | 加载一次模型，按输入 ID 运行，支持多槽轮转 | 读取下一行可能阻塞，按输入顺序返回完整响应。拆出可调用的执行器并逐轮返回增量 |
+| [Direct 入口](../../src/direct/main.cpp) | 加载一次模型，按输入 ID 运行，支持多槽轮转 | 读取下一行可能阻塞，按输入顺序返回完整响应。拆出可调用的执行器并逐轮返回增量 |
 | [Runner](../../src/direct/engine.hpp) 与 [Pool](../../src/direct/pool.hpp) | 分块 Prefill、单步 Decode、每页 256 个 token、按槽独立的 GDN、卷积和 PLE 状态 | 准入按最坏长度预留，终止直接释放槽位。加入代次、排空、共享页和显式导出恢复 |
 | [TP2](../../src/direct/peer.hpp) 与 [MTP](../../src/direct/predictor.hpp) | 双卡分片路由专家与词表投影，验证 1–3 个草稿并回滚 | 注意力与递归计算仍在 GPU 0。TP2 使用显式流，MTP 限单槽。多槽混批与多卡故障要单独验证 |
 | [早期独立原型](../../benchmarks/results/20261223-native-engine/README.md) | 128K 恢复、会话迁移、共享前缀和分支的测试场景 | 在 Rust + Direct 上重建并复测。现有 Python / ATen 结果仅作对照 |
@@ -120,7 +120,7 @@ M1–M8 是新服务的交付顺序。最后一列对应[原计划](README.md#�
 首个开发目标是让 CLI 和 Rust 驱动共用一套执行逻辑，各自启动时只加载一次模型。以下目录与接口均为拟议改动。
 
 - [ ] **M1.1 先固定对照。** 复用 [Direct 负载生成器](../../benchmarks/direct_parallel.py) 和 [ID 校验](../../tests/direct_score.py)，记录旧 CLI 的 11 条短请求、8K 与 128K 结果、启动配置、逐轮位置及资源计数。性能跑次关闭额外跟踪。
-- [ ] **M1.2 拆分所有权。** 从 [main.hip](../../src/direct/main.hip) 提取模型、Peer、权重区、临时工作区和 Runner 的生命周期。CLI 只保留参数与离线输入输出逻辑。把 `advance` 和 `speculate` 结束时的隐式释放统一改为显式退役，覆盖异常与提前 EOS。
+- [ ] **M1.2 拆分所有权。** 从 [main.cpp](../../src/direct/main.cpp) 提取模型、Peer、权重区、临时工作区和 Runner 的生命周期。CLI 只保留参数与离线输入输出逻辑。把 `advance` 和 `speculate` 结束时的隐式释放统一改为显式退役，覆盖异常与提前 EOS。
 - [ ] **M1.3 提供最小 C 接口。** 在 `include/radeoncptc/direct.h` 定义版本与能力，在 `src/direct/` 实现边界。先支持单槽 TP1 的增量调用，接入 [CMake](../../CMakeLists.txt)。用纯 C 调用方验证非法 ID、页边界、重复退役、旧代次和缓冲不足。
 - [ ] **M2.1 建 Rust 工作区。** 在 `rust/` 下分离 ABI 封装、调度器与服务入口。先用可控制完成顺序的模拟执行器验证队列和资源生命周期，再经 C ABI 回放同一 ID 文件。纯 C++ CLI 构建无需 Cargo。
 - [ ] **M2.2 首次端到端对照。** 比较旧 CLI、共用库的新 CLI、Rust ID 驱动。通过后接入 HTTP，文本编码对照[现有模板](../../python/rcptc_native/chat.py)，避免把输入差异归因于调度。

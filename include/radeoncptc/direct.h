@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: Apache-2.0
+#ifndef RADEONCPTC_DIRECT_H
+#define RADEONCPTC_DIRECT_H
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ABI v1. Create, use and destroy an engine on one thread. No callbacks.
+   All arrays are borrowed only until return. A successful admit owns a copy.
+   Time values are cumulative microseconds relative to admission. */
+typedef struct rcptc_engine rcptc_engine;
+enum { RC_OK=0, RC_INVALID=1, RC_FULL=2, RC_FATAL=3, RC_ABI=1 };
+typedef struct {
+    uint32_t abi, size, context, chunk, slots, tp, mtp, graph, bf16_index, packed;
+} rc_config;
+typedef struct {
+    uint64_t weights, peer_weights, temporary, peer_calls, peer_bytes;
+    uint32_t free_pages, free_slots, page_size, max_batch;
+} rc_capacity;
+typedef struct {
+    uint64_t handle;
+    uint32_t position, rows;
+} rc_work;
+typedef struct {
+    uint64_t handle, first_us, last_us, capture_us, replays;
+    uint32_t position, count, ids[4], done, eos, rounds, proposed, accepted;
+} rc_result;
+
+/* The error string belongs to the calling thread. RC_FULL is retryable.
+   After RC_FATAL, close the engine. No output of that batch may be used. */
+const char* rc_direct_error(void);
+int rc_direct_open(const char* model,const rc_config* cfg,rcptc_engine** out);
+int rc_direct_capacity(rcptc_engine*,rc_capacity*);
+int rc_direct_admit(rcptc_engine*,const uint32_t* ids,uint32_t n,uint32_t limit,uint64_t* out);
+/* A work item advances at most rows prompt positions or one decode round.
+   Each request occurs once. The result may contain 0 to mtp+1 IDs.
+   Validation of the whole command precedes any execution. */
+int rc_direct_step(rcptc_engine*,const rc_work*,uint32_t n,rc_result*,uint32_t capacity);
+/* Retire even after EOS. Drain waits for both streams. Close retires all. */
+int rc_direct_retire(rcptc_engine*,uint64_t handle);
+int rc_direct_drain(rcptc_engine*);
+void rc_direct_close(rcptc_engine*);
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "engine.hpp"
+#include "radeoncptc/direct.h"
+#include "pool.hpp"
+#include <vector>
+#include <chrono>
+#include <iostream>
+#include <memory>
 #include <charconv>
 #include <sstream>
 #include <deque>
@@ -13,15 +18,25 @@ int number(std::string_view text,int lo,int hi) {
         throw std::invalid_argument("invalid integer or out of range");
     return value;
 }
+constexpr int vocab_size=248320;
+struct Prompt {
+    uint64_t handle;
+    size_t input;
+    rc_result last{};
+    std::vector<uint32_t> tokens;
+};
+void ensure(int status) {
+    if(status!=RC_OK) throw std::runtime_error(rc_direct_error());
+}
 void report(const Prompt& req) {
+    auto& r=req.last;
     std::cout<<"{\"input_tokens\":"<<req.input<<",\"ids\":[";
-    for(size_t i=req.input;i<req.tokens.size();i++)
-        std::cout<<(i==size_t(req.input)?"":",")<<req.tokens[i];
-    std::cout<<"],\"stop\":\""<<(req.eos()?"eos":"length")<<"\",\"prefill_us\":"
-        <<elapsed(req.begin,req.first)<<",\"decode_us\":"<<elapsed(req.first,req.last)
-        <<",\"slot\":"<<req.id<<",\"capture_us\":"<<req.capture_us
-        <<",\"replays\":"<<req.replays<<",\"rounds\":"<<req.rounds
-        <<",\"proposed\":"<<req.proposed<<",\"accepted\":"<<req.accepted<<"}"<<std::endl;
+    for(size_t i=0;i<req.tokens.size();i++) std::cout<<(i?",":"")<<req.tokens[i];
+    std::cout<<"],\"stop\":\""<<(r.eos?"eos":"length")<<"\",\"prefill_us\":"
+        <<r.first_us<<",\"decode_us\":"<<(r.last_us-r.first_us)
+        <<",\"slot\":"<<(req.handle&15)<<",\"capture_us\":"<<r.capture_us
+        <<",\"replays\":"<<r.replays<<",\"rounds\":"<<r.rounds
+        <<",\"proposed\":"<<r.proposed<<",\"accepted\":"<<r.accepted<<"}"<<std::endl;
 }
 }
 int main(int argc,char** argv) try {
@@ -53,38 +68,24 @@ int main(int argc,char** argv) try {
     require(!depth || (slots==1 && chunk>depth),"MTP requires one slot and chunk > depth");
     require(tp==1 || !packed,"--packed-prefill only applies to TP1");
     require(tp==1 || !graph,"TP2 uses two explicit streams. Omit --graph");
-    hipDeviceProp_t prop{};
-    check(hipGetDeviceProperties(&prop,0));
-    require(std::string_view(prop.gcnArchName).substr(0,7)=="gfx1201","gfx1201 required");
+    using Clock=std::chrono::steady_clock;
     auto start=Clock::now();
-    rcptc::Rad file(argv[1]);
-    auto peer=tp==2?std::make_unique<Peer>(chunk*8):nullptr;
-    Arena weights(size_t(23)<<30);
-    Model model;
-    {
-        Loader loader(file,weights,peer.get());
-        loader.load(model);
-        if(depth) loader.load_predictor(model);
-    }
-    Allocation temp_weights;
-    Runner runner(model,context,chunk,slots,graph,index,peer.get(),depth);
-    if(!peer && !packed && chunk>=256) {
-        size_t available,total;
-        check(hipMemGetInfo(&available,&total));
-        // Leave headroom for rocBLAS and the first graph instantiation.
-        if(available>=(size_t(1)<<30)) {
-            temp_weights.allocate(size_t(512)<<20);
-            runner.op.temp_weights=static_cast<I*>(temp_weights.ptr);
-        }
-    }
-    std::cerr<<"loaded_us="<<elapsed(start,Clock::now())<<" weight_bytes="<<weights.used
-             <<" prefill_scratch="<<(temp_weights.ptr?536870912:0)<<" mtp="<<depth<<" tp="<<tp<<" peer_weight_bytes="<<(peer?peer->worker->weights.used:0)
+    rc_config config{RC_ABI,sizeof(rc_config),uint32_t(context),uint32_t(chunk),uint32_t(slots),
+                     uint32_t(tp),uint32_t(depth),graph,index,packed};
+    rcptc_engine* engine=nullptr;
+    ensure(rc_direct_open(argv[1],&config,&engine));
+    std::unique_ptr<rcptc_engine,decltype(&rc_direct_close)> owner(engine,rc_direct_close);
+    rc_capacity capacity;
+    ensure(rc_direct_capacity(engine,&capacity));
+    auto loaded=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-start).count();
+    std::cerr<<"loaded_us="<<loaded<<" weight_bytes="<<capacity.weights
+             <<" prefill_scratch="<<capacity.temporary<<" mtp="<<depth<<" tp="<<tp<<" peer_weight_bytes="<<capacity.peer_weights
              <<" context="<<context<<" slots="<<slots<<" graph="<<graph
              <<" bf16_index="<<index<<std::endl;
     // Offline round-robin scheduling. Reserve the worst-case page count per
     // admission. Retire in input order with bounded buffering for slow heads.
     std::deque<Prompt> queue;
-    std::vector<int> pending;
+    std::vector<uint32_t> pending;
     int active=0;
     bool eof=false;
     while(true) {
@@ -99,22 +100,31 @@ int main(int argc,char** argv) try {
                 }
                 require(!pending.empty(),"empty request");
             }
-            if(!runner.slots.has_space(int(pending.size())+limit-1)) break;
-            queue.push_back(runner.admit(std::move(pending),limit));
+            uint64_t handle=0;
+            auto status=rc_direct_admit(engine,pending.data(),pending.size(),limit,&handle);
+            if(status==RC_FULL) break;
+            ensure(status);
+            queue.push_back(Prompt{handle,pending.size(),{}, {}});
             pending.clear();
             ++active;
         }
         if(!active) break;
-        for(auto& req:queue) if(!req.done) {
-            runner.advance(req,limit);
-            if(req.done) --active;
+        for(auto& req:queue) if(!req.last.done) {
+            rc_work w{req.handle,req.last.position,uint32_t(chunk)};
+            ensure(rc_direct_step(engine,&w,1,&req.last,1));
+            req.tokens.insert(req.tokens.end(),req.last.ids,req.last.ids+req.last.count);
+            if(req.last.done) {
+                ensure(rc_direct_retire(engine,req.handle));
+                --active;
+            }
         }
-        while(!queue.empty() && queue.front().done) {
+        while(!queue.empty() && queue.front().last.done) {
             report(queue.front());
             queue.pop_front();
         }
     }
-    if(peer) std::cerr<<"peer_projections="<<peer->calls<<" peer_bytes="<<peer->bytes<<std::endl;
+    ensure(rc_direct_capacity(engine,&capacity));
+    if(tp==2) std::cerr<<"peer_projections="<<capacity.peer_calls<<" peer_bytes="<<capacity.peer_bytes<<std::endl;
     return 0;
 } catch(const std::exception& e) {
     std::cerr<<e.what()<<std::endl;

@@ -220,13 +220,12 @@ struct Runner {
         queue.wait();
         req.last=Clock::now();
         if(end || int(req.tokens.size())-req.input>=limit) {
-            slots.release(req.id);
             req.done=true;
         }
     }
-    void advance(Prompt& req,int limit) {
+    void advance(Prompt& req,int limit,int budget) {
         bool decode=req.pos>=req.input;
-        int rows=decode?1:std::min(chunk,req.input-req.pos);
+        int rows=decode?1:std::min(budget,req.input-req.pos);
         bool sample=req.pos+rows>=req.input;
         if(decode && predictor && limit-(int(req.tokens.size())-req.input)>predictor->depth) {
             speculate(req,limit);
@@ -246,7 +245,6 @@ struct Runner {
         req.last=Clock::now();
         if(!decode) req.first=req.last;
         if(req.eos() || int(req.tokens.size())-req.input>=limit) {
-            slots.release(req.id);
             req.done=true;
         }
     }

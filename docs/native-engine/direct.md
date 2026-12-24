@@ -96,7 +96,7 @@ PYTHONPATH=python python3 -m rcptc_native.direct \
 |---|---|
 | `scheduler/table.py` | [Pool](../../src/direct/pool.hpp) 发放槽号和逻辑页映射。预留最坏输出所需页，页不足时让已接纳请求继续推进。 |
 | `kvcache/linear_state_pool.py` | [Runner](../../src/direct/engine.hpp) 把 30 个 GDN 递归矩阵、卷积历史和 PLE 历史按槽隔离。复用前清零递归历史，旧 KV 由新请求的位置边界隔离。 |
-| `scheduler/prefill.py` 和 `decode.py` | [离线循环](../../src/direct/main.hip) 每次推进一个输入块或一个新 token。请求结束后槽位可立即复用，输出按输入顺序提交。多槽按轮次交错，仍在一个流上串行执行。 |
+| `scheduler/prefill.py` 和 `decode.py` | [离线循环](../../src/direct/main.cpp) 每次推进一个输入块或一个新 token。请求结束后槽位可立即复用，输出按输入顺序提交。多槽按轮次交错，仍在一个流上串行执行。 |
 | `engine/graph.py` | 每槽固定设备指针、共享临时区。图中包含 40 层、末端投影和 GPU argmax。PLE 选行、输入上传、结果 ID 回读和同步在图外。 |
 
 [加载器](../../src/direct/weights.hpp) 将稠密投影一次展开成 BF16，大部分路由专家仍保留 4 bit。预留 23 GiB 权重区，当前模型在 TP1 关闭 MTP 时实际占用约 20.44 GiB。另有 KV 页池、状态池、算子临时区和 ROCm 库开销。PLE 大表保留在主机文件映射中，每 token 选 16 行，合计 2048 个 BF16 值传给 GPU。冷页缺失会影响实际延迟。

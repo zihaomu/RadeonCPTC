@@ -30,6 +30,7 @@ public:
         require(requests>0 && tokens>0, "empty pool");
         for (int i=(limit-1)/page_size;i>=0;--i) free.push_back(i);
     }
+    size_t available() const { return free.size(); }
     int acquire() {
         for (size_t i=0;i<slots.size();++i) if (!slots[i].live) {
             slots[i].live=true;
