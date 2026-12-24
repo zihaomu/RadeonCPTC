@@ -2,6 +2,7 @@
 mod http;
 mod native;
 mod scheduler;
+mod sessions;
 use clap::Parser;
 use native::{Config, Native, Result};
 use serde_json::json;
@@ -39,6 +40,15 @@ struct Args {
     listen: Option<String>,
     #[arg(long)]
     tokenizer: Option<String>,
+    /// Enable local immutable checkpoints and the ID session API.
+    #[arg(long)]
+    state_dir: Option<std::path::PathBuf>,
+    #[arg(long, default_value = "local")]
+    domain: String,
+    #[arg(long,default_value_t=512,value_parser=clap::value_parser!(u64).range(..=1048576))]
+    ram_mib: u64,
+    #[arg(long,default_value_t=4096,value_parser=clap::value_parser!(u64).range(..=104857600))]
+    disk_mib: u64,
 }
 fn ids(client: scheduler::Client, cfg: Config, limit: u32) -> Result<()> {
     for line in io::stdin().lock().lines() {
@@ -86,6 +96,21 @@ fn main() -> Result<()> {
         bf16_index: a.bf16_index as u32,
         packed: a.packed_prefill as u32,
     };
+    let sessions = a
+        .state_dir
+        .as_deref()
+        .map(|root| {
+            sessions::Sessions::new(
+                root,
+                &a.model,
+                a.tokenizer.as_deref(),
+                &a.domain,
+                cfg,
+                a.ram_mib << 20,
+                a.disk_mib << 20,
+            )
+        })
+        .transpose()?;
     let (tx, rx) = mpsc::channel(a.queue);
     let (ready, started) = std::sync::mpsc::sync_channel(1);
     let worker = std::thread::spawn(move || {
@@ -100,7 +125,20 @@ fn main() -> Result<()> {
                 .enable_all()
                 .build()
                 .map_err(|e| e.to_string())?
-                .block_on(http::run(tx, cfg, a.max_new, addr, a.tokenizer.unwrap()))
+                .block_on(http::run(
+                    tx,
+                    cfg,
+                    a.max_new,
+                    addr,
+                    a.tokenizer.unwrap(),
+                    sessions,
+                ))
+        } else if let Some(store) = sessions {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| e.to_string())?
+                .block_on(store.lines(tx, cfg))
         } else {
             ids(tx, cfg, a.max_new)
         }

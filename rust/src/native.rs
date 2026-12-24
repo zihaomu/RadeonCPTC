@@ -58,6 +58,19 @@ pub struct Output {
     pub accepted: u32,
 }
 pub trait Backend {
+    fn export(&mut self, _h: u64, _pos: u32) -> Result<Vec<u8>> {
+        Err("snapshots unavailable".into())
+    }
+    fn restore(
+        &mut self,
+        _ids: &[u32],
+        _limit: u32,
+        _position: u32,
+        _bytes: &[u8],
+        _sibling: u64,
+    ) -> Result<Option<u64>> {
+        Err("snapshots unavailable".into())
+    }
     fn capacity(&mut self) -> Result<Capacity>;
     fn admit(&mut self, ids: &[u32], limit: u32) -> Result<Option<u64>>;
     fn step(&mut self, work: &[Work]) -> Result<Vec<Output>>;
@@ -74,6 +87,19 @@ pub struct Native {
     step: unsafe extern "C" fn(Engine, *const Work, u32, *mut Output, u32) -> i32,
     retire: unsafe extern "C" fn(Engine, u64) -> i32,
     drain: unsafe extern "C" fn(Engine) -> i32,
+    bytes: unsafe extern "C" fn(u32) -> u64,
+    export: unsafe extern "C" fn(Engine, u64, *mut u8, u64) -> i32,
+    restore: unsafe extern "C" fn(
+        Engine,
+        *const u32,
+        u32,
+        u32,
+        u32,
+        *const u8,
+        u64,
+        u64,
+        *mut u64,
+    ) -> i32,
     close: unsafe extern "C" fn(Engine),
     _lib: Library,
 }
@@ -100,6 +126,9 @@ impl Native {
                 step: sym!("step"),
                 retire: sym!("retire"),
                 drain: sym!("drain"),
+                bytes: sym!("state_bytes"),
+                export: sym!("export"),
+                restore: sym!("restore"),
                 close: sym!("close"),
                 _lib: lib,
             };
@@ -119,6 +148,44 @@ impl Native {
     }
 }
 impl Backend for Native {
+    fn export(&mut self, h: u64, pos: u32) -> Result<Vec<u8>> {
+        let len = unsafe { (self.bytes)(pos) };
+        if len == 0 || len > 2 << 30 {
+            return Err("invalid export length".into());
+        }
+        let mut bytes = vec![0; len as usize];
+        self.check(unsafe { (self.export)(self.ptr, h, bytes.as_mut_ptr(), len) })?;
+        Ok(bytes)
+    }
+    fn restore(
+        &mut self,
+        ids: &[u32],
+        limit: u32,
+        pos: u32,
+        bytes: &[u8],
+        sibling: u64,
+    ) -> Result<Option<u64>> {
+        let mut h = 0;
+        let n = ids.len().try_into().map_err(|_| "too many IDs")?;
+        let rc = unsafe {
+            (self.restore)(
+                self.ptr,
+                ids.as_ptr(),
+                n,
+                limit,
+                pos,
+                bytes.as_ptr(),
+                bytes.len() as u64,
+                sibling,
+                &mut h,
+            )
+        };
+        if rc == 2 {
+            return Ok(None);
+        }
+        self.check(rc)?;
+        Ok(Some(h))
+    }
     fn capacity(&mut self) -> Result<Capacity> {
         let mut c = Capacity::default();
         self.check(unsafe { (self.capacity)(self.ptr, &mut c) })?;

@@ -43,6 +43,7 @@ struct Chat {
     stream: bool,
 }
 struct App {
+    sessions: Option<crate::sessions::Sessions>,
     client: Client,
     cfg: Config,
     tok: Tokenizer,
@@ -222,12 +223,25 @@ async fn chat(State(state): State<Arc<App>>, Json(input): Json<Chat>) -> Respons
     Sse::new(ReceiverStream::new(events)).into_response()
 }
 
+async fn session(
+    State(app): State<Arc<App>>,
+    Json(cmd): Json<crate::sessions::Command>,
+) -> Response {
+    let Some(store) = app.sessions.as_ref() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match store.execute(app.client.clone(), app.cfg, cmd).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => error(StatusCode::BAD_REQUEST, &e),
+    }
+}
 pub async fn run(
     client: Client,
     cfg: Config,
     limit: u32,
     addr: String,
     path: String,
+    sessions: Option<crate::sessions::Sessions>,
 ) -> Result<()> {
     let tok = Tokenizer::from_file(path).map_err(|e| e.to_string())?;
     for (s, id) in [
@@ -246,9 +260,11 @@ pub async fn run(
     let permits = Arc::new(Semaphore::new(client.max_capacity() + cfg.slots as usize));
     let app = Router::new()
         .route("/v1/models", get(models))
+        .route("/rcptc/session", post(session))
         .route("/v1/chat/completions", post(chat))
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
         .with_state(Arc::new(App {
+            sessions,
             client,
             cfg,
             limit,

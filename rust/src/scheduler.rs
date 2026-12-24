@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::native::{Backend, Config, Output, Result, Work};
+use crate::sessions::Snapshot;
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 pub struct Job {
     ids: Vec<u32>,
     limit: u32,
     tx: mpsc::Sender<Output>,
     queued: Instant,
+    prefix: Option<Arc<Snapshot>>,
+    checkpoint: Option<oneshot::Sender<Vec<u8>>>,
 }
 pub type Client = mpsc::Sender<Job>;
 
@@ -18,6 +22,19 @@ pub fn submit(
     ids: Vec<u32>,
     limit: u32,
 ) -> Result<mpsc::Receiver<Output>> {
+    schedule(client, cfg, ids, limit, None, None)
+}
+pub fn schedule(
+    client: &Client,
+    cfg: Config,
+    ids: Vec<u32>,
+    limit: u32,
+    prefix: Option<Arc<Snapshot>>,
+    checkpoint: Option<oneshot::Sender<Vec<u8>>>,
+) -> Result<mpsc::Receiver<Output>> {
+    if cfg.mtp > 0 && (prefix.is_some() || checkpoint.is_some()) {
+        return Err("MTP snapshots unsupported".into());
+    }
     if ids.is_empty()
         || limit == 0
         || ids.len() as u64 + u64::from(limit) - 1 > u64::from(cfg.context)
@@ -32,6 +49,8 @@ pub fn submit(
             limit,
             tx,
             queued: Instant::now(),
+            prefix,
+            checkpoint,
         })
         .map_err(|_| "engine busy or unavailable".to_string())?;
     Ok(rx)
@@ -42,6 +61,7 @@ struct Active {
     pos: u32,
     generated: u32,
     stalled: Option<Instant>,
+    parent: Option<[u8; 32]>,
 }
 
 // One worker owns one backend. Closing the reply receiver cancels a request.
@@ -93,20 +113,46 @@ pub fn serve(mut backend: impl Backend, cfg: Config, mut inbox: mpsc::Receiver<J
             } else {
                 pending.len()
             };
+            let sibling = |job: &Job| {
+                job.prefix
+                    .as_ref()
+                    .and_then(|s| {
+                        active
+                            .iter()
+                            .find(|a| a.parent == Some(s.digest))
+                            .map(|a| (a.handle, s.pos() / cap.page_size))
+                    })
+                    .unwrap_or_default()
+            };
             let Some(i) = pending.iter().take(candidates).position(|j| {
-                (j.ids.len() as u32 + j.limit - 1).div_ceil(cap.page_size) <= cap.pages
+                (j.ids.len() as u32 + j.limit - 1).div_ceil(cap.page_size)
+                    <= cap.pages + sibling(j).1
             }) else {
                 break;
             };
-            let job = pending.remove(i).unwrap();
-            let Some(handle) = backend.admit(&job.ids, job.limit)? else {
+            let mut job = pending.remove(i).unwrap();
+            let (share, shared_pages) = sibling(&job);
+            let mut pos = 0;
+            let mut parent = None;
+            let h = if let Some(s) = job.prefix.as_ref() {
+                pos = s.pos();
+                parent = Some(s.digest);
+                let handle = backend.restore(&job.ids, job.limit, pos, &s.bytes, share)?;
+                eprintln!("Restore consumed={pos} shared_pages={shared_pages}");
+                handle
+            } else {
+                backend.admit(&job.ids, job.limit)?
+            };
+            let Some(handle) = h else {
                 pending.push_front(job);
                 break;
             };
+            job.prefix = None;
             active.push_back(Active {
                 job,
                 handle,
-                pos: 0,
+                pos,
+                parent,
                 generated: 0,
                 stalled: None,
             });
@@ -169,6 +215,12 @@ pub fn serve(mut backend: impl Backend, cfg: Config, mut inbox: mpsc::Receiver<J
                 cancelled += 1;
                 backend.retire(a.handle)?;
             } else if o.done != 0 {
+                if let Some(save) = a.job.checkpoint.take() {
+                    if !save.is_closed() {
+                        let buffer = backend.export(a.handle, o.position)?;
+                        let _ = save.send(buffer);
+                    }
+                }
                 completed += 1;
                 backend.retire(a.handle)?;
             } else {

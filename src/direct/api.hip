@@ -54,7 +54,10 @@ struct rcptc_engine {
     }
     ~rcptc_engine() {
         if(run) (void)hipStreamSynchronize(run->queue.s);
-        if(peer) {OnPeer device;(void)hipStreamSynchronize(peer->worker->stream.s);}
+        if(peer && hipSetDevice(1)==hipSuccess) {
+            (void)hipStreamSynchronize(peer->worker->stream.s);
+            (void)hipSetDevice(0);
+        }
     }
 };
 namespace {
@@ -171,3 +174,83 @@ extern "C" int rc_direct_drain(rcptc_engine* e) {
     return guarded(e,[&]() -> int {e->wait();return RC_OK;});
 }
 extern "C" void rc_direct_close(rcptc_engine* e) {delete e;}
+
+// No device addresses or unused tail bytes are serialized. The ten attention
+// layers each store their ring, full pages and the two valid partial ranges.
+extern "C" uint64_t rc_direct_state_bytes(uint32_t pos) {
+    if(!pos || pos>262144) return 0;
+    return (30ull*scan_size+30*3*8192+9*8192)*sizeof(float)
+        +10*(uint64_t(std::min(pos,8u))*128*sizeof(B)
+              +pos*sizeof(KVPage::kv[0])+(pos/4)*sizeof(KVPage::index[0]));
+}
+namespace {
+template<bool Load>
+void transfer(Runner& r,int slot,int pos,U* bytes,size_t skip=0) {
+    const auto& ids=r.slots.pages(slot);
+    size_t offset=0;
+    auto copy=[&](void* device,size_t n) {
+        if(!n) return;
+        if constexpr(Load)
+            check(hipMemcpyAsync(device,bytes+offset,n,hipMemcpyHostToDevice,r.queue.s));
+        else check(hipMemcpyAsync(bytes+offset,device,n,hipMemcpyDeviceToHost,r.queue.s));
+        offset+=n;
+    };
+    copy(r.gdn+slot*30*scan_size,30*scan_size*sizeof(float));
+    for(int l=0;l<30;l++)
+        copy(r.conv+(l*r.graphs.size()+slot)*3*8192,3*8192*sizeof(float));
+    copy(r.ple_history+slot*9*8192,9*8192*sizeof(float));
+    const size_t full=pos/page_size;
+    int tail=pos%page_size;
+    for(KV& kv:r.kv) {
+        copy(kv.tail+slot*8*128,std::min(pos,8)*128*sizeof(B));
+        offset+=skip*sizeof(KVPage);
+        for(size_t i=skip;i<full;) {
+            auto j=i+1;
+            while(j<full && ids[j]==ids[j-1]+1) ++j;
+            copy(kv.pages+ids[i],(j-i)*sizeof(KVPage));
+            i=j;
+        }
+        if(tail) {
+            auto page=kv.pages+ids[full];
+            copy(page->kv,tail*sizeof(KVPage::kv[0]));
+            copy(page->index,tail/4*sizeof(KVPage::index[0]));
+        }
+    }
+    r.queue.wait();
+    require(offset==rc_direct_state_bytes(pos),"state layout mismatch");
+}
+}
+extern "C" int rc_direct_export(rcptc_engine* e,uint64_t h,void* buffer,uint64_t len) {
+    return guarded(e,[&]() -> int {
+        auto q=e->get(h);
+        if(!q || e->cfg.mtp || !buffer || !len || len!=rc_direct_state_bytes(q->prompt.pos))
+            return fail("invalid state export");
+        transfer<false>(*e->run,q->prompt.id,q->prompt.pos,static_cast<U*>(buffer));
+        return RC_OK;
+    });
+}
+extern "C" int rc_direct_restore(rcptc_engine* e,const uint32_t* ids,uint32_t n,uint32_t limit,
+                                 uint32_t pos,const void* buffer,uint64_t len,uint64_t sibling,uint64_t* out) {
+    return guarded(e,[&]() -> int {
+        if(!ids || !out || !limit || pos>=n || uint64_t(n)+limit-1>e->cfg.context ||
+           e->cfg.mtp || !buffer || !len || len!=rc_direct_state_bytes(pos))
+            return fail("invalid state import");
+        for(uint32_t i=0;i<n;i++) if(ids[i]>=vocab_size) return fail("invalid token ID");
+        Request* parent=e->get(sibling);
+        if(sibling && (!parent || uint32_t(parent->prompt.pos)<pos ||
+                       !std::equal(ids,ids+pos,parent->prompt.tokens.begin())))
+            return fail("stale or mismatched sibling");
+        uint32_t shared=sibling?pos/page_size:0;
+        rc_capacity cap{};
+        if(rc_direct_capacity(e,&cap)!=RC_OK) return RC_FATAL;
+        if(!cap.free_slots || (n+limit-2)/page_size+1>cap.free_pages+shared)
+            return fail("capacity unavailable",RC_FULL);
+        auto p=e->run->admit(std::vector<int>(ids,ids+n),int(limit),sibling&15,shared);
+        p.pos=pos;
+        transfer<true>(*e->run,p.id,p.pos,const_cast<U*>(static_cast<const U*>(buffer)),shared);
+        int slot=p.id;
+        *out=(++e->generation<<4)|slot;
+        e->live[slot].emplace(Request{std::move(p),*out,int(limit)});
+        return RC_OK;
+    });
+}

@@ -30,6 +30,20 @@ int main() try {
     rejects([&]{p.has_space(0);});
     rejects([&]{p.has_space(514);});
     require(p.has_space(513),"reclaim");
+    direct::Pool shared(3,4*256);
+    int parent=shared.acquire(),left=shared.acquire(),right=shared.acquire();
+    auto page=shared.extend(parent,257)[0];
+    shared.share(left,parent,1);
+    shared.share(right,parent,1);
+    shared.extend(left,257);
+    shared.extend(right,257);
+    require(shared.available()==0 && shared.pages(left)[0]==page,"sharing");
+    require(shared.pages(left)[1]!=shared.pages(right)[1],"private tail");
+    shared.release(parent);
+    shared.release(left);
+    require(shared.available()==2 && shared.pages(right)[0]==page,"live child");
+    shared.release(right);
+    require(shared.available()==4,"last reference");
     return 0;
 } catch(const std::exception& ex) {
     std::cerr<<ex.what()<<'\n';

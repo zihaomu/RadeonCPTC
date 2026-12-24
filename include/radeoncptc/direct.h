@@ -37,6 +37,14 @@ int rc_direct_admit(rcptc_engine*,const uint32_t* ids,uint32_t n,uint32_t limit,
    Each request occurs once. The result may contain 0 to mtp+1 IDs.
    Validation of the whole command precedes any execution. */
 int rc_direct_step(rcptc_engine*,const rc_work*,uint32_t n,rc_result*,uint32_t capacity);
+/* Version 1 committed MTP0 state. Trusted caller validates checkpoint identity,
+   history and checksum. pos counts consumed tokens. ids[pos] is the next input.
+   An optional live sibling may supply full immutable pages of the same snapshot.
+   Never pass a snapshot between different models or math configurations. */
+uint64_t rc_direct_state_bytes(uint32_t pos);
+int rc_direct_export(rcptc_engine*,uint64_t handle,void* buffer,uint64_t len);
+int rc_direct_restore(rcptc_engine*,const uint32_t* ids,uint32_t n,uint32_t limit,
+                      uint32_t pos,const void* buffer,uint64_t len,uint64_t sibling,uint64_t* out);
 /* Retire even after EOS. Drain waits for both streams. Close retires all. */
 int rc_direct_retire(rcptc_engine*,uint64_t handle);
 int rc_direct_drain(rcptc_engine*);

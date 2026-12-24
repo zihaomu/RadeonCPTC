@@ -1,0 +1,381 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Immutable checkpoints. Native page addresses and live slot handles never reach disk.
+use crate::{
+    native::{Config, Result},
+    scheduler::{schedule, Client},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::VecDeque,
+    fs::{self, File, OpenOptions},
+    io::{self, BufRead, Read, Write},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Instant,
+};
+use tokio::sync::{oneshot, Semaphore};
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Header {
+    key: String,
+    // The last ID is pending. Everything before it has been consumed.
+    ids: Vec<u32>,
+    eos: bool,
+}
+pub struct Snapshot {
+    header: Header,
+    pub bytes: Vec<u8>,
+    pub digest: [u8; 32],
+}
+impl Snapshot {
+    pub fn pos(&self) -> u32 {
+        self.header.ids.len() as u32 - 1
+    }
+    fn size(&self) -> usize {
+        self.bytes.len() + self.header.ids.len() * 4
+    }
+}
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 96
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+}
+fn hash_file(path: &str) -> Result<blake3::Hash> {
+    let mut hash = blake3::Hasher::new();
+    hash.update_reader(File::open(path).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    Ok(hash.finalize())
+}
+fn digest(meta: &[u8], bytes: &[u8]) -> [u8; 32] {
+    let mut hash = blake3::Hasher::new();
+    hash.update(meta).update(bytes);
+    *hash.finalize().as_bytes()
+}
+struct Store {
+    root: PathBuf,
+    key: String,
+    context: u32,
+    ram: u64,
+    disk: u64,
+    cache: VecDeque<(String, Arc<Snapshot>)>,
+}
+#[derive(Clone)]
+pub struct Sessions {
+    inner: Arc<Mutex<Store>>,
+    // Bound transient buffers independently of the retained RAM cache.
+    transfers: Arc<Semaphore>,
+}
+impl Store {
+    fn path(&self, name: &str) -> io::Result<PathBuf> {
+        if !valid_name(name) {
+            return Err(io::Error::other("invalid snapshot name"));
+        }
+        Ok(self.root.join(format!("{name}.state")))
+    }
+    fn retain(&mut self, name: String, s: Arc<Snapshot>) {
+        if s.size() as u64 > self.ram {
+            return;
+        }
+        let mut total: usize = self.cache.iter().map(|(_, x)| x.size()).sum();
+        while (total + s.size()) as u64 > self.ram {
+            total -= self.cache.pop_front().unwrap().1.size();
+        }
+        self.cache.push_back((name, s));
+    }
+    fn publish(&mut self, name: String, header: Header, bytes: Vec<u8>) -> io::Result<u64> {
+        let path = self.path(&name)?;
+        let meta = serde_json::to_vec(&header)?;
+        let checksum = digest(&meta, &bytes);
+        let len = (36 + meta.len() + bytes.len()) as u64;
+        let mut used = 0u64;
+        for entry in fs::read_dir(&self.root)? {
+            used = used.saturating_add(entry?.metadata()?.len());
+        }
+        if used.saturating_add(len) > self.disk {
+            return Err(io::Error::other("snapshot disk budget exceeded"));
+        }
+        let temp = self
+            .root
+            .join(format!(".{name}.{}.part", std::process::id()));
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
+        let result = (|| -> io::Result<()> {
+            f.write_all(&(meta.len() as u32).to_le_bytes())?;
+            f.write_all(&meta)?;
+            f.write_all(&checksum)?;
+            f.write_all(&bytes)?;
+            f.sync_all()?;
+            // Atomic create-if-absent. A late save never replaces another generation.
+            fs::hard_link(&temp, &path)?;
+            File::open(&self.root)?.sync_all()
+        })();
+        let _ = fs::remove_file(&temp);
+        result?;
+        self.retain(
+            name,
+            Arc::new(Snapshot {
+                header,
+                bytes,
+                digest: checksum,
+            }),
+        );
+        Ok(len)
+    }
+    fn read_header(&self, path: &Path) -> io::Result<(File, Vec<u8>, Header)> {
+        let mut f = File::open(path)?;
+        let mut prefix = [0; 4];
+        f.read_exact(&mut prefix)?;
+        let size = u32::from_le_bytes(prefix);
+        if size > 3 * 1024 * 1024 {
+            return Err(io::Error::other("invalid header size"));
+        }
+        let mut meta = vec![0; size as usize];
+        f.read_exact(&mut meta)?;
+        let header: Header = serde_json::from_slice(&meta)?;
+        if header.key != self.key
+            || header.ids.len() < 2
+            || header.ids.len() > self.context as usize + 1
+            || header.ids.iter().any(|&id| id >= 248320)
+        {
+            return Err(io::Error::other("incompatible checkpoint"));
+        }
+        Ok((f, meta, header))
+    }
+    fn longest(&self, ids: &[u32]) -> io::Result<Option<String>> {
+        let mut best = None;
+        let mut n = 0;
+        for entry in fs::read_dir(&self.root)? {
+            let p = entry?.path();
+            if p.extension().and_then(|v| v.to_str()) != Some("state") {
+                continue;
+            }
+            let (_, _, h) = self.read_header(&p)?;
+            let pos = h.ids.len() - 1;
+            if pos > n && pos < ids.len() && ids.starts_with(&h.ids[..pos]) {
+                n = pos;
+                best = p.file_stem().and_then(|s| s.to_str()).map(str::to_string);
+            }
+        }
+        Ok(best)
+    }
+    fn load(&mut self, name: &str) -> io::Result<(Arc<Snapshot>, u64)> {
+        if let Some(i) = self.cache.iter().position(|(k, _)| k == name) {
+            let entry = self.cache.remove(i).unwrap();
+            let s = entry.1.clone();
+            self.cache.push_back(entry);
+            return Ok((s, 0));
+        }
+        let (mut f, meta, header) = self.read_header(&self.path(name)?)?;
+        let size = f.metadata()?.len();
+        let pos = header.ids.len() - 1;
+        let expected = state_bytes(pos);
+        if size != (meta.len() + 36 + expected) as u64 {
+            return Err(io::Error::other("invalid state length"));
+        }
+        let mut checksum = [0; 32];
+        f.read_exact(&mut checksum)?;
+        let mut bytes = vec![0; expected];
+        f.read_exact(&mut bytes)?;
+        if checksum != digest(&meta, &bytes) {
+            return Err(io::Error::other("snapshot checksum mismatch"));
+        }
+        let s = Arc::new(Snapshot {
+            header,
+            bytes,
+            digest: checksum,
+        });
+        self.retain(name.to_owned(), s.clone());
+        Ok((s, size))
+    }
+}
+// Layout v1 matches rc_direct_state_bytes. Reject unreasonable sizes before allocation.
+fn state_bytes(pos: usize) -> usize {
+    (30 * 32 * 128 * 128 + 30 * 3 * 8192 + 9 * 8192) * 4
+        + 10 * (pos.min(8) * 128 * 2 + pos * 520 + pos / 4 * 256)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Command {
+    #[serde(default)]
+    ids: Vec<u32>,
+    #[serde(default)]
+    reuse: bool,
+    from: Option<String>,
+    save: Option<String>,
+    max_new: u32,
+    // Suffixes replace the unconsumed prediction at a sealed prefix.
+    branches: Option<Vec<Vec<u32>>>,
+}
+impl Sessions {
+    pub fn new(
+        root: &Path,
+        model: &str,
+        tokenizer: Option<&str>,
+        domain: &str,
+        cfg: Config,
+        ram: u64,
+        disk: u64,
+    ) -> Result<Self> {
+        if cfg.mtp != 0 || !valid_name(domain) {
+            return Err("snapshots require MTP0 and a valid domain".into());
+        }
+        let key = blake3::hash(
+            format!(
+                "rcptc-state-v1/qwen4/i4r/{domain}/{cfg:?}/{}/{:?}",
+                hash_file(model)?,
+                tokenizer.map(hash_file).transpose()?
+            )
+            .as_bytes(),
+        )
+        .to_hex()
+        .to_string();
+        let root = root.join(&key);
+        fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        Ok(Self {
+            inner: Arc::new(Mutex::new(Store {
+                root,
+                key,
+                context: cfg.context,
+                ram,
+                disk,
+                cache: VecDeque::new(),
+            })),
+            transfers: Arc::new(Semaphore::new(2)),
+        })
+    }
+    async fn io<T: Send + 'static>(
+        &self,
+        action: impl FnOnce(&mut Store) -> io::Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let store = self.inner.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut store = store
+                .lock()
+                .map_err(|_| "storage worker failed".to_string())?;
+            action(&mut store).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+    pub async fn execute(&self, client: Client, cfg: Config, cmd: Command) -> Result<Value> {
+        let _permit = self
+            .transfers
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| "state transfer queue full")?;
+        let start = Instant::now();
+        if cmd.save.as_deref().is_some_and(|n| !valid_name(n)) || cmd.max_new == 0 {
+            return Err("invalid save name or output limit".into());
+        }
+        if cmd.reuse && (cmd.from.is_some() || cmd.branches.is_some()) {
+            return Err("reuse expects full input IDs".into());
+        }
+        let from = if cmd.reuse {
+            let ids = cmd.ids.clone();
+            self.io(move |s| s.longest(&ids)).await?
+        } else {
+            cmd.from
+        };
+        let (prefix, read) = if let Some(name) = from {
+            let (s, n) = self.io(move |store| store.load(&name)).await?;
+            (Some(s), n)
+        } else {
+            (None, 0)
+        };
+        let pos = prefix.as_ref().map_or(0, |s| s.pos());
+        let loaded = start.elapsed().as_micros();
+        let inputs = if let Some(suffixes) = cmd.branches {
+            let parent = prefix.as_ref().ok_or("branches need a parent")?;
+            if suffixes.is_empty()
+                || suffixes.len() > cfg.slots as usize
+                || !cmd.ids.is_empty()
+                || cmd.save.is_some()
+            {
+                return Err("invalid branch count or conflicting options".into());
+            }
+            let mut inputs = vec![];
+            for tail in suffixes {
+                if tail.is_empty() {
+                    return Err("empty branch".into());
+                }
+                let mut ids = parent.header.ids[..pos as usize].to_vec();
+                ids.extend(tail);
+                inputs.push(ids)
+            }
+            inputs
+        } else if let Some(s) = prefix.as_ref().filter(|_| !cmd.reuse) {
+            if s.header.eos || !cmd.ids.is_empty() {
+                return Err("resume requires a nonterminal cursor and no new IDs".into());
+            }
+            vec![s.header.ids.clone()]
+        } else {
+            vec![cmd.ids]
+        };
+        let mut receivers = vec![];
+        for ids in inputs {
+            let (tx, rx) = oneshot::channel();
+            let output = schedule(
+                &client,
+                cfg,
+                ids.clone(),
+                cmd.max_new,
+                prefix.clone(),
+                cmd.save.as_ref().map(|_| tx),
+            )?;
+            receivers.push((ids, output, rx));
+        }
+        drop(prefix);
+        let mut answers = vec![];
+        let mut written = 0;
+        for (mut history, mut out, rx) in receivers {
+            let mut tokens = vec![];
+            let last = loop {
+                let o = out.recv().await.ok_or("engine stopped")?;
+                tokens.extend_from_slice(&o.ids[..o.count as usize]);
+                if o.done != 0 {
+                    break o;
+                }
+            };
+            if let Some(name) = cmd.save.clone() {
+                history.extend_from_slice(&tokens);
+                if history.len() != last.position as usize + 1 {
+                    return Err("cursor mismatch".into());
+                }
+                let bytes = rx.await.map_err(|_| "state export failed")?;
+                written = self
+                    .io(move |s| {
+                        s.publish(
+                            name,
+                            Header {
+                                key: s.key.clone(),
+                                ids: history,
+                                eos: last.eos != 0,
+                            },
+                            bytes,
+                        )
+                    })
+                    .await?;
+            }
+            answers.push(json!({"ids":tokens,"consumed":last.position,"stop":if last.eos==1{"eos"}else{"length"}}))
+        }
+        Ok(
+            json!({"outputs":answers,"restored_tokens":pos,"read_bytes":read,"written_bytes":written,
+            "lookup_us":loaded,"elapsed_us":start.elapsed().as_micros()}),
+        )
+    }
+    pub async fn lines(&self, client: Client, cfg: Config) -> Result<()> {
+        for line in io::stdin().lock().lines() {
+            let cmd = serde_json::from_str(&line.map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+            println!("{}", self.execute(client.clone(), cfg, cmd).await?);
+        }
+        Ok(())
+    }
+}

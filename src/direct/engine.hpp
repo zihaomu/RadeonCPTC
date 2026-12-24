@@ -159,7 +159,7 @@ struct Runner {
         op.strict=false;
         check(hipGetLastError());
     }
-    Prompt admit(std::vector<int> ids,int limit) {
+    Prompt admit(std::vector<int> ids,int limit,int source=-1,int shared=0) {
         require(!ids.empty() && limit>0 && ids.size()<=size_t(context) &&
                 ids.size()+limit-1<=size_t(context),"request exceeds context");
         for(int id:ids) require(id>=0 && id<vocab_size,"invalid token ID");
@@ -169,6 +169,7 @@ struct Runner {
         req.input=int(ids.size());
         req.tokens=std::move(ids);
         req.begin=Clock::now();
+        if(shared) slots.share(slot,source,shared);
         const auto& pages=slots.extend(slot,req.input+limit-1);
         check(hipMemcpyAsync(table+slot*page_count,pages.data(),pages.size()*sizeof(int),
                              hipMemcpyHostToDevice,queue.s));
