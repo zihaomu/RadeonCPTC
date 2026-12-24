@@ -1,6 +1,6 @@
 # Direct 原生执行优化跟踪
 
-2026-12-24 · Qwen4-35B-A3B · Radeon AI PRO R9700 · [进度页](progress.md) · [基线](../../benchmarks/results/20261224-gdn/README.md) · [与 Radiance、TensorFold、Paiton 的性能对照](engine-comparison.md)
+2026-12-24 · Qwen4-35B-A3B · Radeon AI PRO R9700 · [进度页](progress.md) · [基线](../../benchmarks/results/20261224-gdn/README.md) · [与 Radiance、TensorFold、Paiton 的性能对照](engine-comparison.md) · [验证宽度与状态提交](verification-windows.md)
 
 目标是降低首 token 和每轮验证的耗时，同时保持目标模型质量和会话语义。以 f3315b6 为对照，执行包 9a938bd，CPTC4 Down、MAD Gate/Up、i4r KV、BF16 索引、512 行分块、单槽贪心。以下各项分别记录实现、实测和启用决定。
 
