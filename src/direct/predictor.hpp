@@ -145,24 +145,26 @@ struct Predictor {
     const Step* current;
     int depth,context;
     bool bf_index;
+    bool replay=enabled("RCPTC_GDN_REPLAY");
+    int heads;
     Arena memory;
     Trial versions;
     KV kv;
     Step* position;
     B *carry,*verified,*work;
     int* drafts;
-    Predictor(const Model& model_,const Step* step,int* table,int pages,int cap,int count,bool bf):
-        model(model_),current(step),depth(count),context(cap),bf_index(bf),
-        memory(size_t(pages)*sizeof(KVPage)+size_t(count+1)*(65<<20)+(4<<20)) {
+    Predictor(const Model& model_,const Step* step,int* table,int pages,int cap,int count,bool bf,bool split):
+        model(model_),current(step),depth(count),context(cap),bf_index(bf),heads(split?16:32),
+        memory(size_t(pages)*sizeof(KVPage)+size_t(count+1)*((replay?5:65)<<20)+(4<<20)) {
         position=memory.take<Step>(1);
         kv={memory.take<KVPage>(pages),table,position,memory.take<B>(8*128),pages};
         carry=memory.take<B>(8192);
         work=memory.take<B>(8192);
         verified=memory.take<B>((depth+1)*8192);
         drafts=memory.take<int>(depth);
-        versions={memory.take<float>((depth+1)*30*scan_size),
+        versions={memory.take<float>((depth+1)*30*(replay?update_size:scan_size)),
                   memory.take<float>((depth+1)*30*conv_size),
-                  memory.take<float>((depth+1)*ple_size)};
+                  memory.take<float>((depth+1)*ple_size),replay};
     }
 
     // Only the normalized input projections and QSA are needed to seed
@@ -215,7 +217,8 @@ struct Predictor {
     }
     void commit(Math& op,const int* input,int keep,float* gdn,float* conv,float* ple) {
         int last=keep-1;
-        copy(op,gdn,versions.gdn+last*30*scan_size,30*scan_size);
+        if(replay) commit_updates(op.s,gdn,versions,keep,heads);
+        else copy(op,gdn,versions.gdn+last*30*scan_size,30*scan_size);
         copy(op,conv,versions.conv+last*30*conv_size,30*conv_size);
         copy(op,ple,versions.ple+last*ple_size,ple_size);
         if(depth==7) return; // DFlash2 seeds its private cache from committed taps.

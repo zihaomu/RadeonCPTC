@@ -322,15 +322,19 @@ __global__ void ple_residual(B* h,const float* value,const float* activated) {
 constexpr int scan_size=32*128*128;
 constexpr int conv_size=3*8192;
 constexpr int ple_size=9*8192;
+// One key per pair of V heads, one scalar update per state row and
+// one decay per V head. Split ranks use the same fixed layer stride.
+constexpr int update_size=16*128+32*128+32;
 struct Trial {
     float *gdn,*conv,*ple;
+    bool replay=false;
 };
 template<int Stride>
 __global__ void trial_history(const float* data,float* versions) {
     int i=blockIdx.x*256+threadIdx.x;
     versions[blockIdx.y*Stride+i]=data[(blockIdx.y+1)*8192+i];
 }
-template<int H=32>
+template<int H=32,bool Log=false>
 __global__ void trial_scan(const float* qk,const float* v,const float* decay,const float* beta,
                            const float* state,float* out,int steps,float* versions) {
     int lane=threadIdx.x%32,row=blockIdx.x*4+threadIdx.x/32,h=row/128;
@@ -344,15 +348,48 @@ __global__ void trial_scan(const float* qk,const float* v,const float* decay,con
             dot+=a[j]*q[H*64+j*32];
         }
         float delta=beta[t*H+h]*(v[t*(H*128)+row]-wave_sum(dot));
+        if constexpr(Log) {
+            auto log=versions+t*30*update_size;
+            // Exactly one wave per key and one writer per scalar.
+            if(!(row%256)) for(int j=0;j<4;j++)
+                log[(h/2)*128+j*32+lane]=q[H*64+j*32];
+            if(!lane) {
+                log[2048+row]=delta;
+                if(!(row%128)) log[6144+h]=decay[t*H+h];
+            }
+        }
         float value=0;
         for(int j=0;j<4;j++) {
             a[j]+=delta*q[H*64+j*32];
             value+=a[j]*q[j*32];
-            versions[t*30*scan_size+row*128+j*32+lane]=a[j];
+            if constexpr(!Log) versions[t*30*scan_size+row*128+j*32+lane]=a[j];
         }
         value=wave_sum(value);
         if(!lane) out[t*(H*128)+row]=value;
     }
+}
+// Replay the accepted prefix in exactly the order used by trial_scan.
+// No attention values, queries, reductions or rejected rows are needed.
+__global__ void apply_updates(float* state,const float* log,int keep) {
+    int layer=blockIdx.y,row=blockIdx.x*4+threadIdx.x/32,h=row/128;
+    int c=threadIdx.x%32;
+    state+=layer*scan_size+row*128+c;
+    log+=layer*update_size;
+    float a[4];
+    for(int j=0;j<4;j++) a[j]=state[j*32];
+    for(int t=0;t<keep;t++) {
+        const float* u=log+t*30*update_size;
+        const float decay=u[6144+h],delta=u[2048+row];
+        for(int j=0;j<4;j++) {
+            a[j]*=decay;
+            a[j]+=delta*u[h/2*128+c+j*32];
+        }
+    }
+    for(int j=0;j<4;j++) state[j*32]=a[j];
+}
+inline void commit_updates(hipStream_t stream,float* state,const Trial& log,int keep,int heads) {
+    apply_updates<<<dim3(heads*32,30),128,0,stream>>>(state,log.gdn,keep);
+    check(hipGetLastError());
 }
 inline void ple(Math& op,const Layer& l,const Step* step,float* state,const B* features,B* h,int m,const Trial* trial=nullptr) {
     Mark mark(op.scratch);
@@ -458,7 +495,9 @@ inline void recurrent(Math& op,const Layer& l,const Step* step,float* history,fl
         gdn_inputs<false,H><<<dim3(2*H,m),128,0,op.s>>>(step,history,z,ab+l.gate_offset,w,log_a,bias,m,q,v,d,beta,nullptr);
         gdn_tail<H><<<3*H,256,0,op.s>>>(step,history,z,m);
     }
-    if(trial) trial_scan<H><<<H*32,128,0,op.s>>>(q,v,d,beta,state,out,m,trial->gdn+layer*scan_size);
+    if(trial && trial->replay)
+        trial_scan<H,true><<<H*32,128,0,op.s>>>(q,v,d,beta,state,out,m,trial->gdn+layer*update_size);
+    else if(trial) trial_scan<H><<<H*32,128,0,op.s>>>(q,v,d,beta,state,out,m,trial->gdn+layer*scan_size);
     else if constexpr(H==16) check(rcptc_gdn_half(q,v,d,beta,state,out,m,op.s));
     else check(rcptc_gdn(q,v,d,beta,state,out,m,op.s));
     finish_scan<H><<<m*H,128,0,op.s>>>(out,z,l.get("ssm_norm").data,result);

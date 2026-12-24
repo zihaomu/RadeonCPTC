@@ -62,7 +62,7 @@ struct Runner {
             require(peer && !model.layers[0].get("ssm_inz").packed,"TP heads require TP2 and BF16 GDN");
             heads=std::make_unique<Heads>(*peer,model,requests,page_count,depth);
         }
-        if(depth) predictor=std::make_unique<Predictor>(model,step,table,page_count,cap,depth,bf16);
+        if(depth) predictor=std::make_unique<Predictor>(model,step,table,page_count,cap,depth,bf16,bool(heads));
         const int tail=depth==7?16:8;
         for(auto& group:kv)
             group={cache.take<KVPage>(page_count),table,step,cache.take<B>(requests*tail*128),page_count,0,tail};

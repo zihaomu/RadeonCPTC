@@ -223,7 +223,7 @@ void check_gdn_inputs(int m,bool trial) {
 // Every possible rollback point must have the state of the corresponding
 // serial prefix. Include non-zero history to detect reads of reset buffers.
 void check_trials() {
-    Arena space(512<<20);
+    Arena space(540<<20);
     constexpr int steps=8;
     std::mt19937 rng(825);
     auto values=[&](int count,float bias) {
@@ -236,12 +236,21 @@ void check_trials() {
     auto state=values(scan_size,0);
     auto ref=space.take<float>(steps*4096),got=space.take<float>(steps*4096);
     auto versions=space.take<float>(steps*30*scan_size);
+    auto log=space.take<float>(steps*30*update_size);
+    auto shadow=space.take<float>(scan_size);
+    auto replay_out=space.take<float>(steps*4096);
+    auto original=host(state,scan_size);
+    trial_scan<32,true><<<1024,128>>>(q,v,d,beta,state,replay_out,steps,log);
     trial_scan<<<1024,128>>>(q,v,d,beta,state,got,steps,versions);
     check(hipGetLastError());
     for(int i=0;i<steps;i++) {
         check(rcptc_gdn(q+i*4096,v+i*4096,d+i*32,beta+i*32,state,ref+i*4096,1,nullptr));
+        check(hipMemcpy(shadow,original.data(),scan_size*4,hipMemcpyHostToDevice));
+        apply_updates<<<1024,128>>>(shadow,log,i+1);
+        require(host(shadow,scan_size)==host(state,scan_size),"GDN replay prefix differs");
         require(host(versions+i*30*scan_size,scan_size)==host(state,scan_size),"GDN trial version mismatch");
     }
+    require(host(replay_out,steps*4096)==host(ref,steps*4096),"GDN replay output mismatch");
     require(host(got,steps*4096)==host(ref,steps*4096),"GDN block output mismatch");
     auto data=values(ple_size+steps*8192,0);
     auto rows=space.take<float>(steps*ple_size);
