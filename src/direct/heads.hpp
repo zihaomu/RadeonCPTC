@@ -16,6 +16,7 @@ struct Heads {
     struct Rank {
         Arena memory;
         Layer layers[30];
+        size_t weight_bytes=0;
         Rank(const Model& model,int rank,size_t extra):memory((size_t(768)<<20)+extra) {
             for(int i=0,n=0;i<40;i++) if(i%4!=3) {
                 auto& layer=layers[n++];
@@ -32,15 +33,19 @@ struct Heads {
                         base+=width;
                     }
                     require(base==size_t(w.n)*w.k,"bad head split");
-                    layer.w.emplace(key,Matrix{dst,w.n==1?1:w.n/2,w.n==1?int(at):w.k});
+                    layer.w.emplace(key,Matrix{dst,shared?w.n:(w.n==1?1:w.n/2),w.n==1?int(at):w.k});
                 };
                 split("ssm_inz",{2048*2048,2048*2048,4096*2048,4096*2048});
-                split("ssm_ab",{32*2048,32*2048});
+                // Changing N from 64 to 32 changes the BF16 GEMM reduction
+                // on gfx1201. Replicate the small gates and slice their output.
+                split("ssm_ab",{64*2048},true);
+                layer.gate_offset=rank*16;
                 split("ssm_conv1d",{2048*4,2048*4,4096*4});
                 split("ssm_a_log",{32});
                 split("ssm_dt.bias",{32});
                 split("ssm_norm",{128},true);
             }
+            weight_bytes=memory.used;
         }
     };
     Peer& peer;

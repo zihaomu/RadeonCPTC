@@ -396,9 +396,9 @@ __global__ void gdn_inputs(const Step* step,float* history,const B* z,const B* a
             float norm=rsqrtf(reduce(a*a)+1.e-6f);
             qk[r*(H*128)+c]=a*norm*(head<H/2?0.08838834765f:1.f);
             if(!t) {
-                float d=f(ab[r*(2*H)+head])+f(bias[head]);
+                float d=f(ab[r*64+head])+f(bias[head]);
                 decay[r*H+head]=expf(-expf(f(log_a[head]))*(d>20?d:log1pf(expf(d))));
-                beta[r*H+head]=sigmoid(f(ab[r*(2*H)+H+head]));
+                beta[r*H+head]=sigmoid(f(ab[r*64+32+head]));
             }
         } else v[r*(H*128)+c-(H*128)]=a;
         if constexpr(Short) {
@@ -452,10 +452,10 @@ inline void recurrent(Math& op,const Layer& l,const Step* step,float* history,fl
     auto result=H==16?y:op.scratch.take<B>(m*(H*128));
     auto w=l.get("ssm_conv1d").data,log_a=l.get("ssm_a_log").data,bias=l.get("ssm_dt.bias").data;
     if(m<=4 || trial) {
-        gdn_inputs<true,H><<<2*H,128,0,op.s>>>(step,history,z,ab,w,log_a,bias,m,q,v,d,beta,
+        gdn_inputs<true,H><<<2*H,128,0,op.s>>>(step,history,z,ab+l.gate_offset,w,log_a,bias,m,q,v,d,beta,
                                              trial?trial->conv+layer*conv_size:nullptr);
     } else {
-        gdn_inputs<false,H><<<dim3(2*H,m),128,0,op.s>>>(step,history,z,ab,w,log_a,bias,m,q,v,d,beta,nullptr);
+        gdn_inputs<false,H><<<dim3(2*H,m),128,0,op.s>>>(step,history,z,ab+l.gate_offset,w,log_a,bias,m,q,v,d,beta,nullptr);
         gdn_tail<H><<<3*H,256,0,op.s>>>(step,history,z,m);
     }
     if(trial) trial_scan<H><<<H*32,128,0,op.s>>>(q,v,d,beta,state,out,m,trial->gdn+layer*scan_size);

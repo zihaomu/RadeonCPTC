@@ -105,14 +105,22 @@ extern "C" int rc_direct_open(const char* path,const rc_config* cfg,rcptc_engine
     return open_model(path,cfg,out,nullptr);
 }
 extern "C" int rc_direct_open_dflash2(const char* path,const rc_config* cfg,const char* draft,rcptc_engine** out) {
-    if(!draft) return fail("sidecar path required");
+    if(!draft) {if(out) *out=nullptr;return fail("sidecar path required");}
     return open_model(path,cfg,out,draft);
 }
 extern "C" int rc_direct_capacity(rcptc_engine* e,rc_capacity* out) {
     return guarded(e,[&]() -> int {
         if(!out) return fail("output required");
         auto p=e->peer.get();
-        *out={e->weights.used,p?p->worker->weights.used:0,e->temporary.ptr?536870912u:0u,
+        size_t local=e->weights.used,remote=p?p->worker->weights.used:0;
+        if(e->quant) local+=e->quant->used;
+        if(p && p->worker->quant) remote+=p->worker->quant->used;
+        if(auto h=e->run->heads.get()) {
+            local+=h->local.weight_bytes;
+            remote+=h->remote->weight_bytes;
+        }
+        if(e->run->flash) local+=df::Draft::bytes+(p?size_t(vocab_size)*4096:0);
+        *out={local,remote,e->temporary.ptr?536870912u:0u,
               p?uint64_t(p->calls):0,p?uint64_t(p->bytes):0,
               uint32_t(e->run->slots.available()),e->cfg.slots,page_size,e->batch()};
         for(auto& v:e->live) if(v) --out->free_slots;
