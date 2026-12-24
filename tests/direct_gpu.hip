@@ -120,6 +120,22 @@ void check_mv() {
     require(host(ref,8*N)==host(got,8*N),"packed tiles differ from WMMA");
     cached_mv<N,K><<<dim3(N/8,8),128>>>(bank,routes,routes,quant,gain,candidate,N);
     require(host(ref,8*N)==host(candidate,8*N),"cached GEMV differs from WMMA");
+    // The second rank owns expert ids 128..255, with local scale and
+    // weight indices starting at zero. Both dispatches must remap them.
+    auto other=ids;
+    for(auto& id:other) id+=128;
+    auto remote=load(other);
+    std::vector<int> remote_ends(256,8);
+    std::fill_n(remote_ends.begin(),128,0);
+    for(int i=0;i<8;i++) remote_ends[i+128]=i+1;
+    auto ranges=load(remote_ends);
+    check(hipMemset(candidate,0,8*N*sizeof(B)));
+    cached_mv<N,K,false,true><<<dim3(N/8,8),128>>>(bank,remote,routes,quant,gain,candidate,N,1);
+    require(host(ref,8*N)==host(candidate,8*N),"owned GEMV global ID");
+    pack_tiles<<<1,256>>>(ranges,tiles);
+    check(hipMemset(candidate,0,8*N*sizeof(B)));
+    tile_mm<N,K,true,true>(nullptr,ranges,tiles,8,bank,quant,gain,candidate,N,0,1);
+    require(host(ref,8*N)==host(candidate,8*N),"owned WMMA global ID");
     if constexpr(K==2048) {
         // Four tokens, each with eight unsorted routes. Distinct gains make
         // incorrect indexing by sorted row or by expert visible in the result.

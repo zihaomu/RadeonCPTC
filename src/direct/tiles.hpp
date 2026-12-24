@@ -46,15 +46,20 @@ __global__ void materialize(const unsigned* codes,const I* book,I* cache,int k,c
     int col=idx/(k/8),offset=idx%(k/8);
     reinterpret_cast<rcptc_device::i2v*>(cache)[idx]=expand_word(codes,book,col,k,offset);
 }
-template<int N,int K,bool Cached>
+template<int N,int K,bool Cached,bool Owned=false>
 __global__ void expert_tiles(const int* ends,const Tile* tiles,Expert bank,
-                              const I* x,const float* xs,B* y,int pitch,int offset) {
+                              const I* x,const float* xs,B* y,int pitch,int offset,int rank,const int* tokens) {
     using namespace rcptc_device;
     if(int(blockIdx.y)>=tiles[0].expert) return;
     Tile tile=tiles[1+blockIdx.y];
     int e=tile.expert,lane=threadIdx.x%32;
     int col=blockIdx.x*64+threadIdx.x/32*16;
     int row=tile.start+int(frag_c(lane)),input=min(row,ends[e]-1);
+    if constexpr(Owned) {
+        if(e/128!=rank) return;
+        e%=128;
+        if(tokens) input=tokens[input];
+    }
     auto scales=bank.scales+e*(N+K/128);
     f8v acc{};
     for(int g=0;g<K/128;g++) {
@@ -76,16 +81,17 @@ __global__ void expert_tiles(const int* ends,const Tile* tiles,Expert bank,
 #pragma unroll
         for(int i=0;i<8;i++) acc[i]+=ints[i]*scale;
     }
-    if(row<ends[e]) for(int j=0;j<8;j++) {
+    if(row<ends[tile.expert]) for(int j=0;j<8;j++) {
         int c=col+acc_row(lane,j);
         y[row*pitch+offset+c]=b(acc[j]*scales[c]);
     }
 }
 
-template<int N,int K,bool Cached>
+template<int N,int K,bool Cached,bool Owned=false>
 inline void tile_mm(hipStream_t s,const int* ends,const Tile* tiles,int rows,Expert bank,
-                    const I* x,const float* xs,B* y,int pitch=N,int offset=0) {
-    expert_tiles<N,K,Cached><<<dim3(N/64,tile_capacity(rows)),128,0,s>>>(
-        ends,tiles,bank,x,xs,y,pitch,offset);
+                    const I* x,const float* xs,B* y,int pitch=N,int offset=0,
+                    int rank=0,const int* tokens=nullptr) {
+    expert_tiles<N,K,Cached,Owned><<<dim3(N/64,tile_capacity(rows)),128,0,s>>>(
+        ends,tiles,bank,x,xs,y,pitch,offset,rank,tokens);
 }
 }

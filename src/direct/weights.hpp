@@ -230,6 +230,20 @@ struct Loader {
             else std::memcpy(lut.data(),table,lut.size());
             auto upload=[&](int rank,Expert& shard,Arena& memory,Arena& temp) {
                 Mark reset(temp);
+                if(peer->owned) {
+                    // Contiguous expert ownership. Keep both complete matrices
+                    // on the same device and preserve every LUT byte and scale.
+                    size_t count=128*(n+k/128);
+                    shard.scales=memory.upload<float>(scales.data()+rank*count,count);
+                    shard.cache=memory.take<I>(size_t(128)*n*k);
+                    auto words=temp.upload<unsigned>(reinterpret_cast<const unsigned*>(
+                        codes.data()+rank*128*stride),128*stride/4);
+                    auto book=temp.upload<I>(lut.data(),lut.size());
+                    materialize<<<dim3(n*k/8/256,128),256>>>(words,book,shard.cache,k);
+                    check(hipGetLastError());
+                    check(hipStreamSynchronize(nullptr));
+                    return;
+                }
                 for(int e=0;e<256;e++) {
                     std::memcpy(part.data()+e*stride/2,codes.data()+(2*e+rank)*stride/2,stride/2);
                     auto dst=gain.data()+e*(half+k/128);

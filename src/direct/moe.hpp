@@ -109,10 +109,14 @@ inline void quantized(hipStream_t s,Expert bank,const int* ends,int rows,int n,i
                       const I* quant,const float* scales,B* y) {
     check(rcptc_expert4(ends,bank.codes,bank.scales,bank.book,quant,scales,y,n,k,rows,s));
 }
-template<int N,int K,bool Broadcast=false>
+template<int N,int K,bool Broadcast=false,bool Owned=false>
 __global__ void cached_mv(Expert bank,const int* ids,const int* inverse,
-                          const I* x,const float* xs,B* y,int pitch) {
+                          const I* x,const float* xs,B* y,int pitch,int rank=0) {
     int r=inverse[blockIdx.y], expert=ids[blockIdx.y];
+    if constexpr(Owned) {
+        if(expert/128!=rank) return;
+        expert%=128;
+    }
     int lane=threadIdx.x%16,col=blockIdx.x*8+threadIdx.x/16;
     // Gate and Up see one common input for all eight routes. Down sees
     // eight distinct activations in expert-sorted order.
@@ -188,6 +192,74 @@ inline void prompt_mm(Math& op,const int* ends,const Tile* tiles,int rows,Expert
     }
 }
 
+// The worker receives one quantized input per token and all routing metadata.
+// Every routed expert, including Down, runs entirely on its owner. The ordered
+// top-8 sum is kept on rank 0 to avoid changing FP32 reduction order.
+__global__ void route_tokens(const int* inverse,int* tokens) {
+    int i=blockIdx.x*8+threadIdx.x;
+    tokens[inverse[i]]=blockIdx.x;
+}
+struct Protected {
+    unsigned mask[8]{};
+    __device__ bool contains(int id) const {return mask[id/32]&(1u<<(id%32));}
+};
+
+inline void owner_pipeline(hipStream_t s,Arena& scratch,int rank,Expert gu,Expert down,
+                           int rows,const int* ids,const int* inverse,const int* ends,
+                           const Tile* tiles,const int* tokens,const I* input,
+                           const float* scales,B* output) {
+    Mark reset(scratch);
+    auto pair=scratch.take<B>(rows*1024);
+    auto activated=scratch.take<I>(rows*512);
+    auto gain=scratch.take<float>(rows*4);
+    // Inactive rows have no producer on this rank. Their Down projections
+    // are skipped and the merge never reads them.
+    check(hipMemsetAsync(pair,0,rows*1024*sizeof(B),s));
+    if(tiles)
+        tile_mm<1024,2048,true,true>(s,ends,tiles,rows,gu,input,scales,pair,1024,0,rank,tokens);
+    else
+        cached_mv<1024,2048,true,true><<<dim3(128,rows),128,0,s>>>(gu,ids,inverse,input,scales,pair,1024,rank);
+    check(rcptc_transform(pair,activated,gain,rows,512,true,s));
+    if(tiles)
+        tile_mm<2048,512,true,true>(s,ends,tiles,rows,down,activated,gain,output,2048,0,rank);
+    else
+        cached_mv<2048,512,false,true><<<dim3(256,rows),128,0,s>>>(down,ids,inverse,activated,gain,output,2048,rank);
+    check(hipGetLastError());
+}
+
+__global__ void combine_owned(const B* local,const B* remote,const int* ids,const int* inverse,
+                              const float* gates,const B* shared,const B* gate,float* output,
+                              Protected fallback) {
+    int i=blockIdx.x*256+threadIdx.x,row=i/2048;
+    float sum=0;
+    for(int j=row*8;j<row*8+8;j++) {
+        int e=ids[j];
+        auto src=e>=128 && !fallback.contains(e)?remote:local;
+        sum+=gates[j]*f(src[inverse[j]*2048+i%2048]);
+    }
+    output[i]=sum+f(shared[i])*sigmoid(f(gate[row]));
+}
+
+inline B* dispatch_owned(Math& op,Peer& peer,const Layer& l,int rows,int* ids,int* inverse,
+                         int* ends,Tile* tiles,int* tokens,I* a,float* scales,B* result) {
+    auto remote=op.scratch.take<B>(rows*2048);
+    auto begin=reinterpret_cast<U*>(ids);
+    size_t bytes=reinterpret_cast<U*>(a+(rows/8)*2048)-begin;
+    require(bytes<=peer.capacity,"expert owner packet overflow");
+    auto& worker=*peer.worker;
+    auto mirror=[&](auto ptr) {
+        if(!ptr) return ptr;
+        auto offset=reinterpret_cast<U*>(ptr)-begin;
+        return reinterpret_cast<decltype(ptr)>(static_cast<U*>(worker.packet.ptr)+offset);
+    };
+    peer.issue(op.s,{begin,worker.output,remote,bytes,rows*2048*sizeof(B)},[&](hipStream_t s) {
+        owner_pipeline(s,worker.staging,1,l.gu_peer,l.down_peer,rows,mirror(ids),mirror(inverse),
+                       mirror(ends),mirror(tiles),mirror(tokens),mirror(a),mirror(scales),worker.output);
+    });
+    owner_pipeline(op.s,op.scratch,0,l.gu,l.down,rows,ids,inverse,ends,tiles,tokens,a,scales,result);
+    return remote;
+}
+
 inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nullptr) {
     auto& buf=op.scratch;
     Mark mark(buf);
@@ -198,36 +270,44 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
     // Only the WMMA path consumes tile metadata on the peer. Place ends
     // outside the small packet and size the reused buffers for the larger
     // of one 2048-wide token and its eight 512-wide routed activations.
-    bool compact=peer && !peer->packed_down && (rows<=32 || (m==8 && peer->wide && op.strict)) &&
+    bool owned=peer && peer->owned;
+    bool compact=peer && !owned && !peer->packed_down && (rows<=32 || (m==8 && peer->wide && op.strict)) &&
                  (m==1 || !peer->verify_tiles);
     int* ends=compact?nullptr:buf.take<int>(256);
-    Tile* tiles=compact?nullptr:buf.take<Tile>(1+tile_capacity(rows));
+    Tile* tiles=(compact || (owned && m<=8))?nullptr:buf.take<Tile>(1+tile_capacity(rows));
+    auto tokens=owned && tiles?buf.take<int>(rows):nullptr;
     int width=compact?512:2048;
-    auto scales=buf.take<float>(rows*(width/128));
-    auto a=buf.take<I>(rows*width);
+    int inputs=owned?m:rows;
+    auto scales=buf.take<float>(inputs*(width/128));
+    auto a=buf.take<I>(inputs*width);
     if(compact) ends=buf.take<int>(256);
     auto gates=buf.take<float>(rows);
     auto logits=op.proj(x,l.get("ffn_gate_inp"),m);
     route<<<m,256,0,s>>>(logits,ids,gates);
     bin_routes<<<1,256,0,s>>>(ids,ends,inverse,rows);
     if((m>1 || peer) && tiles) pack_tiles<<<1,256,0,s>>>(ends,tiles);
+    if(tokens) route_tokens<<<m,8,0,s>>>(inverse,tokens);
     auto src=buf.take<B>(rows*2048);
     auto gu=buf.take<B>(rows*1024);
     auto result=buf.take<B>(rows*2048);
     auto tmp=buf.take<B>(rows*512);
-    if(!compact || !l.protected_ids.empty()) distribute<<<rows,256,0,s>>>(x,inverse,src);
-    check(rcptc_transform(compact?x:src,a,scales,compact?m:rows,2048,false,s));
-    if(peer) {
+    if((!compact && !owned) || !l.protected_ids.empty()) distribute<<<rows,256,0,s>>>(x,inverse,src);
+    check(rcptc_transform((compact || owned)?x:src,a,scales,(compact || owned)?m:rows,2048,false,s));
+    B* second=nullptr;
+    if(owned) {
+        second=dispatch_owned(op,*peer,l,rows,ids,inverse,ends,tiles,tokens,a,scales,result);
+    } else if(peer) {
         Mark packet(buf);
         auto second=parallel_experts<512,2048>(op,*peer,l.gu,l.gu_peer,rows,ids,inverse,ends,tiles,a,scales,gu);
         collect_experts<512>(op,*peer,rows,gu,second);
     } else if(m==1) expert_mv<1024,2048><<<dim3(128,rows),128,0,s>>>(l.gu,ids,inverse,a,scales,gu);
     else prompt_mm<1024,2048>(op,ends,tiles,rows,l.gu,a,scales,gu);
-    check(rcptc_transform(gu,a,scales,rows,512,true,s));
-    B* second=nullptr;
-    if(peer) second=parallel_experts<1024,512>(op,*peer,l.down,l.down_peer,rows,ids,inverse,ends,tiles,a,scales,result);
-    else if(m==1) expert_mv<2048,512><<<dim3(256,rows),128,0,s>>>(l.down,ids,inverse,a,scales,result);
-    else prompt_mm<2048,512>(op,ends,tiles,rows,l.down,a,scales,result);
+    if(!owned) {
+        check(rcptc_transform(gu,a,scales,rows,512,true,s));
+        if(peer) second=parallel_experts<1024,512>(op,*peer,l.down,l.down_peer,rows,ids,inverse,ends,tiles,a,scales,result);
+        else if(m==1) expert_mv<2048,512><<<dim3(256,rows),128,0,s>>>(l.down,ids,inverse,a,scales,result);
+        else prompt_mm<2048,512>(op,ends,tiles,rows,l.down,a,scales,result);
+    }
     // The shared branch reads x only. Run it while the peer finishes Down,
     // then join before any protected rows are overwritten. The packet stays
     // live in the scratch arena through the wait.
@@ -235,7 +315,8 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
     gated<<<dim3(2,m),256,0,s>>>(pair,tmp,nullptr,0);
     auto shared=op.proj(tmp,l.get("ffn_down_shexp"),m);
     auto gate=op.proj(x,l.get("ffn_gate_shexp"),m);
-    if(peer) collect_experts<1024>(op,*peer,rows,result,second);
+    if(owned) peer->join(s);
+    else if(peer) collect_experts<1024>(op,*peer,rows,result,second);
     // One route per expert per token at most. Empty protected runs exit on
     // the device. The unquantized branch must use the original BF16 input.
     for(int e:l.protected_ids) {
@@ -244,6 +325,10 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
         gated<<<dim3(2,m),256,0,s>>>(gu,tmp,ends,e);
         protected_mv<<<dim3(256,m),256,0,s>>>(tmp,l.get("d"+name),result,ends,e);
     }
-    combine_experts<<<m*8,256,0,s>>>(result,inverse,gates,shared,gate,y);
+    if(owned) {
+        Protected fallback;
+        for(int e:l.protected_ids) fallback.mask[e/32]|=1u<<(e%32);
+        combine_owned<<<m*8,256,0,s>>>(result,second,ids,inverse,gates,shared,gate,y,fallback);
+    } else combine_experts<<<m*8,256,0,s>>>(result,inverse,gates,shared,gate,y);
 }
 }

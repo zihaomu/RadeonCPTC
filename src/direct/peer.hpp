@@ -36,6 +36,7 @@ inline void capture_copy(hipStream_t s,void* dst,const void* src,size_t bytes) {
 struct Peer {
     bool graph_copies=enabled("RCPTC_GRAPH_COPY");
     bool packed_down=enabled("RCPTC_TP_PACKED");
+    bool owned=enabled("RCPTC_TP_EXPERTS");
     bool wide=enabled("RCPTC_WIDE_VERIFY");
     bool verify_tiles=enabled("RCPTC_TP_WMMA");
     struct Worker {
@@ -47,9 +48,9 @@ struct Peer {
         std::unique_ptr<Arena> quant;
         Matrix lm;
         B* output;
-        Worker(size_t rows,bool wide) {
+        Worker(size_t rows,bool wide,bool owned) {
             packet.allocate(rows*2304+8192);
-            output=weights.take<B>(std::max(rows*1024,size_t(wide?8:4)*124160));
+            output=weights.take<B>(std::max(rows*(owned?2048:1024),size_t(wide?8:4)*124160));
         }
         ~Worker() {(void)hipStreamSynchronize(stream.s);}
     };
@@ -108,7 +109,8 @@ struct Peer {
             if(status==hipErrorPeerAccessAlreadyEnabled) (void)hipGetLastError();
             else check(status);
         }
-        worker=std::make_unique<Worker>(rows,wide);
+        require(!owned || (!packed_down && !verify_tiles),"expert ownership requires cached banks and its own tile policy");
+        worker=std::make_unique<Worker>(rows,wide,owned);
     }
     ~Peer() {
         if(worker) {
