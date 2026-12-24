@@ -10,6 +10,7 @@ use std::{
     collections::VecDeque,
     fs::{self, File, OpenOptions},
     io::{self, BufRead, Read, Write},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Instant,
@@ -88,6 +89,12 @@ impl Store {
     }
     fn publish(&mut self, name: String, header: Header, bytes: Vec<u8>) -> io::Result<u64> {
         let path = self.path(&name)?;
+        // Serialize quota checks across processes using this namespace.
+        let lock = File::open(&self.root)?;
+        lock.lock()?;
+        if path.try_exists()? {
+            return Err(io::Error::other("snapshot name already in use"));
+        }
         let meta = serde_json::to_vec(&header)?;
         let checksum = digest(&meta, &bytes);
         let len = (36 + meta.len() + bytes.len()) as u64;
@@ -103,6 +110,7 @@ impl Store {
             .join(format!(".{name}.{}.part", std::process::id()));
         let mut f = OpenOptions::new()
             .write(true)
+            .mode(0o600)
             .create_new(true)
             .open(&temp)?;
         let result = (|| -> io::Result<()> {
@@ -212,6 +220,8 @@ pub struct Command {
     max_new: u32,
     // Suffixes replace the unconsumed prediction at a sealed prefix.
     branches: Option<Vec<Vec<u32>>>,
+    // One writable child may be checkpointed under a new name.
+    fork: Option<Vec<u32>>,
 }
 impl Sessions {
     pub fn new(
@@ -274,7 +284,10 @@ impl Sessions {
         if cmd.save.as_deref().is_some_and(|n| !valid_name(n)) || cmd.max_new == 0 {
             return Err("invalid save name or output limit".into());
         }
-        if cmd.reuse && (cmd.from.is_some() || cmd.branches.is_some()) {
+        if cmd.fork.is_some() && cmd.branches.is_some() {
+            return Err("choose fork or branches".into());
+        }
+        if cmd.reuse && (cmd.from.is_some() || cmd.branches.is_some() || cmd.fork.is_some()) {
             return Err("reuse expects full input IDs".into());
         }
         let from = if cmd.reuse {
@@ -291,12 +304,13 @@ impl Sessions {
         };
         let pos = prefix.as_ref().map_or(0, |s| s.pos());
         let loaded = start.elapsed().as_micros();
-        let inputs = if let Some(suffixes) = cmd.branches {
+        let is_group = cmd.branches.is_some();
+        let inputs = if let Some(suffixes) = cmd.branches.or_else(|| cmd.fork.map(|v| vec![v])) {
             let parent = prefix.as_ref().ok_or("branches need a parent")?;
             if suffixes.is_empty()
                 || suffixes.len() > cfg.slots as usize
                 || !cmd.ids.is_empty()
-                || cmd.save.is_some()
+                || (is_group && cmd.save.is_some())
             {
                 return Err("invalid branch count or conflicting options".into());
             }
@@ -332,17 +346,26 @@ impl Sessions {
             receivers.push((ids, output, rx));
         }
         drop(prefix);
-        let mut answers = vec![];
+        // Drain all branches concurrently so a long first branch cannot
+        // backpressure its siblings. Dropping this task cancels the group.
+        let mut answers = vec![Value::Null; receivers.len()];
+        let mut pending = tokio::task::JoinSet::new();
         let mut written = 0;
-        for (mut history, mut out, rx) in receivers {
-            let mut tokens = vec![];
-            let last = loop {
-                let o = out.recv().await.ok_or("engine stopped")?;
-                tokens.extend_from_slice(&o.ids[..o.count as usize]);
-                if o.done != 0 {
-                    break o;
-                }
-            };
+        for (index, (history, mut out, rx)) in receivers.into_iter().enumerate() {
+            pending.spawn(async move {
+                let mut tokens = vec![];
+                let last = loop {
+                    let o = out.recv().await.ok_or("engine stopped")?;
+                    tokens.extend_from_slice(&o.ids[..o.count as usize]);
+                    if o.done != 0 {
+                        break o;
+                    }
+                };
+                Ok::<_, String>((index, history, rx, tokens, last))
+            });
+        }
+        while let Some(item) = pending.join_next().await {
+            let (index, mut history, rx, tokens, last) = item.map_err(|e| e.to_string())??;
             if let Some(name) = cmd.save.clone() {
                 history.extend_from_slice(&tokens);
                 if history.len() != last.position as usize + 1 {
@@ -363,7 +386,7 @@ impl Sessions {
                     })
                     .await?;
             }
-            answers.push(json!({"ids":tokens,"consumed":last.position,"stop":if last.eos==1{"eos"}else{"length"}}))
+            answers[index] = json!({"ids":tokens,"consumed":last.position,"stop":if last.eos==1{"eos"}else{"length"}});
         }
         Ok(
             json!({"outputs":answers,"restored_tokens":pos,"read_bytes":read,"written_bytes":written,
@@ -377,5 +400,59 @@ impl Sessions {
             println!("{}", self.execute(client.clone(), cfg, cmd).await?);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Seek, SeekFrom};
+    #[test]
+    fn immutable_disk_and_isolation() {
+        let root = std::env::temp_dir().join(format!("rcptc-session-test-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let mut disk = Store {
+            root: root.clone(),
+            context: 32,
+            key: "model".into(),
+            ram: 0,
+            disk: 100 << 20,
+            cache: VecDeque::new(),
+        };
+        let header = || Header {
+            key: "model".into(),
+            ids: vec![42, 43],
+            eos: false,
+        };
+        assert!(disk.path("../child").is_err());
+        let len = disk
+            .publish("a".into(), header(), vec![0; state_bytes(1)])
+            .unwrap();
+        assert!(disk.cache.is_empty());
+        assert!(disk.publish("a".into(), header(), vec![]).is_err());
+        assert_eq!(disk.longest(&[42, 7]).unwrap().as_deref(), Some("a"));
+        assert_eq!(disk.longest(&[7, 42]).unwrap(), None);
+        let (a, read) = disk.load("a").unwrap();
+        assert_eq!(read, len);
+        disk.ram = a.size() as u64;
+        disk.retain("a".into(), a.clone());
+        assert_eq!(disk.load("a").unwrap().1, 0);
+        disk.retain("b".into(), a);
+        assert_eq!(disk.cache.len(), 1);
+        assert_eq!(disk.cache[0].0, "b");
+        disk.disk = len;
+        assert!(disk.publish("other".into(), header(), vec![1]).is_err());
+        disk.key = "different".into();
+        assert!(disk.load("a").is_err());
+        disk.key = "model".into();
+        let path = disk.path("a").unwrap();
+        let mut f = OpenOptions::new().write(true).open(&path).unwrap();
+        f.seek(SeekFrom::End(-1)).unwrap();
+        f.write_all(&[5]).unwrap();
+        assert!(disk.load("a").is_err());
+        f.set_len(len - 1).unwrap();
+        assert!(disk.load("a").is_err());
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(root).unwrap();
     }
 }
