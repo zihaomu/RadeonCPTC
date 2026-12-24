@@ -13,12 +13,35 @@ from direct_parallel import check_counters, compare
 from service_trace import summarize
 from service_pairs import paired
 from direct_decode import score as score_decode
+from direct_windows import calls as count_windows, analyze as analyze_windows
 from direct_tp2 import expert_bytes, expected_traffic
 
 
 class Score(unittest.TestCase):
     row = dict(input_tokens=4, ids=[1, 2, 248046], stop='eos',
                prefill_us=200000, decode_us=50000)
+
+    def test_adaptive_windows(self):
+        row = dict(self.row, ids=list(range(8)), rounds=2, proposed=10, accepted=4,
+                   replays=5, capture_us=0, stop='length')
+        self.assertEqual(count_windows(row), 3)
+        self.assertEqual(count_windows(dict(row, stop='eos', accepted=5)), 3)
+        self.assertIsNone(count_windows(dict(row, stop='eos', replays=0)))
+        with self.assertRaises(ValueError):
+            count_windows(dict(row, replays=6))
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/'adaptive.jsonl'
+            path.write_text((json.dumps(row)+'\n')*2)
+            log = path.with_suffix('.log')
+            log.write_text(('verify_width=8 calls=1 tokens=4 us=10\n'
+                            'verify_width=4 calls=1 tokens=2 us=5\n'
+                            'verify_width=1 calls=1 tokens=1 us=3\n')*2)
+            result = analyze_windows([row, row], path)
+            self.assertFalse(result['differences'])
+            self.assertEqual(result['warm']['calls'], 3)
+            log.write_text('verify_width=8 calls=6 tokens=14 us=40\n')
+            with self.assertRaises(ValueError):
+                analyze_windows([row, row], path)
 
     def test_rates(self):
         self.assertEqual(rates([self.row]),
