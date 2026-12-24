@@ -26,6 +26,11 @@ typedef struct {
     uint64_t handle, first_us, last_us, capture_us, replays;
     uint32_t position, count, ids[4], done, eos, rounds, proposed, accepted;
 } rc_result;
+/* DFlash2 uses a separate result type. ABI v1 clients retain four ID slots. */
+typedef struct {
+    uint64_t handle, first_us, last_us, capture_us, replays;
+    uint32_t position, count, ids[8], done, eos, rounds, proposed, accepted;
+} rc_result8;
 
 /* The error string belongs to the calling thread. RC_FULL is retryable.
    After RC_FATAL, close the engine. No output of that batch may be used. */
@@ -37,6 +42,10 @@ int rc_direct_admit(rcptc_engine*,const uint32_t* ids,uint32_t n,uint32_t limit,
    Each request occurs once. The result may contain 0 to mtp+1 IDs.
    Validation of the whole command precedes any execution. */
 int rc_direct_step(rcptc_engine*,const rc_work*,uint32_t n,rc_result*,uint32_t capacity);
+/* Single-slot DFlash2 engines require mtp=0, chunk>=8 and step8.
+   The wide entry point also accepts ordinary engines. */
+int rc_direct_open_dflash2(const char* model,const rc_config*,const char* draft,rcptc_engine**);
+int rc_direct_step8(rcptc_engine*,const rc_work*,uint32_t n,rc_result8*,uint32_t capacity);
 /* Version 1 committed MTP0 state. Trusted caller validates checkpoint identity,
    history and checksum. pos counts consumed tokens. ids[pos] is the next input.
    An optional live sibling may supply full immutable pages of the same snapshot.

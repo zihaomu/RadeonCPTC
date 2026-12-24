@@ -75,6 +75,11 @@ inline void vocabulary(Peer& peer,Math& op,const B* x,Matrix lm,int* next,int m)
     top_token<shard_groups><<<m,256,0,op.s>>>(blocks,remote,nullptr,next);
 }
 inline void sample_rows(Math& op,const Layer& head,Matrix lm,const B* h,int* next,int m,Peer* peer) {
+    if(m>4) {
+        sample_rows(op,head,lm,h,next,4,peer);
+        sample_rows(op,head,lm,h+4*8192,next+4,m-4,peer);
+        return;
+    }
     Mark mark(op.scratch);
     auto x=op.scratch.take<B>(m*2048);
     hc(op,head,"output_",h,x,nullptr,m);
@@ -213,6 +218,7 @@ struct Predictor {
         copy(op,gdn,versions.gdn+last*30*scan_size,30*scan_size);
         copy(op,conv,versions.conv+last*30*conv_size,30*conv_size);
         copy(op,ple,versions.ple+last*ple_size,ple_size);
+        if(depth==7) return; // DFlash2 seeds its private cache from committed taps.
         // Replace draft-derived KV with teacher-forced KV up to keep-1.
         // Later positions are unreachable and will be overwritten.
         if(last) layer(op,verified,input+1,last,0,false);

@@ -114,7 +114,10 @@ struct Math {
     }
     ~Math() {(void)rocblas_destroy_handle(handle);}
     void linear(const B* x,Matrix w,B* y,int rows) {
-        if(w.packed && (rows==1 || (strict && rows<=4))) {
+        if(strict && rows>4) {
+            linear(x,w,y,4);
+            linear(x+4*w.k,w,y+4*w.n,rows-4);
+        } else if(w.packed && (rows==1 || (strict && rows<=4))) {
             linear_i8(s,x,w,y,rows);
         } else if(rows==1) {
             gemv<<<(w.n+7)/8,256,0,s>>>(x,w,y);
@@ -443,11 +446,10 @@ inline void recurrent(Math& op,const Layer& l,const Step* step,float* history,fl
     auto out=op.scratch.take<float>(m*(H*128));
     auto result=H==16?y:op.scratch.take<B>(m*(H*128));
     auto w=l.get("ssm_conv1d").data,log_a=l.get("ssm_a_log").data,bias=l.get("ssm_dt.bias").data;
-    if(m<=4) {
+    if(m<=4 || trial) {
         gdn_inputs<true,H><<<2*H,128,0,op.s>>>(step,history,z,ab,w,log_a,bias,m,q,v,d,beta,
                                              trial?trial->conv+layer*conv_size:nullptr);
     } else {
-        require(!trial,"GDN verification supports at most four rows");
         gdn_inputs<false,H><<<dim3(2*H,m),128,0,op.s>>>(step,history,z,ab,w,log_a,bias,m,q,v,d,beta,nullptr);
         gdn_tail<H><<<3*H,256,0,op.s>>>(step,history,z,m);
     }

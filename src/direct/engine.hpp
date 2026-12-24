@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "predictor.hpp"
+#include "dflash.hpp"
 #include "weights.hpp"
 
 namespace direct {
@@ -40,6 +40,7 @@ struct Runner {
     Staging pinned;
     std::unique_ptr<Predictor> predictor;
     std::unique_ptr<Heads> heads;
+    std::unique_ptr<df::Draft> flash;
     Graph proposer,verifier;
     std::vector<Graph> graphs;
 
@@ -52,7 +53,7 @@ struct Runner {
         step=cache.take<Step>(4);
         table=cache.take<int>(page_count*requests);
         input=cache.take<int>(block);
-        next=cache.take<int>(4);
+        next=cache.take<int>(8);
         features=cache.take<B>(block*2048);
         gdn=cache.take<float>(requests*30*scan_size);
         conv=cache.take<float>(requests*30*3*8192);
@@ -122,6 +123,8 @@ struct Runner {
             if(i==1) for(int j=0;j<sequences;j++)
                 ple(op,l,step+j,ple_history,features+j*2048,h+j*8192,length,trial);
             hc(op,l,"attn_",h,x,g,rows);
+            if(flash && (seed || verify) && i>=20 && i%4==0)
+                df::tap<<<rows*8,256,0,s>>>(x,flash->taps,(i-20)/4);
             for(int j=0;j<sequences;j++) {
                 if(i%4==3) {
                     KV view=kv[i/4];
@@ -141,7 +144,8 @@ struct Runner {
             moe(op,l,x,out,rows,peer);
             inject<<<rows*32,256,0,s>>>(h,g,out);
         }
-        if(seed) predictor->seed(op,h,input,rows,bound==rows);
+        if(seed && flash) flash->seed(op,step,rows);
+        else if(seed) predictor->seed(op,h,input,rows,bound==rows);
         if(sample) sample_rows(op,model.final,model.lm,op.strict?h:h+(rows-1)*8192,next,op.strict?rows:1,peer);
         op.strict=false;
         check(hipGetLastError());
@@ -195,7 +199,10 @@ struct Runner {
         int n=d.depth+1;
         auto s=queue.s;
         stage(req,1);
-        execute(proposer,req,[&]{d.propose(op,input,peer);});
+        execute(proposer,req,[&]{
+            if(flash) flash->propose(op,step,input,model,d.drafts);
+            else d.propose(op,input,peer);
+        });
         auto result=static_cast<int*>(pinned.host);
         check(hipMemcpyAsync(result,d.drafts,d.depth*sizeof(int),hipMemcpyDeviceToHost,s));
         queue.wait();
@@ -226,6 +233,7 @@ struct Runner {
         req.pos+=keep;
         d.commit(op,input,keep,gdn,conv,ple_history);
         if(heads) heads->commit(keep);
+        if(flash) flash->seed(op,step,keep);
         check(hipGetLastError());
         queue.wait();
         req.last=Clock::now();

@@ -31,14 +31,15 @@ struct rcptc_engine {
     std::array<std::optional<Request>,16> live;
     uint64_t generation=0;
     bool failed=false;
-    rcptc_engine(const char* path,rc_config c):cfg(c),file(path) {
+    rcptc_engine(const char* path,rc_config c,const char* draft):cfg(c),file(path) {
         if(c.tp==2) peer=std::make_unique<Peer>(c.chunk*8);
         Loader loader(file,weights,peer.get());
         loader.load(model);
         ple.prepare(model.table);
-        if(c.mtp) loader.load_predictor(model);
+        if(c.mtp && !draft) loader.load_predictor(model);
         quant=prepare_dense(model,peer.get());
         run=std::make_unique<Runner>(model,c.context,c.chunk,c.slots,c.graph,c.bf16_index,peer.get(),c.mtp);
+        if(draft) run->flash=std::make_unique<df::Draft>(draft,c.chunk,model,peer.get());
         if(!peer && !c.packed && c.chunk>=256) {
             size_t remaining,total;
             check(hipMemGetInfo(&remaining,&total));
@@ -78,7 +79,7 @@ template<class F> int guarded(rcptc_engine* e,F fn) {
 }
 }
 extern "C" const char* rc_direct_error() {return error_text;}
-extern "C" int rc_direct_open(const char* path,const rc_config* cfg,rcptc_engine** out) try {
+static int open_model(const char* path,const rc_config* cfg,rcptc_engine** out,const char* draft) try {
     if(!out) return fail("output required");
     *out=nullptr;
     if(!path || !cfg || cfg->abi!=RC_ABI || cfg->size!=sizeof(*cfg)) return fail("invalid ABI");
@@ -87,15 +88,26 @@ extern "C" int rc_direct_open(const char* path,const rc_config* cfg,rcptc_engine
        !c.tp || c.tp>2 || c.mtp>3 || c.graph>1 || c.bf16_index>1 || c.packed>1 ||
        (c.mtp && (c.slots!=1 || c.chunk<=c.mtp)) || (c.tp==2 && c.packed))
         return fail("unsupported Direct configuration");
+    if(draft) {
+        if(!*draft || c.mtp || c.slots!=1 || c.chunk<8) return fail("DFlash2 requires one slot, no MTP and chunk >= 8");
+        c.mtp=7;
+    }
     check(hipSetDevice(0));
     hipDeviceProp_t prop{};
     check(hipGetDeviceProperties(&prop,0));
     require(std::string_view(prop.gcnArchName).substr(0,7)=="gfx1201","gfx1201 required");
-    *out=new rcptc_engine(path,c);
+    *out=new rcptc_engine(path,c,draft);
     return RC_OK;
 } catch(const std::exception& ex) {return fail(ex.what(),RC_FATAL);}
 catch(...) {return fail("engine creation failed",RC_FATAL);}
 
+extern "C" int rc_direct_open(const char* path,const rc_config* cfg,rcptc_engine** out) {
+    return open_model(path,cfg,out,nullptr);
+}
+extern "C" int rc_direct_open_dflash2(const char* path,const rc_config* cfg,const char* draft,rcptc_engine** out) {
+    if(!draft) return fail("sidecar path required");
+    return open_model(path,cfg,out,draft);
+}
 extern "C" int rc_direct_capacity(rcptc_engine* e,rc_capacity* out) {
     return guarded(e,[&]() -> int {
         if(!out) return fail("output required");
@@ -123,9 +135,10 @@ extern "C" int rc_direct_admit(rcptc_engine* e,const uint32_t* ids,uint32_t n,ui
     });
 }
 
-extern "C" int rc_direct_step(rcptc_engine* e,const rc_work* items,uint32_t n,rc_result* out,uint32_t cap) {
+template<class Result>
+static int step_model(rcptc_engine* e,const rc_work* items,uint32_t n,Result* out,uint32_t cap) {
     return guarded(e,[&]() -> int {
-        if(!items || !out || !n || n>e->batch() || cap<n)
+        if(!items || !out || !n || e->cfg.mtp>=std::size(out->ids) || n>e->batch() || cap<n)
             return fail("invalid batch size or result capacity");
         Prompt* prompts[4];
         size_t sizes[4];
@@ -177,6 +190,12 @@ extern "C" int rc_direct_step(rcptc_engine* e,const rc_work* items,uint32_t n,rc
         }
         return RC_OK;
     });
+}
+extern "C" int rc_direct_step(rcptc_engine* e,const rc_work* items,uint32_t n,rc_result* out,uint32_t cap) {
+    return step_model(e,items,n,out,cap);
+}
+extern "C" int rc_direct_step8(rcptc_engine* e,const rc_work* items,uint32_t n,rc_result8* out,uint32_t cap) {
+    return step_model(e,items,n,out,cap);
 }
 extern "C" int rc_direct_retire(rcptc_engine* e,uint64_t handle) {
     return guarded(e,[&]() -> int {
