@@ -217,12 +217,12 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
         Mark packet(buf);
         auto second=parallel_experts<512,2048>(op,*peer,l.gu,l.gu_peer,rows,ids,inverse,ends,tiles,a,scales,gu);
         collect_experts<512>(op,*peer,rows,gu,second);
-    } else if(m==1 || op.strict) expert_mv<1024,2048><<<dim3(128,rows),128,0,s>>>(l.gu,ids,inverse,a,scales,gu);
+    } else if(m==1) expert_mv<1024,2048><<<dim3(128,rows),128,0,s>>>(l.gu,ids,inverse,a,scales,gu);
     else prompt_mm<1024,2048>(op,ends,tiles,rows,l.gu,a,scales,gu);
     check(rcptc_transform(gu,a,scales,rows,512,true,s));
     B* second=nullptr;
     if(peer) second=parallel_experts<1024,512>(op,*peer,l.down,l.down_peer,rows,ids,inverse,ends,tiles,a,scales,result);
-    else if(m==1 || op.strict) expert_mv<2048,512><<<dim3(256,rows),128,0,s>>>(l.down,ids,inverse,a,scales,result);
+    else if(m==1) expert_mv<2048,512><<<dim3(256,rows),128,0,s>>>(l.down,ids,inverse,a,scales,result);
     else prompt_mm<2048,512>(op,ends,tiles,rows,l.down,a,scales,result);
     // The shared branch reads x only. Run it while the peer finishes Down,
     // then join before any protected rows are overwritten. The packet stays
