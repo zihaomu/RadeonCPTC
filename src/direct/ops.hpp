@@ -150,6 +150,30 @@ __global__ void collapse(const float* z,const B* mix,B* x) {
     }
     x[i]=b(sum/4);
 }
+// A wave owns the four up-projection rows for one output channel.
+// Keep the BF16 rounding point of the original GEMV before the sigmoid.
+template<int Rows>
+__global__ void hc_finish(const B* hidden,const B* up,const float* z,B* x) {
+    const int lane=threadIdx.x%32,j=blockIdx.x*8+threadIdx.x/32;
+    Vec input[Rows];
+    float sum[Rows]{};
+    for(int r=0;r<Rows;r++)
+        input[r]=*reinterpret_cast<const Vec*>(hidden+r*256+lane*8);
+#pragma unroll
+    for(int part=0;part<4;part++) {
+        int k=part*2048+j;
+        Vec w=*reinterpret_cast<const Vec*>(up+k*256+lane*8);
+#pragma unroll
+        for(int r=0;r<Rows;r++) {
+            float v=0;
+#pragma unroll
+            for(int i=0;i<8;i++) v=fmaf(f(input[r][i]),f(w[i]),v);
+            float gate=roundb(wave_sum(v));
+            if(!lane) sum[r]+=sigmoid(gate)*z[r*8192+k];
+        }
+    }
+    if(!lane) for(int r=0;r<Rows;r++) x[r*2048+j]=b(sum[r]/4);
+}
 inline void hc(Math& op,const Layer& l,const std::string& p,const B* h,B* x,B* g,int m) {
     Mark mark(op.scratch);
     auto flat=op.scratch.take<B>(m*8192);
@@ -170,8 +194,18 @@ inline void hc(Math& op,const Layer& l,const std::string& p,const B* h,B* x,B* g
         op.linear(flat,down,hidden,m);
         silu_quarter<<<m,256,0,op.s>>>(hidden);
     }
-    auto mix=op.proj(hidden,l.get(p+"hc_up"),m);
-    collapse<<<m*8,256,0,op.s>>>(z,mix,x);
+    auto up=l.get(p+"hc_up");
+    if(fused) {
+        switch(m) {
+            case 1: hc_finish<1><<<256,256,0,op.s>>>(hidden,up.data,z,x);break;
+            case 2: hc_finish<2><<<256,256,0,op.s>>>(hidden,up.data,z,x);break;
+            case 3: hc_finish<3><<<256,256,0,op.s>>>(hidden,up.data,z,x);break;
+            case 4: hc_finish<4><<<256,256,0,op.s>>>(hidden,up.data,z,x);break;
+        }
+    } else {
+        auto mix=op.proj(hidden,up,m);
+        collapse<<<m*8,256,0,op.s>>>(z,mix,x);
+    }
     if(g && !fused) op.linear(flat,l.get(p+"hc_inject"),g,m);
 }
 template<typename T>
