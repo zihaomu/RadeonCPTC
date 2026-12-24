@@ -124,6 +124,7 @@ struct KV {
     const Step* step;
     B* tail;
     int stride;
+    int offset=0; // row offset within an already appended prompt chunk
     __device__ KVPage& page(int position) const {
         return pages[map[step->slot*stride+position/page_size]];
     }

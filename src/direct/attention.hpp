@@ -85,7 +85,7 @@ template<int Rows>
 __global__ void index_scores(KV cache,const float* __restrict__ query,float* scores,int stride,int rows) {
     int r=blockIdx.y*Rows,group=blockIdx.x*128+threadIdx.x;
     int last=min(r+Rows,rows);
-    int end=(cache.step->pos+last)/4;
+    int end=(cache.step->pos+cache.offset+last)/4;
     if(end<=512 || group>=end) return;
     auto k=reinterpret_cast<const Vec*>(cache.page(group*4).index[group%(page_size/4)]);
     float acc[Rows][4]{};
@@ -103,7 +103,7 @@ __global__ void index_scores(KV cache,const float* __restrict__ query,float* sco
     }
 #pragma unroll
     for(int a=0;a<Rows;a++) {
-        int count=(cache.step->pos+r+a+1)/4;
+        int count=(cache.step->pos+cache.offset+r+a+1)/4;
         if(r+a<last && count>512 && group<count) {
             auto p=acc[a];
             scores[(r+a)*stride+group]=(fmaxf(p[0],0.f)+fmaxf(p[1],0.f))+(fmaxf(p[2],0.f)+fmaxf(p[3],0.f));
@@ -113,7 +113,7 @@ __global__ void index_scores(KV cache,const float* __restrict__ query,float* sco
 // Find the 512th largest nonnegative FP32 score by radix selection. Break
 // ties by earliest position and sort only the retained groups.
 __global__ void select_blocks(KV cache,const float* scores,int stride,int* ids) {
-    int r=blockIdx.x,t=threadIdx.x,visible=cache.step->pos+r+1,n=visible/4;
+    int r=blockIdx.x,t=threadIdx.x,visible=cache.step->pos+cache.offset+r+1,n=visible/4;
     if(n<=512) {
         for(int i=t;i<visible;i+=256) ids[r*window+i]=i;
         return;
@@ -184,7 +184,7 @@ template<int Heads>
 __global__ void attention_scores(KV cache,const int* ids,const B* q,float* logits) {
     static_assert(Heads>0 && 8%Heads==0);
     int r=blockIdx.y,h=blockIdx.z*Heads,j=blockIdx.x*8+threadIdx.x/32,t=threadIdx.x%32;
-    if(j>=length(cache.step->pos+r+1)) return;
+    if(j>=length(cache.step->pos+cache.offset+r+1)) return;
     int id=ids[r*window+j];
     auto row=cache.page(id).kv[id%page_size][h/8];
     float scale=__half2float(reinterpret_cast<const __half*>(row+256)[0]);
@@ -207,7 +207,7 @@ __global__ void attention_scores(KV cache,const int* ids,const B* q,float* logit
 }
 __global__ void softmax(KV cache,float* logits) {
     logits+=blockIdx.x*window;
-    int n=length(cache.step->pos+blockIdx.x/16+1);
+    int n=length(cache.step->pos+cache.offset+blockIdx.x/16+1);
     float peak=-INFINITY;
     for(int j=threadIdx.x;j<n;j+=256) peak=fmaxf(peak,logits[j]);
     peak=reduce<true>(peak);
@@ -224,7 +224,7 @@ constexpr int slices=(window+63)/64;
 template<int Heads>
 __global__ void attend_values(KV cache,const int* ids,const float* logits,float* partial) {
     int r=blockIdx.y,h=blockIdx.z*Heads,t=threadIdx.x;
-    int start=blockIdx.x*64,n=length(cache.step->pos+r+1);
+    int start=blockIdx.x*64,n=length(cache.step->pos+cache.offset+r+1);
     if(start>=n) return;
     float a[Heads]{},c[Heads]{};
     // Selection always emits complete groups in order, followed by a
@@ -255,7 +255,7 @@ __global__ void attend_values(KV cache,const int* ids,const float* logits,float*
 }
 __global__ void finish_attention(KV cache,const B* qg,const float* partial,B* out) {
     int r=blockIdx.y,h=blockIdx.x,t=threadIdx.x;
-    int count=(length(cache.step->pos+r+1)+63)/64;
+    int count=(length(cache.step->pos+cache.offset+r+1)+63)/64;
     float v=0;
     for(int i=0;i<count;i++) v+=partial[((r*16+h)*slices+i)*256+t];
     __shared__ float tmp[256];
@@ -275,25 +275,32 @@ inline void attention(Math& op,const Layer& l,KV cache,const B* x,B* y,int m,int
     index_rows<<<dim3(5,m),128,0,s>>>(cache,qk,l.get("qsa_q_norm").data,l.get("qsa_k_norm").data,query,bf_index);
     preserve_tail<<<8,128,0,s>>>(cache,qk,m);
     if(seed_only) return;
-    int stride=max_pos/4;
-    auto scores=op.scratch.take<float>(m*stride);
-    if(stride>512) {
-        int blocks=(stride+127)/128;
-        if(m<8) index_scores<1><<<dim3(blocks,m),128,0,s>>>(cache,query,scores,stride,m);
-        else index_scores<8><<<dim3(blocks,(m+7)/8),128,0,s>>>(cache,query,scores,stride,m);
-    }
-    auto ids=op.scratch.take<int>(m*window);
-    select_blocks<<<m,256,0,s>>>(cache,scores,stride,ids);
-    auto logits=op.scratch.take<float>(m*16*window);
-    auto partial=op.scratch.take<float>(m*16*slices*256);
+    // Append once, then reuse the same scratch for each group of queries.
+    // Offsets affect causal bounds only. Page IDs remain absolute.
+    int tile=std::min(128,m);
+    auto scores=op.scratch.take<float>(tile*(max_pos/4));
+    auto ids=op.scratch.take<int>(tile*window);
+    auto logits=op.scratch.take<float>(tile*16*window);
+    auto partial=op.scratch.take<float>(tile*16*slices*256);
     auto result=op.scratch.take<B>(m*4096);
-    int bound=std::min(max_pos,window);
-    attention_scores<8><<<dim3((bound+7)/8,m,2),256,0,s>>>(cache,ids,q,logits);
-    softmax<<<m*16,256,0,s>>>(cache,logits);
-    // Single-row decode still needs enough blocks to fill the device.
-    if(m<4) attend_values<4><<<dim3((bound+63)/64,m,4),128,0,s>>>(cache,ids,logits,partial);
-    else attend_values<8><<<dim3((bound+63)/64,m,2),128,0,s>>>(cache,ids,logits,partial);
-    finish_attention<<<dim3(16,m),256,0,s>>>(cache,qg,partial,result);
+    for(int base=0;base<m;base+=tile) {
+        cache.offset=base;
+        int rows=std::min(tile,m-base);
+        int end=max_pos-(m-base-rows);
+        int stride=end/4,bound=std::min(end,window);
+        if(stride>512) {
+            int blocks=(stride+127)/128;
+            auto in=query+base*512;
+            if(rows<8) index_scores<1><<<dim3(blocks,rows),128,0,s>>>(cache,in,scores,stride,rows);
+            else index_scores<8><<<dim3(blocks,(rows+7)/8),128,0,s>>>(cache,in,scores,stride,rows);
+        }
+        select_blocks<<<rows,256,0,s>>>(cache,scores,stride,ids);
+        attention_scores<8><<<dim3((bound+7)/8,rows,2),256,0,s>>>(cache,ids,q+base*4096,logits);
+        softmax<<<rows*16,256,0,s>>>(cache,logits);
+        if(rows<4) attend_values<4><<<dim3((bound+63)/64,rows,4),128,0,s>>>(cache,ids,logits,partial);
+        else attend_values<8><<<dim3((bound+63)/64,rows,2),128,0,s>>>(cache,ids,logits,partial);
+        finish_attention<<<dim3(16,rows),256,0,s>>>(cache,qg+base*8192,partial,result+base*4096);
+    }
     op.linear(result,l.get("attn_output"),y,m);
 }
 }

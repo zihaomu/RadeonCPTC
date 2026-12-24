@@ -45,7 +45,7 @@ struct Runner {
     Runner(const Model& m,int cap,int block,int requests,bool replay,bool bf16,Peer* other=nullptr,int depth=0):
         model(m),peer(other),context(cap),chunk(block),page_count((cap+page_size-1)/page_size),
         graph(replay),bf_index(bf16),
-        scratch(size_t(block)*((1<<20)+cap)+(4<<20)),
+        scratch(size_t(block)*(256<<10)+size_t(std::min(block,128))*((704<<10)+cap)+(4<<20)),
         cache(10*size_t(page_count)*sizeof(KVPage)+size_t(requests)*(68<<20)+(8<<20)),
         op(queue.s,scratch),slots(requests,cap),pinned(size_t(block)*4100+4*sizeof(Step)),graphs(requests) {
         step=cache.take<Step>(4);
