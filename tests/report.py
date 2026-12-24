@@ -1,6 +1,7 @@
 """Small, deterministic regression checks for the paired speed report."""
 import json
 from pathlib import Path
+from statistics import median
 import sys
 import tempfile
 import unittest
@@ -64,6 +65,39 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(result["N"]["step_ms"],9.)
         self.assertIsNone(result["e2e"]["interval"])
         self.assertEqual(interval([1.0]*16),[1.,1.])
+
+    def test_direct_service_reports(self):
+        root = Path(__file__).resolve().parents[1] / "benchmarks/results"
+        for path in root.glob("*/online.json"):
+            with self.subTest(report=path.parent.name):
+                online = json.loads(path.read_text())
+                for run in online["sse"]:
+                    for name in ("first_ms", "total_ms"):
+                        self.assertEqual(run[name]["n"], run["requests"])
+                    for name in ("first_ms", "gap_ms", "total_ms"):
+                        metric = run[name]
+                        self.assertLessEqual(metric["p50"], metric["p95"])
+                        self.assertLessEqual(metric["p95"], metric["p99"])
+                for trace in online["trace"].values():
+                    events = trace["events"]
+                    self.assertEqual(events["admit"], events["finish"] + events["cancel"])
+                    decodes = sum(trace["decode_batches_by_requests"].values())
+                    self.assertEqual(decodes, trace["decode_step_us"]["n"])
+                    self.assertEqual(events["step"], decodes + trace["prefill_step_us"]["n"])
+                pairs = json.loads(path.with_name("pairs.json").read_text())
+                for group in pairs.values():
+                    for metric in group["candidate_over_cli"].values():
+                        values = sorted(metric["values"])
+                        self.assertEqual(len(values), metric["n"])
+                        self.assertEqual(median(values), metric["median"])
+                        self.assertEqual([values[1], values[-2]], metric["interval"])
+                restore = json.loads(path.with_name("restore.json").read_text())
+                for mode in ("ram", "warm_file", "cold_file"):
+                    self.assertEqual(restore[mode]["restored_tokens"], restore["input_tokens"])
+                    self.assertEqual(restore[mode]["replayed_prefix_tokens"], 0)
+                    self.assertEqual(restore[mode]["consumed"], restore["recompute"]["consumed"])
+                self.assertEqual(restore["ram"]["read_bytes"], 0)
+                self.assertEqual(restore["cold_file"]["read_bytes"], restore["save"]["written_bytes"])
 
     def test_published_pairs(self):
         root = Path(__file__).resolve().parents[1] / "benchmarks/results"

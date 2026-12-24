@@ -1,6 +1,6 @@
 # RadeonCPTC 独立服务实测 · 2026-12-24
 
-[安装和接口](../../../docs/native-engine/service.md) · [M1–M8 实现提交](../../../docs/native-engine/rust-control-plane.md#实施顺序) · [逐请求测量](measurements.json) · [同卡配对](pairs.json) · [在线与资源记录](service.json) · [重启测量](restore.json)
+[安装和接口](../../../docs/native-engine/service.md) · [M1–M8 实现提交](../../../docs/native-engine/rust-control-plane.md#实施顺序) · [逐请求测量](measurements.json) · [同卡配对](pairs.json) · [在线与资源记录](online.json) · [重启测量](restore.json)
 
 **本机初版通过了限定配置的运行验证。** Rust + Tokio 可直接调用 C++ Direct 和 HIP。两槽服务中，短请求在 8K 请求完成预填充前收到首段文本。128K 会话进程退出后可恢复，三条分支与三次独立重算输出相同。客户端并发从 1 提升到 4 时吞吐提高约 17%，消息间隔的长尾也明显增加。现有集成版仍可独立启动。
 
