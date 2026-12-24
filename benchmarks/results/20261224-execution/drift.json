@@ -1,0 +1,537 @@
+{
+  "inputs": "f659c559fb36e0ab67dabf4d11ff971daef23e96d1402e5751d0f2289707f11b",
+  "reference": "oracle",
+  "runs": {
+    "oracle": {
+      "sha256": "c170edab38cdd67d21dd15b69ebae1d4029272ceebe5fbddb3e1dee8beba14a4",
+      "differences": [],
+      "emitted": 768,
+      "warm": {
+        "n": 7,
+        "prefill": 1665.01,
+        "decode": 46.37,
+        "decode_tokens": 665,
+        "rounds": 0,
+        "accepted": 0,
+        "proposed": 0,
+        "accepted_per_round": null,
+        "e2e_seconds": 26.9478
+      },
+      "by_length": {
+        "128": {
+          "n": 3,
+          "prefill": 585.65,
+          "decode": 47.19,
+          "decode_tokens": 285,
+          "rounds": 0,
+          "accepted": 0,
+          "proposed": 0,
+          "accepted_per_round": null,
+          "e2e_seconds": 6.6951
+        },
+        "2112": {
+          "n": 2,
+          "prefill": 1523.91,
+          "decode": 45.95,
+          "decode_tokens": 190,
+          "rounds": 0,
+          "accepted": 0,
+          "proposed": 0,
+          "accepted_per_round": null,
+          "e2e_seconds": 6.9071
+        },
+        "8192": {
+          "n": 2,
+          "prefill": 1784.7,
+          "decode": 45.61,
+          "decode_tokens": 190,
+          "rounds": 0,
+          "accepted": 0,
+          "proposed": 0,
+          "accepted_per_round": null,
+          "e2e_seconds": 13.3456
+        }
+      }
+    },
+    "quant-gdn": {
+      "sha256": "6058f9d27df9b6b8f88b46cee8c531c2c8502e823c7fe3f0ab14abb6cd4ddadb",
+      "differences": [
+        {
+          "request": 1,
+          "first_token": 9
+        },
+        {
+          "request": 2,
+          "first_token": 9
+        },
+        {
+          "request": 3,
+          "first_token": 9
+        },
+        {
+          "request": 4,
+          "first_token": 9
+        },
+        {
+          "request": 5,
+          "first_token": 9
+        },
+        {
+          "request": 6,
+          "first_token": 9
+        },
+        {
+          "request": 7,
+          "first_token": 36
+        },
+        {
+          "request": 8,
+          "first_token": 36
+        }
+      ],
+      "emitted": 768,
+      "warm": {
+        "n": 7,
+        "prefill": 1698.09,
+        "decode": 50.74,
+        "decode_tokens": 665,
+        "rounds": 262,
+        "accepted": 385,
+        "proposed": 786,
+        "accepted_per_round": 1.469,
+        "e2e_seconds": 25.4692
+      },
+      "by_length": {
+        "128": {
+          "n": 3,
+          "prefill": 597.47,
+          "decode": 52.98,
+          "decode_tokens": 285,
+          "rounds": 114,
+          "accepted": 165,
+          "proposed": 342,
+          "accepted_per_round": 1.447,
+          "e2e_seconds": 6.0222
+        },
+        "2112": {
+          "n": 2,
+          "prefill": 1551.51,
+          "decode": 39.98,
+          "decode_tokens": 190,
+          "rounds": 88,
+          "accepted": 96,
+          "proposed": 264,
+          "accepted_per_round": 1.091,
+          "e2e_seconds": 7.4748
+        },
+        "8192": {
+          "n": 2,
+          "prefill": 1821.06,
+          "decode": 63.86,
+          "decode_tokens": 190,
+          "rounds": 60,
+          "accepted": 124,
+          "proposed": 180,
+          "accepted_per_round": 2.067,
+          "e2e_seconds": 11.9722
+        }
+      }
+    },
+    "quant-hc": {
+      "sha256": "35897fc10480df012794a0171cd2adf4010ec21851ecfb368ea37cc7a3a4c922",
+      "differences": [
+        {
+          "request": 1,
+          "first_token": 9
+        },
+        {
+          "request": 2,
+          "first_token": 9
+        },
+        {
+          "request": 3,
+          "first_token": 10
+        },
+        {
+          "request": 4,
+          "first_token": 9
+        },
+        {
+          "request": 5,
+          "first_token": 10
+        },
+        {
+          "request": 6,
+          "first_token": 9
+        },
+        {
+          "request": 7,
+          "first_token": 59
+        },
+        {
+          "request": 8,
+          "first_token": 59
+        }
+      ],
+      "emitted": 768,
+      "warm": {
+        "n": 7,
+        "prefill": 1692.77,
+        "decode": 48.39,
+        "decode_tokens": 665,
+        "rounds": 266,
+        "accepted": 389,
+        "proposed": 798,
+        "accepted_per_round": 1.462,
+        "e2e_seconds": 26.1438
+      },
+      "by_length": {
+        "128": {
+          "n": 3,
+          "prefill": 590.77,
+          "decode": 50.69,
+          "decode_tokens": 285,
+          "rounds": 114,
+          "accepted": 165,
+          "proposed": 342,
+          "accepted_per_round": 1.447,
+          "e2e_seconds": 6.2725
+        },
+        "2112": {
+          "n": 2,
+          "prefill": 1543.4,
+          "decode": 46.07,
+          "decode_tokens": 190,
+          "rounds": 80,
+          "accepted": 108,
+          "proposed": 240,
+          "accepted_per_round": 1.35,
+          "e2e_seconds": 6.8607
+        },
+        "8192": {
+          "n": 2,
+          "prefill": 1817.59,
+          "decode": 47.54,
+          "decode_tokens": 190,
+          "rounds": 72,
+          "accepted": 116,
+          "proposed": 216,
+          "accepted_per_round": 1.611,
+          "e2e_seconds": 13.0106
+        }
+      }
+    },
+    "quant-lm": {
+      "sha256": "d1b8cbe4d4e3f47f8a7c8fb2fdb4b4866ab2c88221db4fb32bac0c80655f47ea",
+      "differences": [
+        {
+          "request": 1,
+          "first_token": 9
+        },
+        {
+          "request": 2,
+          "first_token": 9
+        },
+        {
+          "request": 4,
+          "first_token": 9
+        },
+        {
+          "request": 6,
+          "first_token": 9
+        },
+        {
+          "request": 7,
+          "first_token": 91
+        },
+        {
+          "request": 8,
+          "first_token": 91
+        }
+      ],
+      "emitted": 768,
+      "warm": {
+        "n": 7,
+        "prefill": 1686.52,
+        "decode": 55.81,
+        "decode_tokens": 665,
+        "rounds": 266,
+        "accepted": 386,
+        "proposed": 798,
+        "accepted_per_round": 1.451,
+        "e2e_seconds": 24.3631
+      },
+      "by_length": {
+        "128": {
+          "n": 3,
+          "prefill": 595.21,
+          "decode": 52.92,
+          "decode_tokens": 285,
+          "rounds": 120,
+          "accepted": 156,
+          "proposed": 360,
+          "accepted_per_round": 1.3,
+          "e2e_seconds": 6.0309
+        },
+        "2112": {
+          "n": 2,
+          "prefill": 1544.35,
+          "decode": 58.58,
+          "decode_tokens": 190,
+          "rounds": 72,
+          "accepted": 114,
+          "proposed": 216,
+          "accepted_per_round": 1.583,
+          "e2e_seconds": 5.9784
+        },
+        "8192": {
+          "n": 2,
+          "prefill": 1807.07,
+          "decode": 57.8,
+          "decode_tokens": 190,
+          "rounds": 74,
+          "accepted": 116,
+          "proposed": 222,
+          "accepted_per_round": 1.568,
+          "e2e_seconds": 12.3537
+        }
+      }
+    },
+    "quant-all": {
+      "sha256": "fb78122deaac9d4f7e2d5b56167728a3715df345f001adac9cf0f9dfe30ef68f",
+      "differences": [
+        {
+          "request": 1,
+          "first_token": 6
+        },
+        {
+          "request": 2,
+          "first_token": 6
+        },
+        {
+          "request": 3,
+          "first_token": 10
+        },
+        {
+          "request": 4,
+          "first_token": 6
+        },
+        {
+          "request": 5,
+          "first_token": 10
+        },
+        {
+          "request": 6,
+          "first_token": 6
+        },
+        {
+          "request": 7,
+          "first_token": 36
+        },
+        {
+          "request": 8,
+          "first_token": 36
+        }
+      ],
+      "emitted": 768,
+      "warm": {
+        "n": 7,
+        "prefill": 1679.81,
+        "decode": 54.01,
+        "decode_tokens": 665,
+        "rounds": 253,
+        "accepted": 397,
+        "proposed": 759,
+        "accepted_per_round": 1.569,
+        "e2e_seconds": 24.8093
+      },
+      "by_length": {
+        "128": {
+          "n": 3,
+          "prefill": 588.41,
+          "decode": 60.19,
+          "decode_tokens": 285,
+          "rounds": 105,
+          "accepted": 177,
+          "proposed": 315,
+          "accepted_per_round": 1.686,
+          "e2e_seconds": 5.3879
+        },
+        "2112": {
+          "n": 2,
+          "prefill": 1545.71,
+          "decode": 49.69,
+          "decode_tokens": 190,
+          "rounds": 76,
+          "accepted": 108,
+          "proposed": 228,
+          "accepted_per_round": 1.421,
+          "e2e_seconds": 6.5561
+        },
+        "8192": {
+          "n": 2,
+          "prefill": 1798.2,
+          "decode": 50.61,
+          "decode_tokens": 190,
+          "rounds": 72,
+          "accepted": 112,
+          "proposed": 216,
+          "accepted_per_round": 1.556,
+          "e2e_seconds": 12.8653
+        }
+      }
+    },
+    "head2": {
+      "sha256": "c7df69eab637fcf0db6f565b0952adbcd9488cee4c102be8f3876a778d20092b",
+      "differences": [
+        {
+          "request": 1,
+          "first_token": 9
+        },
+        {
+          "request": 2,
+          "first_token": 9
+        },
+        {
+          "request": 3,
+          "first_token": 2
+        },
+        {
+          "request": 4,
+          "first_token": 9
+        },
+        {
+          "request": 5,
+          "first_token": 2
+        },
+        {
+          "request": 6,
+          "first_token": 9
+        },
+        {
+          "request": 7,
+          "first_token": 73
+        },
+        {
+          "request": 8,
+          "first_token": 73
+        }
+      ],
+      "emitted": 768,
+      "warm": {
+        "n": 7,
+        "prefill": 3856.35,
+        "decode": 95.96,
+        "decode_tokens": 665,
+        "rounds": 271,
+        "accepted": 387,
+        "proposed": 813,
+        "accepted_per_round": 1.428,
+        "e2e_seconds": 12.3737
+      },
+      "by_length": {
+        "128": {
+          "n": 3,
+          "prefill": 2150.07,
+          "decode": 96.44,
+          "decode_tokens": 285,
+          "rounds": 117,
+          "accepted": 165,
+          "proposed": 351,
+          "accepted_per_round": 1.41,
+          "e2e_seconds": 3.1338
+        },
+        "2112": {
+          "n": 2,
+          "prefill": 3891.58,
+          "decode": 91.55,
+          "decode_tokens": 190,
+          "rounds": 80,
+          "accepted": 106,
+          "proposed": 240,
+          "accepted_per_round": 1.325,
+          "e2e_seconds": 3.1609
+        },
+        "8192": {
+          "n": 2,
+          "prefill": 3920.11,
+          "decode": 100.02,
+          "decode_tokens": 190,
+          "rounds": 74,
+          "accepted": 116,
+          "proposed": 222,
+          "accepted_per_round": 1.568,
+          "e2e_seconds": 6.079
+        }
+      }
+    },
+    "dflash": {
+      "sha256": "166fc4ae10ff67fc8420209c41b8ac121f90d885e007a7d469ca6318fa20dcfb",
+      "differences": [
+        {
+          "request": 3,
+          "first_token": 42
+        },
+        {
+          "request": 5,
+          "first_token": 42
+        },
+        {
+          "request": 7,
+          "first_token": 74
+        },
+        {
+          "request": 8,
+          "first_token": 74
+        }
+      ],
+      "emitted": 768,
+      "warm": {
+        "n": 7,
+        "prefill": 1661.77,
+        "decode": 51.69,
+        "decode_tokens": 665,
+        "rounds": 183,
+        "accepted": 451,
+        "proposed": 1281,
+        "accepted_per_round": 2.464,
+        "e2e_seconds": 25.4965
+      },
+      "by_length": {
+        "128": {
+          "n": 3,
+          "prefill": 544.37,
+          "decode": 55.06,
+          "decode_tokens": 285,
+          "rounds": 75,
+          "accepted": 195,
+          "proposed": 525,
+          "accepted_per_round": 2.6,
+          "e2e_seconds": 5.8816
+        },
+        "2112": {
+          "n": 2,
+          "prefill": 1512.38,
+          "decode": 42.54,
+          "decode_tokens": 190,
+          "rounds": 66,
+          "accepted": 122,
+          "proposed": 462,
+          "accepted_per_round": 1.848,
+          "e2e_seconds": 7.2597
+        },
+        "8192": {
+          "n": 2,
+          "prefill": 1793.75,
+          "decode": 58.98,
+          "decode_tokens": 190,
+          "rounds": 42,
+          "accepted": 134,
+          "proposed": 294,
+          "accepted_per_round": 3.19,
+          "e2e_seconds": 12.3552
+        }
+      }
+    }
+  }
+}
