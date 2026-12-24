@@ -1,0 +1,1509 @@
+{
+  "inputs": "f659c559fb36e0ab67dabf4d11ff971daef23e96d1402e5751d0f2289707f11b",
+  "oracle": "c170edab38cdd67d21dd15b69ebae1d4029272ceebe5fbddb3e1dee8beba14a4",
+  "runs": {
+    "base-df": {
+      "sha256": "350e2a7df514f5ae90fe6ad7bd75e2e43cedcc58f1be9561ffa56d953217dc15",
+      "emitted": 768,
+      "differences": [],
+      "peer_including_warmup": {
+        "projections": 24636,
+        "bytes": 42283669152
+      },
+      "tp": 2,
+      "mode": "df",
+      "flags": [
+        "GRAPH_COPY"
+      ],
+      "package": "start",
+      "accounting": {
+        "prefill_bytes": 39054614592,
+        "decode_bytes": 3229054560,
+        "prefill_projections": 3688,
+        "decode_projections": 20948
+      },
+      "rows": [
+        [598992, 993532, 175, 65, 25, 55],
+        [60928, 904373, 175, 65, 25, 55],
+        [658052, 1251157, 224, 58, 32, 69],
+        [61349, 908307, 175, 65, 25, 55],
+        [601197, 1304853, 224, 58, 32, 69],
+        [61110, 1000698, 175, 65, 25, 55],
+        [2533893, 979232, 168, 64, 24, 55],
+        [2579483, 969752, 168, 64, 24, 55]
+      ],
+      "log": "07616531c2e63fb2cb139b6ded0b89ed92875f8fb9bb4a315abf003968497a62",
+      "widths": {
+        "8": 212,
+        "1": 44
+      }
+    },
+    "tp1-df-full": {
+      "sha256": "7dd998ca629f387f168264a4b313a1276efd95c546f8004f0450dbf9b2728a03",
+      "emitted": 768,
+      "differences": [],
+      "widths_including_warmup": {
+        "1": {
+          "calls": 178,
+          "tokens": 178,
+          "us": 3779844
+        },
+        "4": {
+          "calls": 117,
+          "tokens": 349,
+          "us": 5190454
+        },
+        "8": {
+          "calls": 52,
+          "tokens": 233,
+          "us": 3454850
+        }
+      },
+      "tp": 1,
+      "mode": "df",
+      "flags": [
+        "ADAPTIVE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "package": "all",
+      "rows": [
+        [779040, 1489938, 84, 55, 24, 64],
+        [214359, 1476114, 81, 52, 23, 66],
+        [1354232, 1897512, 81, 32, 15, 78],
+        [215894, 1415088, 84, 56, 24, 63],
+        [1359694, 1780130, 60, 32, 12, 75],
+        [216615, 1425695, 84, 55, 24, 64],
+        [4541258, 1509132, 121, 65, 23, 53],
+        [4553562, 1447062, 120, 66, 24, 53]
+      ],
+      "log": "0594b597c4b1a5fb1c16e22697d120c2595dfb8edbb7b18f22973043220bf8f5",
+      "widths": {
+        "1": 178,
+        "4": 117,
+        "8": 52
+      }
+    },
+    "base-mtp": {
+      "sha256": "fc28cf1b7242513b319e2a99f3d02d880013e34559cf5da1845ac6eae4308be9",
+      "emitted": 768,
+      "differences": [],
+      "peer_including_warmup": {
+        "projections": 29854,
+        "bytes": 40570438112
+      },
+      "tp": 2,
+      "mode": "mtp",
+      "flags": [
+        "GRAPH_COPY"
+      ],
+      "package": "start",
+      "accounting": {
+        "prefill_bytes": 39054614592,
+        "decode_bytes": 1515823520,
+        "prefill_projections": 3688,
+        "decode_projections": 26166
+      },
+      "rows": [
+        [613471, 1047961, 114, 55, 38, 78],
+        [61062, 955200, 114, 55, 38, 78],
+        [603387, 991589, 108, 57, 36, 74],
+        [61087, 987112, 114, 55, 38, 78],
+        [617001, 960921, 108, 57, 36, 74],
+        [61092, 953842, 114, 55, 38, 78],
+        [2477946, 955738, 111, 57, 37, 75],
+        [2834869, 967761, 111, 57, 37, 75]
+      ],
+      "log": "14c0be24b6516c2c81738b0acfa670ca4fedf2c6de93498f9a0b923fd1f55d5a",
+      "widths": {
+        "4": 298,
+        "1": 14
+      }
+    },
+    "tp1-mtp-full": {
+      "sha256": "01ff345416c374f052dc56f328669a2bb21430efa69e807ac9f2b861b9197090",
+      "emitted": 768,
+      "differences": [],
+      "widths_including_warmup": {
+        "1": {
+          "calls": 98,
+          "tokens": 98,
+          "us": 2099362
+        },
+        "2": {
+          "calls": 255,
+          "tokens": 467,
+          "us": 7522284
+        },
+        "4": {
+          "calls": 76,
+          "tokens": 195,
+          "us": 3470605
+        }
+      },
+      "tp": 1,
+      "mode": "mtp",
+      "flags": [
+        "ADAPTIVE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "package": "all",
+      "rows": [
+        [741684, 1556350, 55, 43, 49, 101],
+        [216000, 1576483, 55, 43, 49, 101],
+        [1375580, 1978052, 51, 22, 23, 96],
+        [216363, 1538056, 55, 43, 49, 101],
+        [1395586, 1797010, 58, 33, 32, 94],
+        [217925, 1545241, 55, 43, 49, 101],
+        [4594197, 1554425, 76, 52, 40, 83],
+        [4596085, 1559708, 78, 52, 40, 83]
+      ],
+      "log": "d4892bc0cda4aa00d3e3b74a315df73861b6aae18c2baba7da306e3ed1ece485",
+      "widths": {
+        "1": 98,
+        "2": 255,
+        "4": 76
+      }
+    },
+    "tp2-df-full": {
+      "sha256": "782f07b573d2ec57b327e2c78c67ced905e2ab6b0067ecae0304273cc91220cd",
+      "emitted": 768,
+      "differences": [],
+      "peer_including_warmup": {
+        "projections": 14763,
+        "bytes": 31286783600
+      },
+      "widths_including_warmup": {
+        "1": {
+          "calls": 90,
+          "tokens": 90,
+          "us": 1467419
+        },
+        "4": {
+          "calls": 167,
+          "tokens": 477,
+          "us": 3836469
+        },
+        "8": {
+          "calls": 58,
+          "tokens": 193,
+          "us": 1961502
+        }
+      },
+      "tp": 2,
+      "mode": "df",
+      "flags": [
+        "ADAPTIVE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "TP_EXPERTS",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "package": "all",
+      "accounting": {
+        "prefill_bytes": 29556789312,
+        "decode_bytes": 1729994288,
+        "prefill_projections": 1848,
+        "decode_projections": 12915
+      },
+      "rows": [
+        [627345, 921443, 87, 51, 25, 69],
+        [92210, 845392, 87, 51, 25, 69],
+        [614411, 983858, 153, 57, 35, 73],
+        [57363, 849309, 90, 52, 26, 69],
+        [551566, 1163927, 153, 57, 35, 73],
+        [57369, 836098, 87, 51, 25, 69],
+        [2300666, 862465, 122, 60, 30, 65],
+        [2469856, 868893, 128, 66, 24, 53]
+      ],
+      "log": "9b1eae0693f7b0108637ca9999286082a40fab9b3dc09ad98649090ca2045a3c",
+      "widths": {
+        "1": 90,
+        "4": 167,
+        "8": 58
+      }
+    },
+    "tp1-df-control": {
+      "sha256": "cda7c2a8086514b2e5851bb31239547ac2351270ecf81dd5b1645417613f6fd9",
+      "emitted": 768,
+      "differences": [],
+      "widths_including_warmup": {
+        "1": {
+          "calls": 44,
+          "tokens": 44,
+          "us": 971897
+        },
+        "8": {
+          "calls": 212,
+          "tokens": 716,
+          "us": 13587137
+        }
+      },
+      "tp": 1,
+      "mode": "df",
+      "flags": [
+        "GRAPH_COPY",
+        "TRACE_WIDTHS"
+      ],
+      "package": "all",
+      "rows": [
+        [745082, 1701940, 175, 65, 25, 55],
+        [217748, 1676691, 175, 65, 25, 55],
+        [1369562, 2159179, 224, 58, 32, 69],
+        [226143, 1670279, 175, 65, 25, 55],
+        [1372531, 2194166, 224, 58, 32, 69],
+        [220206, 1651698, 175, 65, 25, 55],
+        [4669649, 1753851, 168, 64, 24, 55],
+        [4616419, 1761392, 168, 64, 24, 55]
+      ],
+      "log": "94c91ddf18bc83a64a65541df33e0ce3b7eaacbec2cfe7d22899e49f316efba4",
+      "widths": {
+        "1": 44,
+        "8": 212
+      }
+    },
+    "tp2-mtp-full": {
+      "sha256": "85c88fdca61245953fbf7dc4de318402e254a231fd7473a4e6a5c8a63868bd26",
+      "emitted": 768,
+      "differences": [],
+      "peer_including_warmup": {
+        "projections": 17920,
+        "bytes": 30885256536
+      },
+      "widths_including_warmup": {
+        "1": {
+          "calls": 27,
+          "tokens": 27,
+          "us": 392159
+        },
+        "2": {
+          "calls": 278,
+          "tokens": 507,
+          "us": 4703945
+        },
+        "4": {
+          "calls": 87,
+          "tokens": 226,
+          "us": 2033814
+        }
+      },
+      "tp": 2,
+      "mode": "mtp",
+      "flags": [
+        "ADAPTIVE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "TP_EXPERTS",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "package": "all",
+      "accounting": {
+        "prefill_bytes": 29556789312,
+        "decode_bytes": 1328467224,
+        "prefill_projections": 1848,
+        "decode_projections": 16072
+      },
+      "rows": [
+        [597639, 955791, 55, 44, 49, 100],
+        [56944, 864936, 55, 43, 49, 101],
+        [550446, 951695, 76, 47, 42, 90],
+        [57014, 877083, 55, 43, 49, 101],
+        [549431, 965130, 61, 40, 51, 106],
+        [56961, 861291, 55, 43, 49, 101],
+        [2301027, 855713, 90, 54, 38, 79],
+        [2317742, 856560, 92, 54, 38, 79]
+      ],
+      "log": "7b035ad4a4f9676d2738c1ac820b8243e200e07497ee951e968d7de9efaed0e0",
+      "widths": {
+        "1": 27,
+        "2": 278,
+        "4": 87
+      }
+    },
+    "tp1-mtp-control": {
+      "sha256": "8695ebd4bc0c2ba60902411d3247f6480d57ef520b7a1168eb75bcd72801f316",
+      "emitted": 768,
+      "differences": [],
+      "widths_including_warmup": {
+        "1": {
+          "calls": 14,
+          "tokens": 14,
+          "us": 298343
+        },
+        "4": {
+          "calls": 298,
+          "tokens": 746,
+          "us": 14051869
+        }
+      },
+      "tp": 1,
+      "mode": "mtp",
+      "flags": [
+        "GRAPH_COPY",
+        "TRACE_WIDTHS"
+      ],
+      "package": "all",
+      "rows": [
+        [740425, 1843472, 114, 55, 38, 78],
+        [226924, 1791106, 114, 55, 38, 78],
+        [1394766, 1766850, 108, 57, 36, 74],
+        [218567, 1794953, 114, 55, 38, 78],
+        [1389976, 1725074, 108, 57, 36, 74],
+        [220542, 1811185, 114, 55, 38, 78],
+        [4594764, 1856215, 111, 57, 37, 75],
+        [4623773, 1770586, 111, 57, 37, 75]
+      ],
+      "log": "9e3a3512967f5a3432bb256d20ff04462d3a0b191926036a14a023d5c8fe9e48",
+      "widths": {
+        "1": 14,
+        "4": 298
+      }
+    },
+    "df-wide": {
+      "sha256": "bb2430d2886a23b94d97493b27df30448e7e5dd960e5187f730bf5eaf2bbf4dd",
+      "emitted": 768,
+      "differences": [],
+      "peer_including_warmup": {
+        "projections": 24424,
+        "bytes": 41228621472
+      },
+      "widths_including_warmup": {
+        "1": {
+          "calls": 44,
+          "tokens": 44,
+          "us": 701741
+        },
+        "8": {
+          "calls": 212,
+          "tokens": 716,
+          "us": 6906560
+        }
+      },
+      "tp": 2,
+      "mode": "df",
+      "flags": [
+        "GRAPH_COPY",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "package": "all",
+      "accounting": {
+        "prefill_bytes": 39054614592,
+        "decode_bytes": 2174006880,
+        "prefill_projections": 3688,
+        "decode_projections": 20736
+      },
+      "rows": [
+        [608980, 903347, 175, 65, 25, 55],
+        [60458, 821487, 175, 65, 25, 55],
+        [843155, 1113690, 224, 58, 32, 69],
+        [60161, 920010, 175, 65, 25, 55],
+        [613740, 1115933, 224, 58, 32, 69],
+        [60277, 821714, 175, 65, 25, 55],
+        [2531983, 908548, 168, 64, 24, 55],
+        [2462828, 1073630, 168, 64, 24, 55]
+      ],
+      "log": "28ae6b47b1f8247b81ca3f7c78e56c34d608af0bba5adaa760e857965de4daa7",
+      "widths": {
+        "1": 44,
+        "8": 212
+      }
+    },
+    "tp1-df-q4": {
+      "sha256": "fc3ad023aa5e9bc794d329565855375780afbd51ff88610d336bf87fc8832307",
+      "emitted": 768,
+      "differences": [],
+      "widths_including_warmup": {
+        "1": {
+          "calls": 234,
+          "tokens": 234,
+          "us": 5042852
+        },
+        "4": {
+          "calls": 115,
+          "tokens": 322,
+          "us": 5007884
+        },
+        "8": {
+          "calls": 55,
+          "tokens": 204,
+          "us": 3359674
+        }
+      },
+      "tp": 1,
+      "mode": "df",
+      "flags": [
+        "ADAPTIVE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "package": "fuse",
+      "rows": [
+        [758312, 1664065, 63, 36, 17, 76],
+        [258859, 1642992, 63, 36, 17, 76],
+        [1381947, 1873573, 107, 41, 25, 79],
+        [218359, 1994277, 49, 19, 11, 87],
+        [1452801, 1680505, 131, 57, 33, 71],
+        [219103, 1731349, 72, 36, 20, 79],
+        [4610385, 1435429, 121, 65, 23, 53],
+        [4615504, 1400282, 124, 66, 24, 53]
+      ],
+      "log": "6a20f6628053f594159c21d2164aee7bc037fb402bbb6dc44c1df1ddffcd306e",
+      "widths": {
+        "1": 234,
+        "4": 115,
+        "8": 55
+      }
+    },
+    "df-joins": {
+      "sha256": "094f22de20ef4b27ec02c3f9da3e2e92b0eaa7dd5a40d87a7bf6839a832c6ad3",
+      "emitted": 768,
+      "differences": [],
+      "peer_including_warmup": {
+        "projections": 24424,
+        "bytes": 41228621472
+      },
+      "widths_including_warmup": {
+        "1": {
+          "calls": 44,
+          "tokens": 44,
+          "us": 714002
+        },
+        "8": {
+          "calls": 212,
+          "tokens": 716,
+          "us": 6599553
+        }
+      },
+      "tp": 2,
+      "mode": "df",
+      "flags": [
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "package": "all",
+      "accounting": {
+        "prefill_bytes": 39054614592,
+        "decode_bytes": 2174006880,
+        "prefill_projections": 3688,
+        "decode_projections": 20736
+      },
+      "rows": [
+        [588603, 870550, 175, 65, 25, 55],
+        [60975, 989599, 175, 65, 25, 55],
+        [632013, 1140991, 224, 58, 32, 69],
+        [61248, 789038, 175, 65, 25, 55],
+        [601988, 1080047, 224, 58, 32, 69],
+        [61028, 792824, 175, 65, 25, 55],
+        [2461869, 864822, 168, 64, 24, 55],
+        [2520970, 857196, 168, 64, 24, 55]
+      ],
+      "log": "821606dfee8ac997532bf8b37a4f4424142c30287b14fd4d5df766edf4fe6784",
+      "widths": {
+        "1": 44,
+        "8": 212
+      }
+    },
+    "df-owner": {
+      "sha256": "a2e18862d477f7fa663a23ec60fd3bd7d7d89181e23eb45543f5b38ac19fc3bc",
+      "emitted": 768,
+      "differences": [],
+      "peer_including_warmup": {
+        "projections": 12344,
+        "bytes": 32007644832
+      },
+      "widths_including_warmup": {
+        "1": {
+          "calls": 44,
+          "tokens": 44,
+          "us": 616067
+        },
+        "8": {
+          "calls": 212,
+          "tokens": 716,
+          "us": 6211836
+        }
+      },
+      "tp": 2,
+      "mode": "df",
+      "flags": [
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "TP_EXPERTS",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "package": "all",
+      "accounting": {
+        "prefill_bytes": 29556789312,
+        "decode_bytes": 2450855520,
+        "prefill_projections": 1848,
+        "decode_projections": 10496
+      },
+      "rows": [
+        [595446, 805213, 175, 65, 25, 55],
+        [57222, 754356, 175, 65, 25, 55],
+        [619422, 1049427, 224, 58, 32, 69],
+        [57168, 758076, 175, 65, 25, 55],
+        [548559, 1022618, 224, 58, 32, 69],
+        [56982, 769436, 175, 65, 25, 55],
+        [2260629, 827495, 168, 64, 24, 55],
+        [2286125, 881010, 168, 64, 24, 55]
+      ],
+      "log": "c6df91f366128c111c675f92501063f368405eb0161faf7d47eb9f4309b0550f",
+      "widths": {
+        "1": 44,
+        "8": 212
+      }
+    },
+    "tp1-df-adapt": {
+      "sha256": "d67335dd5390b80253724b6f008f315f0a3cfd59b0030aa27ae65d62234c5cd1",
+      "emitted": 768,
+      "differences": [],
+      "widths_including_warmup": {
+        "1": {
+          "calls": 198,
+          "tokens": 198,
+          "us": 4355603
+        },
+        "4": {
+          "calls": 127,
+          "tokens": 363,
+          "us": 5635554
+        },
+        "8": {
+          "calls": 56,
+          "tokens": 199,
+          "us": 3663826
+        }
+      },
+      "tp": 1,
+      "mode": "df",
+      "flags": [
+        "ADAPTIVE",
+        "GRAPH_COPY",
+        "TRACE_WIDTHS"
+      ],
+      "package": "fuse",
+      "rows": [
+        [750810, 1496637, 98, 59, 30, 66],
+        [217766, 1603610, 72, 44, 20, 71],
+        [1384360, 1912762, 107, 41, 21, 75],
+        [218686, 1778602, 72, 36, 20, 79],
+        [1383076, 2035261, 124, 41, 24, 78],
+        [219712, 1710044, 66, 36, 18, 77],
+        [4596806, 1653460, 108, 56, 24, 63],
+        [4616727, 1478181, 126, 66, 26, 55]
+      ],
+      "log": "974f375fb41eb28a69a657b3bcb3cff9c7870011719e7824e02d5f7e093a0427",
+      "widths": {
+        "1": 198,
+        "4": 127,
+        "8": 56
+      }
+    },
+    "df-q4": {
+      "sha256": "5a437eb47558c3f1a0c2647b642f6d0abc04f9ce3b6d33d461f9e55499613194",
+      "emitted": 768,
+      "differences": [],
+      "peer_including_warmup": {
+        "projections": 23938,
+        "bytes": 41168704800
+      },
+      "widths_including_warmup": {
+        "1": {
+          "calls": 44,
+          "tokens": 44,
+          "us": 711648
+        },
+        "8": {
+          "calls": 206,
+          "tokens": 716,
+          "us": 6141401
+        }
+      },
+      "tp": 2,
+      "mode": "df",
+      "flags": [
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "package": "all",
+      "accounting": {
+        "prefill_bytes": 39054614592,
+        "decode_bytes": 2114090208,
+        "prefill_projections": 3688,
+        "decode_projections": 20250
+      },
+      "rows": [
+        [587051, 784316, 161, 67, 23, 51],
+        [60978, 699610, 161, 67, 23, 51],
+        [640790, 1117577, 231, 57, 33, 71],
+        [61032, 698872, 161, 67, 23, 51],
+        [602446, 1238619, 231, 57, 33, 71],
+        [61123, 699309, 161, 67, 23, 51],
+        [2535257, 857515, 168, 64, 24, 55],
+        [2490583, 829150, 168, 64, 24, 55]
+      ],
+      "log": "9255c454f80d7e0217238d0633b0e3f9240b985cae3076826ea50ecb97aa19e8",
+      "widths": {
+        "1": 44,
+        "8": 206
+      }
+    },
+    "tp1-df-repeat": {
+      "sha256": "7870e5fcf4c85cd69a2a9d1ab024b1e473e890fbaae2b1f1c0cc259969eaf0d9",
+      "emitted": 768,
+      "differences": [],
+      "widths_including_warmup": {
+        "1": {
+          "calls": 164,
+          "tokens": 164,
+          "us": 3454235
+        },
+        "4": {
+          "calls": 131,
+          "tokens": 398,
+          "us": 5884243
+        },
+        "8": {
+          "calls": 50,
+          "tokens": 198,
+          "us": 3293464
+        }
+      },
+      "tp": 1,
+      "mode": "df",
+      "flags": [
+        "ADAPTIVE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "package": "fuse",
+      "rows": [
+        [762613, 1509953, 78, 51, 22, 66],
+        [217474, 1509691, 78, 51, 22, 66],
+        [1392443, 1886888, 95, 38, 21, 78],
+        [219293, 1479706, 78, 51, 22, 66],
+        [1421621, 1887635, 100, 41, 24, 78],
+        [219806, 1474109, 78, 51, 22, 66],
+        [4639940, 1440640, 116, 66, 24, 53],
+        [4656489, 1455374, 120, 66, 24, 53]
+      ],
+      "log": "8fdaa972e5460794319a50a48b92f2ee4970cf609582a9039d0cf17f65332d3b",
+      "widths": {
+        "1": 164,
+        "4": 131,
+        "8": 50
+      }
+    },
+    "df-screen": {
+      "sha256": "65e30c509a2a03e2542ede612a31cd569f5166ea06a1dc772a8565dc9e8a4a5d",
+      "emitted": 768,
+      "differences": [],
+      "peer_including_warmup": {
+        "projections": 24424,
+        "bytes": 41228621472
+      },
+      "widths_including_warmup": {
+        "1": {
+          "calls": 44,
+          "tokens": 44,
+          "us": 720361
+        },
+        "8": {
+          "calls": 212,
+          "tokens": 716,
+          "us": 7054773
+        }
+      },
+      "tp": 2,
+      "mode": "df",
+      "flags": [
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "package": "all",
+      "accounting": {
+        "prefill_bytes": 39054614592,
+        "decode_bytes": 2174006880,
+        "prefill_projections": 3688,
+        "decode_projections": 20736
+      },
+      "rows": [
+        [608909, 993418, 175, 65, 25, 55],
+        [60338, 888857, 175, 65, 25, 55],
+        [634564, 1166833, 224, 58, 32, 69],
+        [59930, 874451, 175, 65, 25, 55],
+        [597802, 1184630, 224, 58, 32, 69],
+        [60180, 865251, 175, 65, 25, 55],
+        [2523402, 921452, 168, 64, 24, 55],
+        [2470146, 949197, 168, 64, 24, 55]
+      ],
+      "log": "973368fd90bad064c077fc7ff6677b94f92fead3769fa479b1f9ced00dbbca7e",
+      "widths": {
+        "1": 44,
+        "8": 212
+      }
+    },
+    "df-adapt": {
+      "sha256": "85b9f588264711cd06906dff89818a42e35f420f961ba2adae7cb873e75b4019",
+      "emitted": 768,
+      "differences": [],
+      "peer_including_warmup": {
+        "projections": 26935,
+        "bytes": 40572503576
+      },
+      "widths_including_warmup": {
+        "1": {
+          "calls": 67,
+          "tokens": 67,
+          "us": 1115954
+        },
+        "4": {
+          "calls": 154,
+          "tokens": 441,
+          "us": 4101995
+        },
+        "8": {
+          "calls": 66,
+          "tokens": 252,
+          "us": 2118352
+        }
+      },
+      "tp": 2,
+      "mode": "df",
+      "flags": [
+        "ADAPTIVE",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "package": "all",
+      "accounting": {
+        "prefill_bytes": 39054614592,
+        "decode_bytes": 1517888984,
+        "prefill_projections": 3688,
+        "decode_projections": 23247
+      },
+      "rows": [
+        [580637, 904266, 101, 61, 31, 65],
+        [60823, 1133314, 79, 49, 17, 63],
+        [603397, 1149310, 127, 50, 25, 70],
+        [61120, 813544, 101, 61, 31, 65],
+        [602304, 1097555, 145, 57, 35, 73],
+        [61028, 794176, 101, 61, 31, 65],
+        [2520268, 777641, 135, 67, 25, 53],
+        [2538956, 770976, 135, 67, 25, 53]
+      ],
+      "log": "01274f5a9fdb50ccc283778f8f68b5570dc3f55084dc8edac9c549abfe06b840",
+      "widths": {
+        "1": 67,
+        "4": 154,
+        "8": 66
+      }
+    },
+    "df-fuse": {
+      "sha256": "6cb0fdc4610dbc6b19460e02161dc594ca56ad14a3918abc921622654f3f912e",
+      "emitted": 768,
+      "differences": [],
+      "peer_including_warmup": {
+        "projections": 12344,
+        "bytes": 32007644832
+      },
+      "widths_including_warmup": {
+        "1": {
+          "calls": 44,
+          "tokens": 44,
+          "us": 606736
+        },
+        "8": {
+          "calls": 212,
+          "tokens": 716,
+          "us": 6134751
+        }
+      },
+      "tp": 2,
+      "mode": "df",
+      "flags": [
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "MOE_FUSE",
+        "TP_EXPERTS",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "package": "fuse",
+      "accounting": {
+        "prefill_bytes": 29556789312,
+        "decode_bytes": 2450855520,
+        "prefill_projections": 1848,
+        "decode_projections": 10496
+      },
+      "rows": [
+        [576286, 798700, 175, 65, 25, 55],
+        [57154, 734517, 175, 65, 25, 55],
+        [548917, 1062571, 224, 58, 32, 69],
+        [57192, 772561, 175, 65, 25, 55],
+        [559291, 998115, 224, 58, 32, 69],
+        [57048, 746218, 175, 65, 25, 55],
+        [2262423, 867345, 168, 64, 24, 55],
+        [2267404, 801770, 168, 64, 24, 55]
+      ],
+      "log": "c92773fed71565a38f767c18aea66198c2c35ee77c5b77da3ff5889288cfe64c",
+      "widths": {
+        "1": 44,
+        "8": 212
+      }
+    },
+    "tp1-replay": {
+      "sha256": "7a8adf5d3495782c94c99bb98b746d1dfaf9e43d2bf983a9a794614f16f956d0",
+      "emitted": 768,
+      "differences": [],
+      "widths_including_warmup": {
+        "1": {
+          "calls": 44,
+          "tokens": 44,
+          "us": 964931
+        },
+        "8": {
+          "calls": 212,
+          "tokens": 716,
+          "us": 13404470
+        }
+      },
+      "tp": 1,
+      "mode": "df",
+      "flags": [
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "TRACE_WIDTHS"
+      ],
+      "package": "fuse",
+      "rows": [
+        [758601, 1650528, 175, 65, 25, 55],
+        [216936, 1677915, 175, 65, 25, 55],
+        [1362981, 2140886, 224, 58, 32, 69],
+        [239288, 1641930, 175, 65, 25, 55],
+        [1368641, 2167219, 224, 58, 32, 69],
+        [218737, 1648939, 175, 65, 25, 55],
+        [4614521, 1743100, 168, 64, 24, 55],
+        [4612725, 1709126, 168, 64, 24, 55]
+      ],
+      "log": "b022550e4e625383f29504ccb21819bd412b328b5b2fee36be453cde486535df",
+      "widths": {
+        "1": 44,
+        "8": 212
+      }
+    },
+    "df-complete": {
+      "sha256": "a3a335bc26020c1ace9097cd039dffa09d338d7f394885cbddf9987c50a8f405",
+      "emitted": 768,
+      "differences": [],
+      "peer_including_warmup": {
+        "projections": 14066,
+        "bytes": 31226860832
+      },
+      "widths_including_warmup": {
+        "1": {
+          "calls": 76,
+          "tokens": 76,
+          "us": 1032085
+        },
+        "4": {
+          "calls": 168,
+          "tokens": 478,
+          "us": 3801883
+        },
+        "8": {
+          "calls": 54,
+          "tokens": 206,
+          "us": 1744977
+        }
+      },
+      "tp": 2,
+      "mode": "df",
+      "flags": [
+        "ADAPTIVE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "MOE_FUSE",
+        "TP_EXPERTS",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "package": "fuse",
+      "accounting": {
+        "prefill_bytes": 29556789312,
+        "decode_bytes": 1670071520,
+        "prefill_projections": 1848,
+        "decode_projections": 12218
+      },
+      "rows": [
+        [587181, 775479, 95, 63, 29, 61],
+        [56991, 814227, 87, 51, 25, 69],
+        [576112, 948765, 137, 57, 35, 73],
+        [56761, 813259, 87, 51, 25, 69],
+        [548417, 947323, 149, 57, 35, 73],
+        [56867, 824946, 87, 51, 25, 69],
+        [2279492, 780521, 120, 66, 24, 53],
+        [2271328, 731015, 120, 66, 24, 53]
+      ],
+      "log": "d30dac819139aee5332f3b61abe6592b58145feebf2ce7cb525e11f435c6649b",
+      "widths": {
+        "1": 76,
+        "4": 168,
+        "8": 54
+      }
+    },
+    "tp1-hc": {
+      "sha256": "f3cdccf2cb3f2585022014a0cc6fb09d6405249e7f6d4ac9f7ffb608ea0caaa8",
+      "emitted": 768,
+      "differences": [],
+      "widths_including_warmup": {
+        "1": {
+          "calls": 44,
+          "tokens": 44,
+          "us": 940958
+        },
+        "8": {
+          "calls": 212,
+          "tokens": 716,
+          "us": 13360996
+        }
+      },
+      "tp": 1,
+      "mode": "df",
+      "flags": [
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "TRACE_WIDTHS"
+      ],
+      "package": "fuse",
+      "rows": [
+        [742211, 1698102, 175, 65, 25, 55],
+        [217531, 1650906, 175, 65, 25, 55],
+        [1380086, 2126119, 224, 58, 32, 69],
+        [218675, 1614727, 175, 65, 25, 55],
+        [1398435, 2165509, 224, 58, 32, 69],
+        [219638, 1648957, 175, 65, 25, 55],
+        [4597620, 1707513, 168, 64, 24, 55],
+        [4615465, 1702212, 168, 64, 24, 55]
+      ],
+      "log": "9484351b4ac94e5d5d52075b658ec01244f4f04a40fde148c0dd2d5dcb89b39e",
+      "widths": {
+        "1": 44,
+        "8": 212
+      }
+    },
+    "mtp-split": {
+      "sha256": "2b0b8083ba4eb0817446f24d452313fbe8b182dd8f6e037544d3fe411f0fefee",
+      "emitted": 768,
+      "differences": [],
+      "peer_including_warmup": {
+        "projections": 51982,
+        "bytes": 50280919064
+      },
+      "widths_including_warmup": {
+        "1": {
+          "calls": 51,
+          "tokens": 51,
+          "us": 848126
+        },
+        "2": {
+          "calls": 190,
+          "tokens": 340,
+          "us": 4175687
+        },
+        "4": {
+          "calls": 133,
+          "tokens": 369,
+          "us": 3417766
+        }
+      },
+      "tp": 2,
+      "mode": "mtp",
+      "flags": [
+        "ADAPTIVE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "MOE_FUSE",
+        "TP_HEADS",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "package": "fuse",
+      "accounting": {
+        "prefill_bytes": 48631267392,
+        "decode_bytes": 1649651672,
+        "prefill_projections": 6728,
+        "decode_projections": 45254
+      },
+      "rows": [
+        [1017859, 1421030, 62, 47, 44, 92],
+        [58612, 1338463, 53, 39, 33, 89],
+        [535148, 1000300, 77, 48, 45, 92],
+        [58434, 982568, 88, 52, 32, 75],
+        [570222, 1026737, 65, 43, 49, 101],
+        [58341, 937503, 60, 47, 46, 94],
+        [2109585, 939876, 97, 55, 37, 77],
+        [2114887, 945659, 87, 55, 37, 77]
+      ],
+      "log": "8cd2c2d36bd332f62f1592304b7a68bc9c9ebdc0cf6d212846090d86e0f721f3",
+      "widths": {
+        "1": 51,
+        "2": 190,
+        "4": 133
+      }
+    },
+    "df-owner-repeat": {
+      "sha256": "edf9e4d0fd150048dc32dedefa6fc38686881348f0774fefcf69b6cf2308521c",
+      "emitted": 768,
+      "differences": [],
+      "peer_including_warmup": {
+        "projections": 12344,
+        "bytes": 32007644832
+      },
+      "widths_including_warmup": {
+        "1": {
+          "calls": 44,
+          "tokens": 44,
+          "us": 624209
+        },
+        "8": {
+          "calls": 212,
+          "tokens": 716,
+          "us": 6376827
+        }
+      },
+      "tp": 2,
+      "mode": "df",
+      "flags": [
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "TP_EXPERTS",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "package": "all",
+      "accounting": {
+        "prefill_bytes": 29556789312,
+        "decode_bytes": 2450855520,
+        "prefill_projections": 1848,
+        "decode_projections": 10496
+      },
+      "rows": [
+        [603524, 873512, 175, 65, 25, 55],
+        [57679, 767808, 175, 65, 25, 55],
+        [593751, 1149226, 224, 58, 32, 69],
+        [57743, 773652, 175, 65, 25, 55],
+        [654868, 1026300, 224, 58, 32, 69],
+        [57714, 795714, 175, 65, 25, 55],
+        [2300944, 834628, 168, 64, 24, 55],
+        [2472766, 824292, 168, 64, 24, 55]
+      ],
+      "log": "0c6832ff078183c726498bf10eb564236affb2fff457f636a53b9851e5326d95",
+      "widths": {
+        "1": 44,
+        "8": 212
+      }
+    },
+    "tp1-screen2": {
+      "sha256": "89a0903cc31e3bfa87244a642de385e26ac76a3452e792c8bb9fb6a2207a20fb",
+      "emitted": 768,
+      "differences": [],
+      "widths_including_warmup": {
+        "1": {
+          "calls": 177,
+          "tokens": 177,
+          "us": 3762882
+        },
+        "4": {
+          "calls": 113,
+          "tokens": 316,
+          "us": 4766815
+        },
+        "8": {
+          "calls": 63,
+          "tokens": 267,
+          "us": 3791684
+        }
+      },
+      "tp": 1,
+      "mode": "df",
+      "flags": [
+        "ADAPTIVE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "package": "screen2",
+      "rows": [
+        [733274, 1635715, 63, 36, 17, 76],
+        [216914, 1527226, 78, 46, 22, 71],
+        [1368340, 1682745, 113, 49, 23, 69],
+        [217708, 1506108, 72, 44, 20, 71],
+        [1381302, 1609061, 136, 59, 28, 64],
+        [218516, 1551426, 66, 41, 18, 72],
+        [4600938, 1401033, 124, 66, 24, 53],
+        [4594908, 1420063, 128, 66, 24, 53]
+      ],
+      "log": "fa45b146d19e824f5080c95c8bc55b92379772898ac30f957fbb7bcb0ffda8ed",
+      "widths": {
+        "1": 177,
+        "4": 113,
+        "8": 63
+      }
+    },
+    "base-df-repeat": {
+      "sha256": "9253449f3c962743d59dd111fad965c28cbba7c8ed938092ffde03297f657333",
+      "emitted": 768,
+      "differences": [],
+      "peer_including_warmup": {
+        "projections": 24636,
+        "bytes": 42283669152
+      },
+      "tp": 2,
+      "mode": "df",
+      "flags": [
+        "GRAPH_COPY"
+      ],
+      "package": "start",
+      "accounting": {
+        "prefill_bytes": 39054614592,
+        "decode_bytes": 3229054560,
+        "prefill_projections": 3688,
+        "decode_projections": 20948
+      },
+      "rows": [
+        [598687, 979598, 175, 65, 25, 55],
+        [60320, 906447, 175, 65, 25, 55],
+        [599655, 1265317, 224, 58, 32, 69],
+        [60268, 897402, 175, 65, 25, 55],
+        [612679, 1200732, 224, 58, 32, 69],
+        [60205, 912025, 175, 65, 25, 55],
+        [2535529, 968896, 168, 64, 24, 55],
+        [2452917, 977945, 168, 64, 24, 55]
+      ],
+      "log": "e25a7444455ac66efa1f74cf94b7727b97555baecccca7f3ddf3c517ced7a455",
+      "widths": {
+        "8": 212,
+        "1": 44
+      }
+    },
+    "df-cross": {
+      "sha256": "9e4343b0a291496a9c791ed0ec6de40053c5afd6a471677fa83bee84d300ef05",
+      "emitted": 768,
+      "differences": [],
+      "peer_including_warmup": {
+        "projections": 12098,
+        "bytes": 31940109600
+      },
+      "widths_including_warmup": {
+        "1": {
+          "calls": 44,
+          "tokens": 44,
+          "us": 616807
+        },
+        "8": {
+          "calls": 206,
+          "tokens": 716,
+          "us": 5785234
+        }
+      },
+      "tp": 2,
+      "mode": "df",
+      "flags": [
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "TP_EXPERTS",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "package": "fuse",
+      "accounting": {
+        "prefill_bytes": 29556789312,
+        "decode_bytes": 2383320288,
+        "prefill_projections": 1848,
+        "decode_projections": 10250
+      },
+      "rows": [
+        [611276, 724588, 161, 67, 23, 51],
+        [73632, 710950, 161, 67, 23, 51],
+        [549264, 1033465, 231, 57, 33, 71],
+        [57094, 666759, 161, 67, 23, 51],
+        [548489, 1046225, 231, 57, 33, 71],
+        [57239, 666406, 161, 67, 23, 51],
+        [2262786, 801702, 168, 64, 24, 55],
+        [2306977, 794086, 168, 64, 24, 55]
+      ],
+      "log": "01111527249ff2e6302cfc29c59175ee7a03649ff16ba47bd8a6bcffdd2ab84b",
+      "widths": {
+        "1": 44,
+        "8": 206
+      }
+    },
+    "df-screen2": {
+      "sha256": "ebf9a28249885cf8164d14527eab1ba269f5091f6b81f3e602209ea44c3b9004",
+      "emitted": 768,
+      "differences": [],
+      "peer_including_warmup": {
+        "projections": 24424,
+        "bytes": 41228621472
+      },
+      "widths_including_warmup": {
+        "1": {
+          "calls": 44,
+          "tokens": 44,
+          "us": 682445
+        },
+        "8": {
+          "calls": 212,
+          "tokens": 716,
+          "us": 6408560
+        }
+      },
+      "tp": 2,
+      "mode": "df",
+      "flags": [
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "package": "screen2",
+      "accounting": {
+        "prefill_bytes": 39054614592,
+        "decode_bytes": 2174006880,
+        "prefill_projections": 3688,
+        "decode_projections": 20736
+      },
+      "rows": [
+        [595070, 878392, 175, 65, 25, 55],
+        [60154, 828201, 175, 65, 25, 55],
+        [609870, 1075384, 224, 58, 32, 69],
+        [59939, 789076, 175, 65, 25, 55],
+        [633856, 1067876, 224, 58, 32, 69],
+        [59851, 801016, 175, 65, 25, 55],
+        [2479379, 863122, 168, 64, 24, 55],
+        [2478484, 857230, 168, 64, 24, 55]
+      ],
+      "log": "0604b98a2c26b2dde35a50673b74fb39168c9a2d878342cb020a9159990d0254",
+      "widths": {
+        "1": 44,
+        "8": 212
+      }
+    },
+    "df-release": {
+      "sha256": "aef69e5c5e287a09b54d3c6050cb966686e031d51c29000bfc2548967376ed38",
+      "emitted": 768,
+      "differences": [],
+      "peer_including_warmup": {
+        "projections": 12795,
+        "bytes": 31279244888
+      },
+      "widths_including_warmup": {
+        "1": {
+          "calls": 39,
+          "tokens": 39,
+          "us": 534398
+        },
+        "4": {
+          "calls": 161,
+          "tokens": 471,
+          "us": 3384994
+        },
+        "8": {
+          "calls": 67,
+          "tokens": 250,
+          "us": 1882474
+        }
+      },
+      "tp": 2,
+      "mode": "df",
+      "flags": [
+        "ADAPTIVE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "MOE_FUSE",
+        "TP_EXPERTS",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "package": "screen2",
+      "accounting": {
+        "prefill_bytes": 29556789312,
+        "decode_bytes": 1722455576,
+        "prefill_projections": 1848,
+        "decode_projections": 10947
+      },
+      "rows": [
+        [574929, 704873, 95, 63, 29, 61],
+        [56741, 635980, 95, 63, 29, 61],
+        [586163, 916048, 153, 57, 35, 73],
+        [56786, 635729, 95, 63, 29, 61],
+        [548822, 944283, 163, 52, 29, 72],
+        [56576, 657140, 95, 63, 29, 61],
+        [2272730, 687337, 128, 66, 24, 53],
+        [2311448, 677312, 128, 66, 24, 53]
+      ],
+      "log": "17405fbb500b47b3b1d8aee327c1e84eed9bd96538df1aef020594cd626aecde",
+      "widths": {
+        "1": 39,
+        "4": 161,
+        "8": 67
+      }
+    },
+    "df-release-repeat": {
+      "sha256": "a5056c907112b2f10b335560ee5b406a050d8aadc170d688991a3ae6e8a82966",
+      "emitted": 768,
+      "differences": [],
+      "peer_including_warmup": {
+        "projections": 12795,
+        "bytes": 31279244888
+      },
+      "widths_including_warmup": {
+        "1": {
+          "calls": 39,
+          "tokens": 39,
+          "us": 534550
+        },
+        "4": {
+          "calls": 161,
+          "tokens": 471,
+          "us": 3425929
+        },
+        "8": {
+          "calls": 67,
+          "tokens": 250,
+          "us": 1904055
+        }
+      },
+      "tp": 2,
+      "mode": "df",
+      "flags": [
+        "ADAPTIVE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "MOE_FUSE",
+        "TP_EXPERTS",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "package": "screen2",
+      "accounting": {
+        "prefill_bytes": 29556789312,
+        "decode_bytes": 1722455576,
+        "prefill_projections": 1848,
+        "decode_projections": 10947
+      },
+      "rows": [
+        [588556, 727797, 95, 63, 29, 61],
+        [56892, 636051, 95, 63, 29, 61],
+        [547905, 943273, 153, 57, 35, 73],
+        [56885, 635755, 95, 63, 29, 61],
+        [562394, 943669, 163, 52, 29, 72],
+        [56734, 647838, 95, 63, 29, 61],
+        [2275207, 710329, 128, 66, 24, 53],
+        [2299331, 676509, 128, 66, 24, 53]
+      ],
+      "log": "10604285dcaab80bda910694e31580dbad676a1312f284a6aac1f1b2adabd019",
+      "widths": {
+        "1": 39,
+        "4": 161,
+        "8": 67
+      }
+    }
+  },
+  "input_tokens": [128, 128, 2112, 128, 2112, 128, 8192, 8192],
+  "columns": [
+    "prefill_us",
+    "decode_us",
+    "proposed",
+    "accepted",
+    "rounds",
+    "replays"
+  ],
+  "binaries": {
+    "start": {
+      "head": "7cae5c6",
+      "lib": "5ae2dcd2579227ef6c25c20be8a6d9da37ea9774f7ace42c7113ade3e9017279"
+    },
+    "all": {
+      "head": "dffd1ed",
+      "lib": "12c375b331aab200a9fa08b3380681c749a8ff0026c9a1387ec2a2ba2682c860"
+    },
+    "fuse": {
+      "head": "0fac90e",
+      "lib": "7b19becea7ff3cc8bd9b783f15a8ee6c762edf68ed44f48f0f8b2059d1efe293"
+    },
+    "screen2": {
+      "head": "9089c54",
+      "lib": "4e0f752c7ed69c8a8f8f56c03eb0a69a8be303085078f3134b8b95056db291c3"
+    }
+  }
+}

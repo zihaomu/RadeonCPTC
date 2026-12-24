@@ -1,6 +1,6 @@
 # Direct 验证宽度与状态提交
 
-2026-12-24 · [上阶段性能对照](engine-comparison.md) · [原生执行器跟踪](direct-optimization.md)
+2026-12-24 · [单卡与双卡实测](../../benchmarks/results/20261224-windows/README.md) · [上阶段性能对照](engine-comparison.md) · [原生执行器跟踪](direct-optimization.md)
 
 这轮改动限于 C++ Direct 和 HIP 执行路径。Rust/Tokio 继续负责请求、排队、取消和 HTTP，沿用原 C ABI。沿用 Qwen4-35B-A3B 的 MAD Gate/Up、CPTC4 Down 混合权重和 i4r KV，无需重转模型。TP2 的常用执行缓存仍在加载时将专家码字通过查找表展开为 INT8。以下开关默认关闭，按进程设置为 1，逐项测试。Rust 服务加载同一动态库时也会读取这些变量。
 
@@ -36,6 +36,8 @@
 δx · ‖w‖₂ + δw · (‖x‖₂ + δx)
 ```
 
+多行验证共用同一批 INT8 权重。先在每 1,024 个词表项内求最大下界，再归约各块结果，得到每行的筛选阈值。每个分片都要独立通过此步骤。
+
 内核为 FP32 归约、尺度还原及极小值增加裕量，非有限界退回重算。只剔除 BF16 上界严格低于本分片最大下界的项，其余用原有累加顺序计算。筛选只服务贪心 argmax，不输出完整 logits。测试检查幸存分数、并列、跨卡合并和最终序列。实测一致性只覆盖已跑的样本。
 
 ### 调度和测量
@@ -68,3 +70,12 @@ python3 benchmarks/direct_windows.py "$RUN/oracle.jsonl" \
 ```
 
 [统计工具](../../benchmarks/direct_windows.py)以首个请求为预热，比较时保留它的 ID 和停止原因，测速时剔除它。每条请求首枚计入 Prefill。图模式下按重放计数识别普通尾步和接受 EOS 的情况，检查每个宽度的调用总数与实际提案数。传输和宽度日志是整个进程的计数，包含预热。
+
+想单独复测固定宽度下的跨卡变更，可在上方 `wide` 和 `combined` 之间插入以下命令。将 `joins` 和 `owner` 也加到统计工具的输入列表。两组均保留 BF16 词表、7 枚草稿和同一条普通尾步路径。
+
+```bash
+RCPTC_GDN_REPLAY=1 RCPTC_HC_JOIN=1 RCPTC_WIDE_VERIFY=1 \
+    run_case joins --tp 2 --dflash2 "$RUN/draft.bin"
+RCPTC_GDN_REPLAY=1 RCPTC_HC_JOIN=1 RCPTC_WIDE_VERIFY=1 RCPTC_TP_EXPERTS=1 \
+    run_case owner --tp 2 --dflash2 "$RUN/draft.bin"
+```
