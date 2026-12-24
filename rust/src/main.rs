@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: Apache-2.0
+mod native;
+mod scheduler;
+use clap::Parser;
+use native::{Config, Native, Result};
+use serde_json::json;
+use std::io::{self, BufRead};
+use tokio::sync::mpsc;
+
+#[derive(Parser)]
+struct Args {
+    #[arg(long)]
+    model: String,
+    #[arg(long, default_value = "librcptc_direct.so")]
+    library: String,
+    #[arg(long, default_value_t = 8192)]
+    context: u32,
+    #[arg(long, default_value_t = 512)]
+    chunk: u32,
+    #[arg(long, default_value_t = 1)]
+    slots: u32,
+    #[arg(long, default_value_t = 1)]
+    tp: u32,
+    #[arg(long, default_value_t = 0)]
+    mtp: u32,
+    #[arg(long)]
+    graph: bool,
+    #[arg(long)]
+    bf16_index: bool,
+    #[arg(long)]
+    packed_prefill: bool,
+    #[arg(long, default_value_t = 32)]
+    max_new: u32,
+    #[arg(long, default_value_t = 32)]
+    queue: usize,
+}
+fn ids(client: scheduler::Client, cfg: Config, limit: u32) -> Result<()> {
+    for line in io::stdin().lock().lines() {
+        let ids = line
+            .map_err(|e| e.to_string())?
+            .split_whitespace()
+            .map(str::parse::<u32>)
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        let n = ids.len();
+        let mut rx = scheduler::submit(&client, cfg, ids, limit)?;
+        let mut tokens = vec![];
+        loop {
+            let o = rx
+                .blocking_recv()
+                .ok_or("engine terminated before completion")?;
+            tokens.extend_from_slice(&o.ids[..o.count as usize]);
+            if o.done == 1 {
+                println!(
+                    "{}",
+                    json!({"input_tokens":n,"ids":tokens,"stop":if o.eos==1{"eos"}else{"length"},
+                   "prefill_us":o.first_us,"decode_us":o.last_us-o.first_us,"capture_us":o.capture_us,
+                   "slot":o.handle&15,"replays":o.replays,"rounds":o.rounds,"proposed":o.proposed,"accepted":o.accepted})
+                );
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+fn main() -> Result<()> {
+    let a = Args::parse();
+    if !(1..=4096).contains(&a.queue) {
+        return Err("invalid queue length".into());
+    }
+    let cfg = Config {
+        abi: 1,
+        size: std::mem::size_of::<Config>() as u32,
+        context: a.context,
+        chunk: a.chunk,
+        slots: a.slots,
+        tp: a.tp,
+        mtp: a.mtp,
+        graph: a.graph as u32,
+        bf16_index: a.bf16_index as u32,
+        packed: a.packed_prefill as u32,
+    };
+    let (tx, rx) = mpsc::channel(a.queue);
+    let (ready, started) = std::sync::mpsc::sync_channel(1);
+    let worker = std::thread::spawn(move || {
+        let engine = Native::new(&a.library, &a.model, &cfg)?;
+        ready.send(()).map_err(|_| "startup interrupted")?;
+        scheduler::serve(engine, cfg, rx)
+    });
+    let frontend = if started.recv().is_ok() {
+        ids(tx, cfg, a.max_new)
+    } else {
+        Err("worker failed to start".into())
+    };
+    worker.join().map_err(|_| "worker panicked")??;
+    frontend
+}

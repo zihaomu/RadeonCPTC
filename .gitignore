@@ -16,3 +16,4 @@ __pycache__/
 .env*
 *.f32
 *.bf16
+/rust/target/
