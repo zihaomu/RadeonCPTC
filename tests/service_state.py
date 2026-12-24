@@ -13,6 +13,7 @@ def main():
     p.add_argument('ids', type=Path, help='one line of prompt IDs with a non-EOS first prediction')
     p.add_argument('--library')
     p.add_argument('--tmp', type=Path, help='parent directory on the test SSD')
+    p.add_argument('--chunk', type=int, default=512)
     p.add_argument('--tokens', type=int, default=8)
     p.add_argument('--tp', type=int, choices=[1, 2], default=1)
     args = p.parse_args()
@@ -20,7 +21,7 @@ def main():
     n = args.tokens
     assert 256 <= len(ids) <= 250000 and 1 <= n <= 128
     cmd = [args.service, '--model', args.model, '--context', str(len(ids)+2048),
-           '--slots', '4', '--tp', str(args.tp), '--bf16-index']
+           '--slots', '4', '--chunk', str(args.chunk), '--tp', str(args.tp), '--bf16-index']
     if args.tp == 1:
         cmd.append('--graph')
     if args.library:
@@ -50,8 +51,11 @@ def main():
         resume, group, child, rollback, reuse, ref, *individual = run(items, 2048)
         assert resume['read_bytes'] == saved['written_bytes']
         assert group['read_bytes'] == 0
-        for r in (resume,group,child,rollback,reuse):
-            assert r['restored_tokens'] == len(ids)
+        assert resume['restored_tokens'] == len(ids)
+        aligned = len(ids) % args.chunk == 0
+        for r in (group, child, rollback, reuse):
+            assert r['restored_tokens'] == (len(ids) if aligned else 0)
+        assert group['replayed_prefix_tokens'] == (0 if aligned else len(ids))
         assert (saved['outputs'][0]['ids'] + resume['outputs'][0]['ids']
                 == ref['outputs'][0]['ids'])
         assert resume['outputs'][0]['stop'] == ref['outputs'][0]['stop']

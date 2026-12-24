@@ -24,6 +24,10 @@ struct Header {
     // The last ID is pending. Everything before it has been consumed.
     ids: Vec<u32>,
     eos: bool,
+    // Only a prompt ending at a full prefill block can become a prefix
+    // of another prompt without changing the forward reduction shapes.
+    #[serde(default)]
+    prefill_boundary: bool,
 }
 pub struct Snapshot {
     header: Header,
@@ -165,7 +169,7 @@ impl Store {
             }
             let (_, _, h) = self.read_header(&p)?;
             let pos = h.ids.len() - 1;
-            if pos > n && pos < ids.len() && ids.starts_with(&h.ids[..pos]) {
+            if h.prefill_boundary && pos > n && pos < ids.len() && ids.starts_with(&h.ids[..pos]) {
                 n = pos;
                 best = p.file_stem().and_then(|s| s.to_str()).map(str::to_string);
             }
@@ -296,7 +300,7 @@ impl Sessions {
         } else {
             cmd.from
         };
-        let (prefix, read) = if let Some(name) = from {
+        let (mut prefix, mut read) = if let Some(name) = from {
             let (s, n) = self.io(move |store| store.load(&name)).await?;
             (Some(s), n)
         } else {
@@ -305,6 +309,8 @@ impl Sessions {
         let pos = prefix.as_ref().map_or(0, |s| s.pos());
         let loaded = start.elapsed().as_micros();
         let is_group = cmd.branches.is_some();
+        let extending = is_group || cmd.fork.is_some();
+        let resuming = !extending && !cmd.reuse && prefix.is_some();
         let inputs = if let Some(suffixes) = cmd.branches.or_else(|| cmd.fork.map(|v| vec![v])) {
             let parent = prefix.as_ref().ok_or("branches need a parent")?;
             if suffixes.is_empty()
@@ -332,6 +338,21 @@ impl Sessions {
         } else {
             vec![cmd.ids]
         };
+        // Resuming has identical decode history even on a partial page. A
+        // fork changes the suffix, so a partial final block must be replayed
+        // with the same shape as in a fresh run. Never claim those IDs as hits.
+        if extending && prefix.as_ref().is_some_and(|s| !s.header.prefill_boundary) {
+            let history = inputs[0][..pos as usize].to_vec();
+            let candidate = self.io(move |store| store.longest(&history)).await?;
+            prefix = if let Some(name) = candidate {
+                let (s, n) = self.io(move |store| store.load(&name)).await?;
+                read += n;
+                Some(s)
+            } else {
+                None
+            };
+        }
+        let restored = prefix.as_ref().map_or(0, |s| s.pos());
         let mut receivers = vec![];
         for ids in inputs {
             let (tx, rx) = oneshot::channel();
@@ -372,6 +393,8 @@ impl Sessions {
                     return Err("cursor mismatch".into());
                 }
                 let bytes = rx.await.map_err(|_| "state export failed")?;
+                let prefill_boundary =
+                    !resuming && tokens.len() == 1 && last.position.is_multiple_of(cfg.chunk);
                 written = self
                     .io(move |s| {
                         s.publish(
@@ -380,6 +403,7 @@ impl Sessions {
                                 key: s.key.clone(),
                                 ids: history,
                                 eos: last.eos != 0,
+                                prefill_boundary,
                             },
                             bytes,
                         )
@@ -389,7 +413,7 @@ impl Sessions {
             answers[index] = json!({"ids":tokens,"consumed":last.position,"stop":if last.eos==1{"eos"}else{"length"}});
         }
         Ok(
-            json!({"outputs":answers,"restored_tokens":pos,"read_bytes":read,"written_bytes":written,
+            json!({"outputs":answers,"restored_tokens":restored,"replayed_prefix_tokens":pos-restored,"read_bytes":read,"written_bytes":written,
             "lookup_us":loaded,"elapsed_us":start.elapsed().as_micros()}),
         )
     }
@@ -423,6 +447,7 @@ mod tests {
             key: "model".into(),
             ids: vec![42, 43],
             eos: false,
+            prefill_boundary: true,
         };
         assert!(disk.path("../child").is_err());
         let len = disk
