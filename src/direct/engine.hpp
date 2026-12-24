@@ -67,11 +67,11 @@ struct Runner {
         graph(replay),bf_index(bf16),
         scratch(size_t(block)*((1<<20)+cap)+(4<<20)),
         cache(10*size_t(page_count)*sizeof(KVPage)+size_t(requests)*(68<<20)+(8<<20)),
-        op(queue.s,scratch),slots(requests,cap),pinned(size_t(block)*4100+sizeof(Step)),graphs(requests) {
-        step=cache.take<Step>(1);
+        op(queue.s,scratch),slots(requests,cap),pinned(size_t(block)*4100+4*sizeof(Step)),graphs(requests) {
+        step=cache.take<Step>(4);
         table=cache.take<int>(page_count*requests);
         input=cache.take<int>(block);
-        next=cache.take<int>(depth+1);
+        next=cache.take<int>(4);
         features=cache.take<B>(block*2048);
         gdn=cache.take<float>(requests*30*scan_size);
         conv=cache.take<float>(requests*30*3*8192);
@@ -84,13 +84,14 @@ struct Runner {
 
     // The large PLE n-gram table stays in the checkpoint mapping. Prepare only
     // the 16 selected records per token, before submitting the GPU work.
-    void stage(const Prompt& req,int rows) {
+    void stage(const Prompt& first,int rows,Prompt* const* batch=nullptr) {
         auto meta=static_cast<Step*>(pinned.host);
-        auto tokens=reinterpret_cast<int*>(meta+1);
+        auto tokens=reinterpret_cast<int*>(meta+4);
         auto z=reinterpret_cast<B*>(tokens+chunk);
-        *meta={req.id,req.pos};
         for(int r=0;r<rows;r++) {
-            int pos=req.pos+r;
+            const auto& req=batch?*batch[r]:first;
+            if(batch || !r) meta[r]={req.id,req.pos};
+            int pos=req.pos+(batch?0:r);
             tokens[r]=req.tokens[pos];
             uint64_t mixed=0;
             bool mask=false;
@@ -112,15 +113,15 @@ struct Runner {
         auto send=[&](void* dst,const void* src,size_t bytes) {
             check(hipMemcpyAsync(dst,src,bytes,hipMemcpyHostToDevice,queue.s));
         };
-        send(step,meta,sizeof(Step));
+        send(step,meta,sizeof(Step)*(batch?rows:1));
         send(input,tokens,rows*sizeof(int));
         send(features,z,rows*2048*sizeof(B));
     }
-    void forward(int id,int rows,int bound,bool sample,bool seed=false,bool verify=false) {
+    void forward(int id,int rows,int bound,bool sample,bool seed=false,bool verify=false,Prompt* const* batch=nullptr) {
         Mark reset(scratch);
         auto s=queue.s;
         auto trial=verify?&predictor->versions:nullptr;
-        op.strict=verify;
+        op.strict=verify || batch;
         auto h=verify?predictor->verified:scratch.take<B>(rows*8192);
         auto x=scratch.take<B>(rows*2048);
         auto g=scratch.take<B>(rows*4);
@@ -130,21 +131,31 @@ struct Runner {
         int scan=0;
         for(int i=0;i<40;i++) {
             const auto& l=model.layers[i];
-            if(i==1) ple(op,l,step,ple_history,features,h,rows,trial);
+            // Independent decode rows share dense projections and the expert
+            // dispatch, but never each other's recurrent history or KV cursor.
+            const int sequences=batch?rows:1, length=batch?1:rows;
+            if(i==1) for(int j=0;j<sequences;j++)
+                ple(op,l,step+j,ple_history,features+j*2048,h+j*8192,length,trial);
             hc(op,l,"attn_",h,x,g,rows);
-            if(i%4==3) attention(op,l,kv[i/4],x,y,rows,bound,bf_index);
-            else {
-                recurrent(op,l,step,conv+scan*graphs.size()*3*8192,
-                          gdn+(id*30+scan)*scan_size,x,y,rows,trial,scan);
-                ++scan;
+            for(int j=0;j<sequences;j++) {
+                if(i%4==3) {
+                    KV view=kv[i/4];
+                    view.step=step+j;
+                    attention(op,l,view,x+j*2048,y+j*2048,length,bound,bf_index);
+                } else {
+                    int slot=batch?batch[j]->id:id;
+                    recurrent(op,l,step+j,conv+scan*graphs.size()*3*8192,
+                              gdn+(slot*30+scan)*scan_size,x+j*2048,y+j*2048,length,trial,scan);
+                }
             }
+            if(i%4!=3) ++scan;
             inject<<<rows*32,256,0,s>>>(h,g,y);
             hc(op,l,"ffn_",h,x,g,rows);
             moe(op,l,x,out,rows,peer);
             inject<<<rows*32,256,0,s>>>(h,g,out);
         }
         if(seed) predictor->seed(op,h,input,rows,bound==rows);
-        if(sample) sample_rows(op,model.final,model.lm,verify?h:h+(rows-1)*8192,next,verify?rows:1,peer);
+        if(sample) sample_rows(op,model.final,model.lm,op.strict?h:h+(rows-1)*8192,next,op.strict?rows:1,peer);
         op.strict=false;
         check(hipGetLastError());
     }
@@ -223,6 +234,21 @@ struct Runner {
             req.done=true;
         }
     }
+    void decode_batch(Prompt* const* prompts,int n) {
+        stage(*prompts[0],n,prompts);
+        forward(0,n,context,true,false,false,prompts);
+        int ids[4];
+        check(hipMemcpyAsync(ids,next,sizeof(int)*n,hipMemcpyDeviceToHost,queue.s));
+        queue.wait();
+        for(int i=0;i<n;i++) require(ids[i]>=0 && ids[i]<vocab_size,"non-finite batch logits");
+        for(int i=0;i<n;i++) {
+            auto& p=*prompts[i];
+            p.tokens.push_back(ids[i]);
+            ++p.pos;
+            p.last=Clock::now();
+        }
+    }
+
     void advance(Prompt& req,int limit,int budget) {
         bool decode=req.pos>=req.input;
         int rows=decode?1:std::min(budget,req.input-req.pos);

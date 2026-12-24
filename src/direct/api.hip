@@ -43,6 +43,7 @@ struct rcptc_engine {
             }
         }
     }
+    uint32_t batch() const { return std::min({cfg.slots,cfg.chunk,4u}); }
     Request* get(uint64_t handle) {
         auto& v=live[handle&15];
         return v && v->handle==handle? &*v:nullptr;
@@ -90,7 +91,7 @@ extern "C" int rc_direct_capacity(rcptc_engine* e,rc_capacity* out) {
         auto p=e->peer.get();
         *out={e->weights.used,p?p->worker->weights.used:0,e->temporary.ptr?536870912u:0u,
               p?uint64_t(p->calls):0,p?uint64_t(p->bytes):0,
-              uint32_t(e->run->slots.available()),e->cfg.slots,page_size,1};
+              uint32_t(e->run->slots.available()),e->cfg.slots,page_size,e->batch()};
         for(auto& v:e->live) if(v) --out->free_slots;
         return RC_OK;
     });
@@ -113,30 +114,47 @@ extern "C" int rc_direct_admit(rcptc_engine* e,const uint32_t* ids,uint32_t n,ui
 
 extern "C" int rc_direct_step(rcptc_engine* e,const rc_work* items,uint32_t n,rc_result* out,uint32_t cap) {
     return guarded(e,[&]() -> int {
-        if(!items || !out || !n || n>1 || cap<n) return fail("invalid batch size or result capacity");
-        auto& w=items[0];
-        auto q=e->get(w.handle);
-        if(!q || q->prompt.done || uint32_t(q->prompt.pos)!=w.position || !w.rows || w.rows>e->cfg.chunk)
-            return fail("stale handle, finished request or invalid step");
-        auto& p=q->prompt;
-        size_t before=p.tokens.size();
-        e->run->advance(p,q->limit,int(w.rows));
-        *out={};
-        out->handle=w.handle;
-        out->position=p.pos;
-        out->count=p.tokens.size()-before;
-        std::copy(p.tokens.begin()+before,p.tokens.end(),out->ids);
-        out->done=p.done;
-        out->eos=p.done && p.eos();
-        if(p.tokens.size()>size_t(p.input)) {
-            out->first_us=elapsed(p.begin,p.first);
-            out->last_us=elapsed(p.begin,p.last);
+        if(!items || !out || !n || n>e->batch() || cap<n)
+            return fail("invalid batch size or result capacity");
+        Prompt* prompts[4];
+        size_t sizes[4];
+        unsigned seen=0;
+        for(unsigned i=0;i<n;i++) {
+            const auto& w=items[i];
+            auto q=e->get(w.handle);
+            if(!q || q->prompt.done || uint32_t(q->prompt.pos)!=w.position || !w.rows || w.rows>e->cfg.chunk)
+                return fail("stale handle, finished request or invalid step");
+            auto& p=q->prompt;
+            if(seen&(1u<<p.id)) return fail("duplicate slot");
+            if(n>1 && (p.pos<p.input || w.rows!=1)) return fail("only decode rows can be fused");
+            seen|=1u<<p.id;
+            sizes[i]=p.tokens.size();
+            prompts[i]=&p;
         }
-        out->capture_us=p.capture_us;
-        out->replays=p.replays;
-        out->rounds=p.rounds;
-        out->proposed=p.proposed;
-        out->accepted=p.accepted;
+        if(n==1) e->run->advance(*prompts[0],e->get(items[0].handle)->limit,items[0].rows);
+        else e->run->decode_batch(prompts,n);
+        for(unsigned i=0;i<n;i++) {
+            auto& p=*prompts[i];
+            const auto& w=items[i];
+            size_t before=sizes[i];
+            if(n>1) p.done=p.eos() || int(p.tokens.size())-p.input>=e->get(w.handle)->limit;
+            out[i]={};
+            out[i].handle=w.handle;
+            out[i].position=p.pos;
+            out[i].count=p.tokens.size()-before;
+            std::copy(p.tokens.begin()+before,p.tokens.end(),out[i].ids);
+            out[i].done=p.done;
+            out[i].eos=p.done && p.eos();
+            if(p.tokens.size()>size_t(p.input)) {
+                out[i].first_us=elapsed(p.begin,p.first);
+                out[i].last_us=elapsed(p.begin,p.last);
+            }
+            out[i].capture_us=p.capture_us;
+            out[i].replays=p.replays;
+            out[i].rounds=p.rounds;
+            out[i].proposed=p.proposed;
+            out[i].accepted=p.accepted;
+        }
         return RC_OK;
     });
 }

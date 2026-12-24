@@ -33,6 +33,20 @@ int main(int argc, char** argv) {
     EXPECT(rc_direct_admit(e,ids,256,1,&other)==RC_OK && other!=h);
     EXPECT(rc_direct_retire(e,h)==RC_INVALID);
     EXPECT(rc_direct_retire(e,other)==RC_OK);
+    EXPECT(rc_direct_admit(e,ids,1,2,&h)==RC_OK);
+    EXPECT(rc_direct_admit(e,ids,1,2,&other)==RC_OK);
+    rc_work pair[2]={{h,0,1},{other,0,1}};
+    rc_result results[2];
+    EXPECT(rc_direct_step(e,pair,2,results,2)==RC_INVALID);
+    EXPECT(rc_direct_step(e,&pair[0],1,&r,1)==RC_OK && !r.done);
+    EXPECT(rc_direct_step(e,&pair[1],1,&r,1)==RC_OK && !r.done);
+    pair[0].position=pair[1].position=1;
+    pair[1].handle=h;
+    EXPECT(rc_direct_step(e,pair,2,results,2)==RC_INVALID);
+    pair[1].handle=other;
+    EXPECT(rc_direct_step(e,pair,2,results,2)==RC_OK);
+    EXPECT(results[0].done && results[1].done && results[0].ids[0]==results[1].ids[0]);
+    EXPECT(rc_direct_retire(e,h)==RC_OK && rc_direct_retire(e,other)==RC_OK);
     EXPECT(rc_direct_drain(e)==RC_OK);
     EXPECT(rc_direct_capacity(e,&after)==RC_OK && before.free_pages==after.free_pages &&
            before.free_slots==after.free_slots);
