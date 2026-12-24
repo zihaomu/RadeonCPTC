@@ -1,6 +1,6 @@
 # RadeonCPTC Direct · Qwen4 的 C++ / HIP 执行器
 
-[TP1、TP2 和 MTP 实测](../../benchmarks/results/20261224-direct-parallel/README.md) · [首版与 ATen 的差异](../../benchmarks/results/20261224-direct/README.md) · [进度表](progress.md) · [历史 ATen 对照](run.md)
+[架构图](#数据流和资源归属) · [TP1、TP2 和 MTP 实测](../../benchmarks/results/20261224-direct-parallel/README.md) · [首版与 ATen 的差异](../../benchmarks/results/20261224-direct/README.md) · [进度表](progress.md) · [历史 ATen 对照](run.md)
 
 `rcptc-direct` 从 RAD 文件读取 Qwen4-35B-A3B，完成整段 Prefill、增量 Decode 和贪心采样。编译和运行 ID 接口都只需 C++、HIP、rocBLAS 和本仓库内核。默认单卡，单流。旧 ATen 实验程序是单独的目标，Direct 没有回退到它的代码。现有集成版服务保持不变。
 
@@ -79,6 +79,14 @@ PYTHONPATH=python python3 -m rcptc_native.direct \
 128K 输入配 192 个输出时可用 `--context 133120 --chunk 512 --max-new 192`。输入恰好填满窗口时仅能返回最后一次 Prefill 已算出的首个 token。
 
 ## 数据流和资源归属
+
+![RadeonCPTC Direct 双卡架构图，展示主机调度、两张 R9700 的计算分工和 MTP 状态提交](direct-architecture.png)
+
+[查看高清 PNG](direct-architecture.png) · [可编辑 SVG](direct-architecture.svg)
+
+图中展示的是双卡执行路径。主机负责调度与提交，GPU 0 持有主干状态。两张卡分别计算路由专家和词表投影的一半输出通道，再由 GPU 0 拼接结果。实现见 [Runner](../../src/direct/engine.hpp)、[专家分片](../../src/direct/moe.hpp) 和 [MTP 预测与状态提交](../../src/direct/predictor.hpp)。
+
+图下方以三个草稿 A、B、C 为例。主干接受 A，在第二个位置预测 X，因此本轮输出 A、X，丢弃 B、C。此时状态包含已处理的 A，X 将作为下一轮输入。若草稿全部命中且未遇到 EOS，主干会多给出一个 token。
 
 设计参考 [FreeToken a869142](https://github.com/zihaomu/FreeToken/tree/a869142c42fe2c2aa44831b431b0beff92e91129/python/freetoken) 中的请求表、线性状态池、分块调度和图输入缓冲区。这里独立实现对应的 C++ 数据结构，执行时无需 FreeToken、Radiance 服务或 Python 模型对象。
 

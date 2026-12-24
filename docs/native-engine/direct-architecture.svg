@@ -1,0 +1,199 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1560" height="1260" viewBox="0 0 1560 1260" lang="zh-CN" role="img" aria-labelledby="title desc">
+<title id="title">RadeonCPTC Direct 原生推理架构</title>
+<desc id="desc">Qwen4-35B-A3B 使用两张 R9700 运行。C++ 主机管理请求、页表和 PLE 特征。GPU 0 执行 40 层主干并持有状态。GPU 1 与 GPU 0 分担路由专家和词表投影。下方用三个草稿演示 MTP 验证和回滚。依据 d9bd611。</desc>
+<defs>
+<style>text {font-family:Inter,"Noto Sans CJK SC","Source Han Sans SC","PingFang SC","Microsoft YaHei","WenQuanYi Zen Hei",sans-serif} </style>
+<marker id="arr-182f47" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5 0 10 2.1 5Z" fill="#182f47"/></marker>
+<marker id="arr-2053ad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5 0 10 2.1 5Z" fill="#2053ad"/></marker>
+<marker id="arr-006e68" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5 0 10 2.1 5Z" fill="#006e68"/></marker>
+<marker id="arr-a94c13" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5 0 10 2.1 5Z" fill="#a94c13"/></marker>
+<marker id="arr-435b71" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5 0 10 2.1 5Z" fill="#435b71"/></marker>
+</defs>
+<rect x="0" y="0" width="1560" height="1260" rx="0" fill="#f6f9fc" stroke="none" stroke-width="1.5" />
+<g id="header"><title>RadeonCPTC Direct · d9bd611</title>
+<rect x="0" y="0" width="1560" height="118" rx="0" fill="#12253c" stroke="none" stroke-width="1.5" />
+<path fill="#f55745" d="M42 82l21-46h13L55 82z M63 82l21-46h13L76 82z M84 82l13-28 7 14-7 14z"/>
+<text x="126" y="75" font-size="44" font-weight="700" text-anchor="start" fill="#ffffff" >RadeonCPTC Direct</text>
+<path d="M577 39v40" stroke="#57728e" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<text x="607" y="73" font-size="34" font-weight="600" text-anchor="start" fill="#e2edfa" >原生推理架构</text>
+<text x="1518" y="53" font-size="26" font-weight="600" text-anchor="end" fill="#ffffff" >Qwen4-35B-A3B    /    双 R9700    /    TP2</text>
+<text x="1518" y="88" font-size="19" font-weight="500" text-anchor="end" fill="#afc8df" >C++  ·  HIP  ·  rocBLAS       /       d9bd611</text>
+</g>
+<g id="host"><title>主机请求调度、分块和特征准备</title>
+<rect x="40" y="148" width="368" height="734" rx="17" fill="#ffffff" stroke="#c8d5e0" stroke-width="1.5" />
+<path d="M40 211v-46q0-17 17-17h334q17 0 17 17v46Z" fill="#354f69"/>
+<g transform="translate(62 164)">
+<rect x="1" y="2" width="32" height="12" rx="2" fill="none" stroke="#ffffff" stroke-width="2.3" />
+<path d="M6 8h3 M14 8h2" stroke="#ffffff" stroke-width="2.3" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="1" y="18" width="32" height="12" rx="2" fill="none" stroke="#ffffff" stroke-width="2.3" />
+<path d="M6 24h3 M14 24h2" stroke="#ffffff" stroke-width="2.3" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<text x="109" y="189" font-size="27" font-weight="700" text-anchor="start" fill="#ffffff" >主机</text>
+<text x="387" y="187" font-size="19" font-weight="500" text-anchor="end" fill="#ffffff" >C++ 请求调度</text>
+<rect x="78" y="234" width="308" height="80" rx="10" fill="#f5f8fb" stroke="#c8d5e0" stroke-width="1.5" />
+<text x="232" y="268" font-size="24" font-weight="700" text-anchor="middle" fill="#182f47" >输入 Token ID</text>
+<text x="232" y="298" font-size="19" font-weight="400" text-anchor="middle" fill="#435b71" >可选文本分词器</text>
+<path d="M232 315V343" stroke="#182f47" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-182f47)" />
+<rect x="78" y="345" width="308" height="84" rx="10" fill="#f5f8fb" stroke="#c8d5e0" stroke-width="1.5" />
+<text x="232" y="379" font-size="23" font-weight="700" text-anchor="middle" fill="#182f47" >分配槽位与 KV 页</text>
+<text x="232" y="411" font-size="19" font-weight="400" text-anchor="middle" fill="#435b71" >按最大生成长度预留空间</text>
+<path d="M232 430V458" stroke="#182f47" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-182f47)" />
+<rect x="78" y="460" width="308" height="99" rx="10" fill="#ffffff" stroke="#829cb5" stroke-width="2" />
+<text x="232" y="499" font-size="24" font-weight="700" text-anchor="middle" fill="#182f47" >推进一轮请求</text>
+<text x="232" y="535" font-size="19" font-weight="500" text-anchor="middle" fill="#435b71" >分块 Prefill 或增量 Decode</text>
+<rect x="78" y="607" width="308" height="119" rx="10" fill="#f5f8fb" stroke="#c8d5e0" stroke-width="1.5" />
+<text x="232" y="641" font-size="22" font-weight="700" text-anchor="middle" fill="#182f47" >主机映射的 PLE 大表</text>
+<text x="232" y="678" font-size="19" font-weight="400" text-anchor="middle" fill="#435b71" >每个 token 选取 16 行</text>
+<text x="232" y="706" font-size="19" font-weight="400" text-anchor="middle" fill="#435b71" >上传 2,048 个 BF16 特征</text>
+<path d="M232 606V561" stroke="#435b71" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-435b71)" />
+<rect x="78" y="779" width="308" height="80" rx="10" fill="#ffffff" stroke="#829cb5" stroke-width="2" />
+<text x="232" y="813" font-size="22" font-weight="700" text-anchor="middle" fill="#182f47" >回读并提交 Token ID</text>
+<text x="232" y="844" font-size="18" font-weight="400" text-anchor="middle" fill="#435b71" >结束时输出 JSONL 并释放槽位</text>
+<path d="M78 819H65Q55 819 55 809V520Q55 509 66 509H76" stroke="#435b71" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-435b71)" />
+<rect x="42" y="613" width="26" height="63" rx="3" fill="#ffffff" stroke="none" stroke-width="1.5" />
+<text x="55" y="636" font-size="17" font-weight="600" text-anchor="middle" fill="#435b71" >继</text>
+<text x="55" y="661" font-size="17" font-weight="600" text-anchor="middle" fill="#435b71" >续</text>
+</g>
+<g id="primary"><title>GPU 0 上的 Qwen4 主干与状态</title>
+<rect x="500" y="148" width="520" height="734" rx="17" fill="#ffffff" stroke="#c8d5e0" stroke-width="1.5" />
+<path d="M500 211v-46q0-17 17-17h486q17 0 17 17v46Z" fill="#2053ad"/>
+<g transform="translate(522 164)">
+<rect x="4" y="4" width="24" height="24" rx="4" fill="none" stroke="#ffffff" stroke-width="2.5" />
+<rect x="10" y="10" width="12" height="12" rx="2" fill="none" stroke="#ffffff" stroke-width="2" />
+<path d="M9 0v4 M9 28v4 M0 9h4 M28 9h4" stroke="#ffffff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M16 0v4 M16 28v4 M0 16h4 M28 16h4" stroke="#ffffff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M23 0v4 M23 28v4 M0 23h4 M28 23h4" stroke="#ffffff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<text x="569" y="189" font-size="27" font-weight="700" text-anchor="start" fill="#ffffff" >GPU 0</text>
+<text x="999" y="187" font-size="19" font-weight="500" text-anchor="end" fill="#ffffff" >主干计算与状态管理</text>
+<rect x="520" y="234" width="480" height="80" rx="10" fill="#eaf2ff" stroke="#b0c9ee" stroke-width="1.5" />
+<text x="760" y="268" font-size="24" font-weight="700" text-anchor="middle" fill="#2053ad" >Token 嵌入与 PLE 特征</text>
+<text x="760" y="299" font-size="19" font-weight="400" text-anchor="middle" fill="#435b71" >PLE 在主干第 2 层注入</text>
+<path d="M760 315V340" stroke="#2053ad" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-2053ad)" />
+<rect x="516" y="342" width="488" height="311" rx="12" fill="#f7faff" stroke="#b0c9ee" stroke-width="1.8" stroke-dasharray="7 5"/>
+<text x="535" y="375" font-size="23" font-weight="700" text-anchor="start" fill="#2053ad" >40 层主干</text>
+<text x="986" y="374" font-size="18" font-weight="500" text-anchor="end" fill="#435b71" >每 3 个 GDN 层后接 1 个 QSA 层</text>
+<rect x="532" y="391" width="219" height="85" rx="9" fill="#eaf2ff" stroke="#b0c9ee" stroke-width="1.5" />
+<text x="641.5" y="425" font-size="23" font-weight="700" text-anchor="middle" fill="#2053ad" >GDN × 30</text>
+<text x="641.5" y="457" font-size="18" font-weight="500" text-anchor="middle" fill="#182f47" >递归状态与卷积历史</text>
+<rect x="768" y="391" width="220" height="85" rx="9" fill="#eaf2ff" stroke="#b0c9ee" stroke-width="1.5" />
+<text x="878" y="425" font-size="23" font-weight="700" text-anchor="middle" fill="#2053ad" >QSA × 10</text>
+<text x="878" y="457" font-size="18" font-weight="500" text-anchor="middle" fill="#182f47" >i4r KV · 每页 256 词元</text>
+<path d="M642 476v18h236v-18" stroke="#2053ad" stroke-width="2.3" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M760 494V511" stroke="#2053ad" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-2053ad)" />
+<rect x="532" y="513" width="456" height="122" rx="9" fill="#ffffff" stroke="#b0c9ee" stroke-width="1.5" />
+<text x="760" y="548" font-size="23" font-weight="700" text-anchor="middle" fill="#2053ad" >每层 MoE · Top-8 路由</text>
+<text x="760" y="583" font-size="20" font-weight="500" text-anchor="middle" fill="#182f47" >计算 Gate/Up 和 Down 的前半输出</text>
+<text x="760" y="614" font-size="18" font-weight="400" text-anchor="middle" fill="#435b71" >拼接分片，合并共享专家和保护专家</text>
+<path d="M760 653V679" stroke="#2053ad" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-2053ad)" />
+<rect x="520" y="681" width="480" height="79" rx="10" fill="#eaf2ff" stroke="#b0c9ee" stroke-width="1.5" />
+<text x="760" y="715" font-size="23" font-weight="700" text-anchor="middle" fill="#2053ad" >词表投影 · 前半</text>
+<text x="760" y="746" font-size="19" font-weight="500" text-anchor="middle" fill="#435b71" >124,160 个 logits</text>
+<path d="M760 761V786" stroke="#2053ad" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-2053ad)" />
+<rect x="520" y="788" width="480" height="71" rx="10" fill="#2053ad" stroke="none" stroke-width="1.5" />
+<text x="760" y="833" font-size="23" font-weight="700" text-anchor="middle" fill="#ffffff" >拼接 logits → Argmax 选出下一词元</text>
+</g>
+<g id="host-device"><title>主机提交输入并回读输出</title>
+<path d="M386 508H441Q454 508 454 495V287Q454 274 467 274H517" stroke="#182f47" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-182f47)" />
+<rect x="414" y="351" width="80" height="81" rx="6" fill="#f6f9fc" stroke="none" stroke-width="1.5" />
+<text x="454" y="375" font-size="18" font-weight="600" text-anchor="middle" fill="#182f47" >ID</text>
+<text x="454" y="399" font-size="18" font-weight="600" text-anchor="middle" fill="#182f47" >位置</text>
+<text x="454" y="423" font-size="18" font-weight="600" text-anchor="middle" fill="#182f47" >特征</text>
+<path d="M520 822H388" stroke="#182f47" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-182f47)" />
+<text x="454" y="810" font-size="18" font-weight="600" text-anchor="middle" fill="#182f47" >结果 ID</text>
+</g>
+<g id="peer"><title>GPU 1 的专家权重分片与词表权重分片</title>
+<rect x="1180" y="148" width="340" height="734" rx="17" fill="#ffffff" stroke="#c8d5e0" stroke-width="1.5" />
+<path d="M1180 211v-46q0-17 17-17h306q17 0 17 17v46Z" fill="#006e68"/>
+<g transform="translate(1202 164)">
+<rect x="4" y="4" width="24" height="24" rx="4" fill="none" stroke="#ffffff" stroke-width="2.5" />
+<rect x="10" y="10" width="12" height="12" rx="2" fill="none" stroke="#ffffff" stroke-width="2" />
+<path d="M9 0v4 M9 28v4 M0 9h4 M28 9h4" stroke="#ffffff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M16 0v4 M16 28v4 M0 16h4 M28 16h4" stroke="#ffffff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M23 0v4 M23 28v4 M0 23h4 M28 23h4" stroke="#ffffff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<text x="1249" y="189" font-size="27" font-weight="700" text-anchor="start" fill="#ffffff" >GPU 1</text>
+<text x="1499" y="187" font-size="19" font-weight="500" text-anchor="end" fill="#ffffff" >并行投影</text>
+<text x="1350" y="263" font-size="23" font-weight="700" text-anchor="middle" fill="#006e68" >沿输出通道对半切分</text>
+<rect x="1205" y="289" width="142" height="43" rx="6" fill="#2053ad" stroke="none" stroke-width="1.5" />
+<rect x="1353" y="289" width="142" height="43" rx="6" fill="#006e68" stroke="none" stroke-width="1.5" />
+<text x="1276" y="317" font-size="19" font-weight="700" text-anchor="middle" fill="#ffffff" >GPU 0</text>
+<text x="1424" y="317" font-size="19" font-weight="700" text-anchor="middle" fill="#ffffff" >GPU 1</text>
+<text x="1350" y="368" font-size="19" font-weight="500" text-anchor="middle" fill="#182f47" >两卡均保留完整输入维度</text>
+<path d="M1206 390H1494" stroke="#c8d5e0" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<text x="1350" y="424" font-size="19" font-weight="600" text-anchor="middle" fill="#182f47" >MAD Gate/Up · CPTC4 Down</text>
+<text x="1350" y="456" font-size="19" font-weight="500" text-anchor="middle" fill="#435b71" >两卡常驻 INT8 专家分片</text>
+<rect x="1200" y="513" width="300" height="122" rx="10" fill="#e5f6f2" stroke="#99d5cb" stroke-width="1.5" />
+<text x="1350" y="548" font-size="23" font-weight="700" text-anchor="middle" fill="#006e68" >路由专家 · 后半</text>
+<text x="1350" y="583" font-size="19" font-weight="500" text-anchor="middle" fill="#182f47" >Gate/Up  512 通道</text>
+<text x="1350" y="614" font-size="19" font-weight="500" text-anchor="middle" fill="#182f47" >Down  1,024 通道</text>
+<rect x="1200" y="681" width="300" height="79" rx="10" fill="#e5f6f2" stroke="#99d5cb" stroke-width="1.5" />
+<text x="1350" y="715" font-size="23" font-weight="700" text-anchor="middle" fill="#006e68" >词表投影 · 后半</text>
+<text x="1350" y="746" font-size="19" font-weight="500" text-anchor="middle" fill="#435b71" >124,160 个 logits</text>
+<text x="1350" y="813" font-size="23" font-weight="700" text-anchor="middle" fill="#006e68" >HIP P2P</text>
+<text x="1350" y="844" font-size="19" font-weight="400" text-anchor="middle" fill="#435b71" >两条流通过 HIP 事件同步</text>
+</g>
+<g id="peer-copies"><title>双向 HIP P2P 异步拷贝</title>
+<path d="M990 543H1198" stroke="#2053ad" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-2053ad)" />
+<path d="M1198 611H990" stroke="#006e68" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-006e68)" />
+<text x="1094" y="532" font-size="18" font-weight="600" text-anchor="middle" fill="#2053ad" >激活与路由</text>
+<text x="1094" y="600" font-size="18" font-weight="600" text-anchor="middle" fill="#006e68" >专家分片结果</text>
+<path d="M1002 700H1198" stroke="#2053ad" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-2053ad)" />
+<path d="M1198 751H1002" stroke="#006e68" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-006e68)" />
+<text x="1100" y="689" font-size="18" font-weight="600" text-anchor="middle" fill="#2053ad" >隐藏状态</text>
+<text x="1100" y="740" font-size="18" font-weight="600" text-anchor="middle" fill="#006e68" >后半 logits</text>
+</g>
+<g id="mtp"><title>可选的预测层、因果验证和状态回滚</title>
+<rect x="40" y="913" width="1480" height="264" rx="16" fill="#fff9ef" stroke="#f0cd9c" stroke-width="1.5" />
+<text x="68" y="961" font-size="28" font-weight="700" text-anchor="start" fill="#7d3b16" >MTP 推测解码</text>
+<text x="291" y="960" font-size="20" font-weight="500" text-anchor="start" fill="#7d3b16" >可选 · 单请求槽 · 每轮 1 至 3 个草稿</text>
+<text x="1490" y="960" font-size="20" font-weight="500" text-anchor="end" fill="#7d3b16" >示例 · 第二个草稿与主干预测不一致</text>
+<path d="M68 980H1492" stroke="#f0cd9c" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="69" y="1008" width="31" height="31" rx="15.5" fill="#a94c13" stroke="none" stroke-width="1.5" />
+<text x="84.5" y="1030" font-size="18" font-weight="700" text-anchor="middle" fill="#ffffff" >1</text>
+<text x="113" y="1032" font-size="23" font-weight="700" text-anchor="start" fill="#7d3b16" >GPU 0 预测层 #40</text>
+<text x="69" y="1072" font-size="19" font-weight="400" text-anchor="start" fill="#182f47" >独立 KV，依次提出草稿</text>
+<rect x="416" y="1008" width="31" height="31" rx="15.5" fill="#a94c13" stroke="none" stroke-width="1.5" />
+<text x="431.5" y="1030" font-size="18" font-weight="700" text-anchor="middle" fill="#ffffff" >2</text>
+<text x="460" y="1032" font-size="23" font-weight="700" text-anchor="start" fill="#7d3b16" >主干并行验证</text>
+<text x="416" y="1072" font-size="19" font-weight="400" text-anchor="start" fill="#182f47" >一次验证待处理词元和草稿</text>
+<rect x="794" y="1008" width="31" height="31" rx="15.5" fill="#a94c13" stroke="none" stroke-width="1.5" />
+<text x="809.5" y="1030" font-size="18" font-weight="700" text-anchor="middle" fill="#ffffff" >3</text>
+<text x="838" y="1032" font-size="23" font-weight="700" text-anchor="start" fill="#7d3b16" >主机选择前缀</text>
+<text x="794" y="1072" font-size="19" font-weight="400" text-anchor="start" fill="#182f47" >接受 A，用 X 修正 B，丢弃 C</text>
+<rect x="1175" y="1008" width="31" height="31" rx="15.5" fill="#a94c13" stroke="none" stroke-width="1.5" />
+<text x="1190.5" y="1030" font-size="18" font-weight="700" text-anchor="middle" fill="#ffffff" >4</text>
+<text x="1219" y="1032" font-size="23" font-weight="700" text-anchor="start" fill="#7d3b16" >GPU 0 提交状态</text>
+<text x="1175" y="1072" font-size="19" font-weight="400" text-anchor="start" fill="#182f47" >保留匹配前缀的状态</text>
+<rect x="69" y="1094" width="51" height="45" rx="7" fill="#e5f6f2" stroke="#99d5cb" stroke-width="1.5" />
+<text x="94.5" y="1125" font-size="23" font-weight="700" text-anchor="middle" fill="#006e68" >A</text>
+<rect x="131" y="1094" width="51" height="45" rx="7" fill="#ffefeb" stroke="#edb9ad" stroke-width="1.5" />
+<text x="156.5" y="1125" font-size="23" font-weight="700" text-anchor="middle" fill="#b4432d" >B</text>
+<path d="M138 1130l37-27" stroke="#b4432d" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="193" y="1094" width="51" height="45" rx="7" fill="#f2f2ee" stroke="#e1e0dc" stroke-width="1.5" />
+<text x="218.5" y="1125" font-size="23" font-weight="700" text-anchor="middle" fill="#778392" >C</text>
+<path d="M200 1130l37-27" stroke="#778392" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="416" y="1094" width="51" height="45" rx="7" fill="#e5f6f2" stroke="#99d5cb" stroke-width="1.5" />
+<text x="441.5" y="1125" font-size="23" font-weight="700" text-anchor="middle" fill="#006e68" >A</text>
+<rect x="478" y="1094" width="51" height="45" rx="7" fill="#eaf2ff" stroke="#b0c9ee" stroke-width="1.5" />
+<text x="503.5" y="1125" font-size="23" font-weight="700" text-anchor="middle" fill="#2053ad" >X</text>
+<rect x="540" y="1094" width="51" height="45" rx="7" fill="#ffffff" stroke="#bbcbd8" stroke-width="1.5" />
+<text x="565.5" y="1125" font-size="23" font-weight="700" text-anchor="middle" fill="#435b71" >…</text>
+<rect x="794" y="1094" width="51" height="45" rx="7" fill="#e5f6f2" stroke="#99d5cb" stroke-width="1.5" />
+<text x="819.5" y="1125" font-size="23" font-weight="700" text-anchor="middle" fill="#006e68" >A</text>
+<rect x="856" y="1094" width="51" height="45" rx="7" fill="#eaf2ff" stroke="#b0c9ee" stroke-width="1.5" />
+<text x="881.5" y="1125" font-size="23" font-weight="700" text-anchor="middle" fill="#2053ad" >X</text>
+<text x="924" y="1124" font-size="18" font-weight="500" text-anchor="start" fill="#435b71" >X 留待下一轮输入</text>
+<text x="1175" y="1108" font-size="18" font-weight="500" text-anchor="start" fill="#182f47" >恢复对应的 GDN、卷积与 PLE 历史</text>
+<text x="1175" y="1138" font-size="18" font-weight="500" text-anchor="start" fill="#182f47" >按提交位置限制 KV 可见范围</text>
+<path d="M349 1024h38" stroke="#a94c13" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-a94c13)" />
+<path d="M727 1024h38" stroke="#a94c13" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-a94c13)" />
+<path d="M1108 1024h38" stroke="#a94c13" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-a94c13)" />
+</g>
+<g id="scope"><title>执行范围</title>
+<text x="42" y="1226" font-size="20" font-weight="600" text-anchor="start" fill="#182f47" >TP1 可启用 HIP Graph</text>
+<path d="M302 1205v28" stroke="#c8d5e0" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<text x="334" y="1226" font-size="20" font-weight="600" text-anchor="start" fill="#182f47" >TP2 使用双流与 P2P</text>
+<text x="1517" y="1226" font-size="19" font-weight="400" text-anchor="end" fill="#435b71" >Direct 尚未接入 SSD KV、DFlash2 和 HTTP 服务</text>
+</g>
+</svg>

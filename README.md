@@ -6,7 +6,7 @@
 
 ## Direct native engine
 
-[Quick start (中文)](docs/native-engine/direct.md) · [Measurements and reproduction](benchmarks/results/20261224-direct-parallel/README.md) · [Progress](docs/native-engine/progress.md)
+[Quick start (中文)](docs/native-engine/direct.md) · [Architecture diagram (中文)](docs/native-engine/direct-architecture.png) · [Measurements and reproduction](benchmarks/results/20261224-direct-parallel/README.md) · [Progress](docs/native-engine/progress.md)
 
 Direct runs Qwen4 in C++, HIP and rocBLAS without PyTorch, ATen or the integrated service. The local CLI runs below use Qwen4-35B-A3B, CPTC4 Down, MAD Gate/Up, i4r KV, R9700, batch 1. TP1 uses full-step graphs. TP2 shards the routed experts and output vocabulary, with resident INT8 expert operands.
 

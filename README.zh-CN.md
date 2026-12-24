@@ -6,7 +6,7 @@
 
 ## Direct 原生引擎
 
-[快速开始](docs/native-engine/direct.md) · [实测与复测](benchmarks/results/20261224-direct-parallel/README.md) · [进度表](docs/native-engine/progress.md)
+[快速开始](docs/native-engine/direct.md) · [双卡架构图](docs/native-engine/direct-architecture.png) · [实测与复测](benchmarks/results/20261224-direct-parallel/README.md) · [进度表](docs/native-engine/progress.md)
 
 Direct 使用 C++、HIP 和 rocBLAS，执行时无需 PyTorch、ATen 或集成服务。下表为 Qwen4-35B-A3B、CPTC4 Down、MAD Gate/Up、i4r KV、R9700、Batch 1 的本地 CLI 结果。TP1 使用整步图，TP2 切分路由专家和词表投影，常驻展开后的 INT8 专家权重。
 
