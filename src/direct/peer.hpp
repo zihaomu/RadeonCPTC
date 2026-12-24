@@ -2,6 +2,7 @@
 #pragma once
 #include "tiles.hpp"
 #include "graph.hpp"
+#include "screen.hpp"
 
 namespace direct {
 struct OnPeer {
@@ -47,6 +48,7 @@ struct Peer {
         Allocation packet;
         std::unique_ptr<Arena> quant;
         Matrix lm;
+        std::unique_ptr<ExactScreen> screen;
         B* output;
         Worker(size_t rows,bool wide,bool owned) {
             packet.allocate(rows*2304+8192);

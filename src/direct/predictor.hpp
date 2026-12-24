@@ -2,6 +2,7 @@
 #pragma once
 #include "attention.hpp"
 #include "moe.hpp"
+#include "draft_head.hpp"
 
 namespace direct {
 constexpr int vocab_size=248320;
@@ -43,7 +44,7 @@ __global__ void top_token(const Candidate* blocks,const Candidate* peer,
 
 // Each rank reduces its own vocabulary. Transfer a single (score, ID)
 // pair per row, including every position of a verification block.
-inline void vocabulary(Peer& peer,Math& op,const B* x,Matrix lm,int* next,int m) {
+inline void vocabulary(Peer& peer,Math& op,const B* x,Matrix lm,int* next,int m,ExactScreen* screen) {
     auto& worker=*peer.worker;
     size_t bytes=m*2048*sizeof(B), reply=m*sizeof(Candidate);
     require(((m>=1 && m<=4) || (m==8 && peer.wide && !lm.packed)) && lm.n==vocab_size/2 && bytes<=peer.capacity &&
@@ -51,7 +52,8 @@ inline void vocabulary(Peer& peer,Math& op,const B* x,Matrix lm,int* next,int m)
     auto logits=op.scratch.take<B>(m*lm.n);
     auto blocks=op.scratch.take<Candidate>(m*shard_groups);
     auto remote=op.scratch.take<Candidate>(m);
-    auto run=[&](hipStream_t stream,Matrix w,const B* a,B* y) {
+    auto run=[&](hipStream_t stream,Matrix w,const B* a,B* y,ExactScreen* index) {
+        if(index) return index->project(stream,a,w,y,m);
         int grid=w.n/8;
         if(w.packed) {linear_i8(stream,a,w,y,m);return;}
         if(m==1) gemv<<<grid,256,0,stream>>>(a,w,y);
@@ -65,29 +67,35 @@ inline void vocabulary(Peer& peer,Math& op,const B* x,Matrix lm,int* next,int m)
     auto local=static_cast<Candidate*>(worker.packet.ptr);
     auto winner=local+shard_groups*m;
     peer.issue(op.s,{x,winner,remote,bytes,reply},[&](hipStream_t s) {
-        run(s,worker.lm,static_cast<B*>(worker.packet.ptr),worker.output);
+        run(s,worker.lm,static_cast<B*>(worker.packet.ptr),worker.output,screen?worker.screen.get():nullptr);
         vocab_blocks<<<dim3(shard_groups,m),256,0,s>>>(worker.output,local,lm.n);
         top_token<shard_groups><<<m,256,0,s>>>(local,nullptr,winner,nullptr);
         check(hipGetLastError());
     });
-    run(op.s,lm,x,logits);
+    run(op.s,lm,x,logits,screen);
     vocab_blocks<<<dim3(shard_groups,m),256,0,op.s>>>(logits,blocks,0);
     peer.join(op.s);
     top_token<shard_groups><<<m,256,0,op.s>>>(blocks,remote,nullptr,next);
 }
-inline void sample_rows(Math& op,const Layer& head,Matrix lm,const B* h,int* next,int m,Peer* peer) {
+inline void sample_rows(Math& op,const Layer& head,Matrix lm,const B* h,int* next,int m,Peer* peer,
+                        ExactScreen* screen=nullptr,const ProposalHead* proposal=nullptr) {
     // Project all eight positions in a single traversal of each BF16
     // vocabulary shard. The W8A8 workspace still holds four rows.
     if(m>4 && !(m==8 && op.wide && !lm.packed)) {
-        sample_rows(op,head,lm,h,next,4,peer);
-        sample_rows(op,head,lm,h+4*8192,next+4,m-4,peer);
+        sample_rows(op,head,lm,h,next,4,peer,screen);
+        sample_rows(op,head,lm,h+4*8192,next+4,m-4,peer,screen);
         return;
     }
     Mark mark(op.scratch);
     auto x=op.scratch.take<B>(m*2048);
     hc(op,head,"output_",h,x,nullptr,m);
-    if(peer) return vocabulary(*peer,op,x,lm,next,m);
-    auto logits=op.proj(x,lm,m);
+    if(peer && !proposal) return vocabulary(*peer,op,x,lm,next,m,screen);
+    B* logits;
+    if(proposal) logits=proposal->project(op,x,m);
+    else if(screen) {
+        logits=op.scratch.take<B>(m*lm.n);
+        screen->project(op.s,x,lm,logits,m);
+    } else logits=op.proj(x,lm,m);
     auto blocks=op.scratch.take<Candidate>(vocab_groups*m);
     vocab_blocks<<<dim3(vocab_groups,m),256,0,op.s>>>(logits,blocks,0);
     top_token<vocab_groups><<<m,256,0,op.s>>>(blocks,nullptr,nullptr,next);
@@ -209,11 +217,11 @@ struct Predictor {
         }
         copy(op,carry,h+(m-1)*8192,8192);
     }
-    void propose(Math& op,const int* input,Peer* peer) {
+    void propose(Math& op,const int* input,Peer* peer,const ProposalHead* head) {
         op.strict=true;
         for(int i=0;i<depth;i++) {
             layer(op,i?work:carry,i?drafts+i-1:input,1,i-1,true);
-            sample_rows(op,model.draft,model.lm,work,drafts+i,1,peer);
+            sample_rows(op,model.draft,model.lm,work,drafts+i,1,peer,nullptr,head);
         }
         op.strict=false;
         check(hipGetLastError());

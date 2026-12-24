@@ -153,8 +153,8 @@ struct Draft {
     B* taps;
     Matrix fc,hidden,norm_w,proj,pred,succ,lm;
     Block layers[5];
-    Draft(const char* path,int chunk,const Model& model,Peer* peer):
-        storage(bytes+size_t(chunk)*20480+(16<<20)+(peer?size_t(vocab_size)*4096:0)) {
+    Draft(const char* path,int chunk,const Model& model,Peer* peer,bool q4):
+        storage(bytes+size_t(chunk)*20480+(16<<20)+((peer && !q4)?size_t(vocab_size)*4096:0)) {
         std::ifstream stream(path,std::ios::binary|std::ios::ate);
         require(stream && stream.tellg()==std::streamoff(bytes+8),"wrong DFlash2 sidecar size");
         char magic[8];
@@ -181,7 +181,7 @@ struct Draft {
         pred=read(vocab_size,256);succ=read(vocab_size,256);
         taps=storage.take<B>(chunk*10240);
         lm=model.lm;
-        if(peer) {
+        if(peer && !q4) {
             // The selector needs a global top-16, not the two target argmaxes.
             size_t half=size_t(vocab_size/2)*2048;
             lm={storage.take<B>(half*2),vocab_size,2048};
@@ -200,7 +200,7 @@ struct Draft {
             rotary<<<dim3(2,rows),128,0,op.s>>>(step,l.cache,k,v,l.kn.data,nullptr,nullptr);
         }
     }
-    void propose(Math& op,const Step* step,const int* input,const Model& model,int* drafts) {
+    void propose(Math& op,const Step* step,const int* input,const Model& model,int* drafts,const ProposalHead* head) {
         Mark reset(op.scratch);
         auto s=op.s;
         auto x=op.scratch.take<B>(block*2048);
@@ -232,11 +232,11 @@ struct Draft {
             conv<<<block*8,256,0,s>>>(z,delta+256,l.fb.data+4096,x,true);
         }
         norm<<<block,256,0,s>>>(x,norm_w.data,x);
-        auto logits=op.proj(x,lm,block);
+        auto logits=head?head->project(op,x+2048,block-1):op.proj(x,lm,block)+vocab_size;
         auto hp=op.proj(x,proj,block);
         auto parts=op.scratch.take<Candidate>((block-1)*groups*top);
         auto best=op.scratch.take<Candidate>((block-1)*top);
-        shortlist<false><<<dim3(groups,block-1),256,0,s>>>(logits+vocab_size,parts,best);
+        shortlist<false><<<dim3(groups,block-1),256,0,s>>>(logits,parts,best);
         shortlist<true><<<dim3(1,block-1),256,0,s>>>(nullptr,parts,best);
         walk<<<1,512,0,s>>>(input,best,hp+256,pred.data,succ.data,drafts);
         check(hipGetLastError());

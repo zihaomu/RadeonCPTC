@@ -38,6 +38,8 @@ struct Runner {
     float *gdn,*conv,*ple_history;
     KV kv[10];
     Staging pinned;
+    std::unique_ptr<ExactScreen> screen;
+    std::unique_ptr<ProposalHead> proposal;
     std::unique_ptr<Predictor> predictor;
     std::unique_ptr<Heads> heads;
     std::unique_ptr<df::Draft> flash;
@@ -62,6 +64,15 @@ struct Runner {
             require(peer && !model.layers[0].get("ssm_inz").packed,"TP heads require TP2 and BF16 GDN");
             heads=std::make_unique<Heads>(*peer,model,requests,page_count,depth);
         }
+        if(enabled("RCPTC_HEAD_SCREEN")) {
+            screen=std::make_unique<ExactScreen>(model.lm);
+            if(peer) {
+                OnPeer device;
+                peer->worker->screen=std::make_unique<ExactScreen>(peer->worker->lm);
+            }
+        }
+        if(depth && enabled("RCPTC_DRAFT_Q4"))
+            proposal=std::make_unique<ProposalHead>(model.lm,peer);
         if(depth) predictor=std::make_unique<Predictor>(model,step,table,page_count,cap,depth,bf16,bool(heads));
         const int tail=depth==7?16:8;
         for(auto& group:kv)
@@ -152,7 +163,7 @@ struct Runner {
         }
         if(seed && flash) flash->seed(op,step,rows);
         else if(seed) predictor->seed(op,h,input,rows,bound==rows);
-        if(sample) sample_rows(op,model.final,model.lm,op.strict?h:h+(rows-1)*8192,next,op.strict?rows:1,peer);
+        if(sample) sample_rows(op,model.final,model.lm,op.strict?h:h+(rows-1)*8192,next,op.strict?rows:1,peer,screen.get());
         op.strict=false;
         check(hipGetLastError());
     }
@@ -206,8 +217,8 @@ struct Runner {
         auto s=queue.s;
         stage(req,1);
         execute(proposer,req,[&]{
-            if(flash) flash->propose(op,step,input,model,d.drafts);
-            else d.propose(op,input,peer);
+            if(flash) flash->propose(op,step,input,model,d.drafts,proposal.get());
+            else d.propose(op,input,peer,proposal.get());
         });
         auto result=static_cast<int*>(pinned.host);
         check(hipMemcpyAsync(result,d.drafts,d.depth*sizeof(int),hipMemcpyDeviceToHost,s));

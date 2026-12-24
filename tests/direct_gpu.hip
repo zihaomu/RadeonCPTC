@@ -306,6 +306,55 @@ void check_vocabulary() {
     require(host(output,m)==expected,"sharded vocabulary winner");
 }
 
+// A winning logit and every BF16 tie must survive pruning. Check each
+// surviving value against the original GEMV, not a quantized reference.
+void check_heads() {
+    constexpr int n=512,k=2048,m=8;
+    Arena space(12<<20);
+    std::mt19937 rng(54321);
+    std::vector<B> weights(n*k),rows(m*k);
+    for(auto& v:weights) v=pack_bf((int(rng()%201)-100)*0.003f);
+    for(auto& v:rows) v=pack_bf((int(rng()%201)-100)*0.005f);
+    std::copy_n(weights.data(),k,weights.data()+(n-1)*k);
+    std::copy_n(weights.data(),k,rows.data());
+    std::fill_n(rows.data()+k,k,0);
+    Matrix lm{space.upload<B>(weights.data(),weights.size()),n,k};
+    auto x=space.upload<B>(rows.data(),rows.size());
+    auto ref=space.take<B>(m*n),out=space.take<B>(m*n);
+    ExactScreen screen(lm);
+    verify_mv<8><<<n/8,256>>>(x,lm,ref);
+    screen.project(nullptr,x,lm,out,m);
+    auto exact=host(ref,n*m),got=host(out,n*m);
+    int skipped=0;
+    for(int r=0;r<m;r++) {
+        auto first=exact.begin()+r*n;
+        auto best=*std::max_element(first,first+n,[](B a,B b){return unpack(a)<unpack(b);});
+        for(int c=0;c<n;c++) {
+            int i=r*n+c;
+            if(got[i]==exact[i]) continue;
+            require(unpack(got[i])==-INFINITY && unpack(exact[i])<unpack(best),"unsafe target pruning");
+            ++skipped;
+        }
+    }
+    require(skipped>0,"head screen skipped no logits");
+    // Alternating exact multiples of the group scale exercise both signs
+    // and nibble lanes. All-one activations quantize exactly to 127.
+    for(int j=0;j<n*k;j++) weights[j]=pack_bf(float((j%128+j/k)%15-7));
+    std::fill(rows.begin(),rows.end(),pack_bf(1.f));
+    check(hipMemcpy(lm.data,weights.data(),weights.size()*sizeof(B),hipMemcpyHostToDevice));
+    check(hipMemcpy(x,rows.data(),rows.size()*sizeof(B),hipMemcpyHostToDevice));
+    ProposalHead head(lm,nullptr);
+    Math op(nullptr,space);
+    for(int count:{1,7}) {
+        auto values=host(head.project(op,x,count),count*n);
+        for(int c=0;c<n;c++) {
+            int sum=0;
+            for(int i=0;i<k;i++) sum+=int(unpack(weights[c*k+i]));
+            for(int r=0;r<count;r++) require(values[r*n+c]==pack_bf(float(sum)),"Q4 proposal dot differs");
+        }
+    }
+}
+
 void check_join() {
     constexpr int m=8,dim=2048;
     Arena a(12<<20);
@@ -597,6 +646,7 @@ int main() try {
     }
     check_trials();
     check_join();
+    check_heads();
     check_selector();
     check_long_tail();
     check_hc<8>();

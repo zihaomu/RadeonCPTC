@@ -39,7 +39,7 @@ struct rcptc_engine {
         if(c.mtp && !draft) loader.load_predictor(model);
         quant=prepare_dense(model,peer.get());
         run=std::make_unique<Runner>(model,c.context,c.chunk,c.slots,c.graph,c.bf16_index,peer.get(),c.mtp);
-        if(draft) run->flash=std::make_unique<df::Draft>(draft,c.chunk,model,peer.get());
+        if(draft) run->flash=std::make_unique<df::Draft>(draft,c.chunk,model,peer.get(),bool(run->proposal));
         if(!peer && !c.packed && c.chunk>=256) {
             size_t remaining,total;
             check(hipMemGetInfo(&remaining,&total));
@@ -119,7 +119,10 @@ extern "C" int rc_direct_capacity(rcptc_engine* e,rc_capacity* out) {
             local+=h->local.weight_bytes;
             remote+=h->remote->weight_bytes;
         }
-        if(e->run->flash) local+=df::Draft::bytes+(p?size_t(vocab_size)*4096:0);
+        if(e->run->screen) local+=e->run->screen->weight_bytes;
+        if(p && p->worker->screen) remote+=p->worker->screen->weight_bytes;
+        if(e->run->proposal) local+=e->run->proposal->storage.used;
+        if(e->run->flash) local+=df::Draft::bytes+((p && !e->run->proposal)?size_t(vocab_size)*4096:0);
         *out={local,remote,e->temporary.ptr?536870912u:0u,
               p?uint64_t(p->calls):0,p?uint64_t(p->bytes):0,
               uint32_t(e->run->slots.available()),e->cfg.slots,page_size,e->batch()};
