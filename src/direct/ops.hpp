@@ -104,6 +104,7 @@ inline void linear_i8(hipStream_t stream,const B* x,Matrix w,B* y,int m) {
 
 struct Math {
     bool strict=false;
+    bool fuse_hc=enabled("RCPTC_HC_JOIN");
     bool wide=enabled("RCPTC_WIDE_VERIFY");
     I* temp_weights=nullptr;
     rocblas_handle handle{};
@@ -147,11 +148,20 @@ __global__ void embed_rows(const int* ids,const B* embedding,B* h) {
     int i=blockIdx.x*256+threadIdx.x;
     h[i]=embedding[ids[i/8192]*2048+i%2048];
 }
-__global__ void norm_hc(const B* h,const B* w,B* flat,float* z) {
+// Each CTA handles one 2048-channel residual lane. Round the new
+// residual to BF16 before the RMS reduction, as in the standalone kernels.
+__global__ void norm_hc(const B* h,const B* w,B* flat,float* z,
+                        B* updated=nullptr,const B* gates=nullptr,const B* value=nullptr) {
     int base=blockIdx.x*2048;
     float sum=0;
     for(int i=threadIdx.x;i<2048;i+=256) {
         float v=f(h[base+i]);
+        if(updated) {
+            float weight=2*sigmoid(roundb(f(gates[blockIdx.x])/4));
+            B r=b(v+weight*f(value[(blockIdx.x/4)*2048+i]));
+            updated[base+i]=r;
+            v=f(r);
+        }
         sum+=v*v;
     }
     float inv=rsqrtf(reduce(sum)/2048+1.e-6f);
@@ -227,11 +237,12 @@ __global__ void hc_finish(const B* hidden,const B* up,const float* z,B* x) {
     }
     if(!lane) for(int r=0;r<Rows;r++) x[r*2048+j]=b(sum[r]/4);
 }
-inline void hc(Math& op,const Layer& l,const std::string& p,const B* h,B* x,B* g,int m) {
+inline void hc(Math& op,const Layer& l,const std::string& p,const B* h,B* x,B* g,int m,
+               B* updated=nullptr,const B* value=nullptr) {
     Mark mark(op.scratch);
     auto flat=op.scratch.take<B>(m*8192);
     auto z=op.scratch.take<float>(m*8192);
-    norm_hc<<<m*4,256,0,op.s>>>(h,l.get(p+"hc_norm").data,flat,z);
+    norm_hc<<<m*4,256,0,op.s>>>(h,l.get(p+"hc_norm").data,flat,z,updated,g,value);
     auto down=l.get(p+"hc_down");
     auto hidden=op.scratch.take<B>(m*256);
     bool fused=g && !down.packed && (m==1 || (op.strict && (m<=4 || m==8)));

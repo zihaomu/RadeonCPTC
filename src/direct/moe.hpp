@@ -227,17 +227,30 @@ inline void owner_pipeline(hipStream_t s,Arena& scratch,int rank,Expert gu,Exper
     check(hipGetLastError());
 }
 
+// Read the peer reply in its wire layout and update all four HC lanes.
+// Split Down returns only the upper 1024 columns. Protected rows always
+// contain a complete local BF16 result after the fallback projections.
+template<bool Split>
 __global__ void combine_owned(const B* local,const B* remote,const int* ids,const int* inverse,
                               const float* gates,const B* shared,const B* gate,float* output,
-                              Protected fallback) {
+                              Protected fallback,B* h,const B* injection) {
     int i=blockIdx.x*256+threadIdx.x,row=i/2048;
     float sum=0;
     for(int j=row*8;j<row*8+8;j++) {
         int e=ids[j];
-        auto src=e>=128 && !fallback.contains(e)?remote:local;
-        sum+=gates[j]*f(src[inverse[j]*2048+i%2048]);
+        int col=i%2048,sorted=inverse[j];
+        bool other=remote && (Split?col>=1024:e>=128) && !fallback.contains(e);
+        B value=other?remote[sorted*(Split?1024:2048)+col%(Split?1024:2048)]
+                     :local[sorted*2048+col];
+        sum+=gates[j]*f(value);
     }
-    output[i]=sum+f(shared[i])*sigmoid(f(gate[row]));
+    float v=sum+f(shared[i])*sigmoid(f(gate[row]));
+    if(h) {
+        for(int j=0;j<4;j++) {
+            int idx=row*8192+j*2048+i%2048;
+            h[idx]=b(f(h[idx])+2*sigmoid(roundb(f(injection[row*4+j])/4))*v);
+        }
+    } else output[i]=v;
 }
 
 inline B* dispatch_owned(Math& op,Peer& peer,const Layer& l,int rows,int* ids,int* inverse,
@@ -260,7 +273,7 @@ inline B* dispatch_owned(Math& op,Peer& peer,const Layer& l,int rows,int* ids,in
     return remote;
 }
 
-inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nullptr) {
+inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nullptr,B* h=nullptr,const B* injection=nullptr) {
     auto& buf=op.scratch;
     Mark mark(buf);
     auto s=op.s;
@@ -315,7 +328,7 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
     gated<<<dim3(2,m),256,0,s>>>(pair,tmp,nullptr,0);
     auto shared=op.proj(tmp,l.get("ffn_down_shexp"),m);
     auto gate=op.proj(x,l.get("ffn_gate_shexp"),m);
-    if(owned) peer->join(s);
+    if(peer && (owned || h)) peer->join(s);
     else if(peer) collect_experts<1024>(op,*peer,rows,result,second);
     // One route per expert per token at most. Empty protected runs exit on
     // the device. The unquantized branch must use the original BF16 input.
@@ -325,10 +338,11 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
         gated<<<dim3(2,m),256,0,s>>>(gu,tmp,ends,e);
         protected_mv<<<dim3(256,m),256,0,s>>>(tmp,l.get("d"+name),result,ends,e);
     }
-    if(owned) {
+    if(owned || h) {
         Protected fallback;
         for(int e:l.protected_ids) fallback.mask[e/32]|=1u<<(e%32);
-        combine_owned<<<m*8,256,0,s>>>(result,second,ids,inverse,gates,shared,gate,y,fallback);
+        if(owned) combine_owned<false><<<m*8,256,0,s>>>(result,second,ids,inverse,gates,shared,gate,y,fallback,h,injection);
+        else combine_owned<true><<<m*8,256,0,s>>>(result,second,ids,inverse,gates,shared,gate,y,fallback,h,injection);
     } else combine_experts<<<m*8,256,0,s>>>(result,inverse,gates,shared,gate,y);
 }
 }

@@ -140,10 +140,15 @@ struct Runner {
                 }
             }
             if(i%4!=3) ++scan;
-            inject<<<rows*32,256,0,s>>>(h,g,y);
-            hc(op,l,"ffn_",h,x,g,rows);
-            moe(op,l,x,out,rows,peer);
-            inject<<<rows*32,256,0,s>>>(h,g,out);
+            if(op.fuse_hc && (rows==1 || op.strict)) {
+                hc(op,l,"ffn_",h,x,g,rows,h,y);
+                moe(op,l,x,out,rows,peer,h,g);
+            } else {
+                inject<<<rows*32,256,0,s>>>(h,g,y);
+                hc(op,l,"ffn_",h,x,g,rows);
+                moe(op,l,x,out,rows,peer);
+                inject<<<rows*32,256,0,s>>>(h,g,out);
+            }
         }
         if(seed && flash) flash->seed(op,step,rows);
         else if(seed) predictor->seed(op,h,input,rows,bound==rows);

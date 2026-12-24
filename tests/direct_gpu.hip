@@ -306,6 +306,58 @@ void check_vocabulary() {
     require(host(output,m)==expected,"sharded vocabulary winner");
 }
 
+void check_join() {
+    constexpr int m=8,dim=2048;
+    Arena a(12<<20);
+    std::mt19937 rng(127);
+    auto data=[&](int n) {
+        std::vector<B> x(n);
+        for(auto& v:x) v=pack_bf((int(rng()%200)-100)*0.01f);
+        return a.upload<B>(x.data(),n);
+    };
+    auto h=data(m*8192),fused=data(m*8192),w=data(8192),g=data(m*4);
+    auto clone=[&] {check(hipMemcpy(fused,h,m*8192*sizeof(B),hipMemcpyDeviceToDevice));};
+    clone();
+    auto v=data(m*dim);
+    auto x=data(m*8192),y=data(m*8192);
+    auto z=a.take<float>(m*8192),u=a.take<float>(m*8192);
+    inject<<<m*32,256>>>(h,g,v);
+    norm_hc<<<m*4,256>>>(h,w,x,z);
+    norm_hc<<<m*4,256>>>(fused,w,y,u,fused,g,v);
+    require(host(h,m*8192)==host(fused,m*8192) && host(x,m*8192)==host(y,m*8192)
+            && host(z,m*8192)==host(u,m*8192),"HC inject/norm drift");
+    std::vector<int> ids(m*8),inverse(m*8);
+    std::vector<float> gates(m*8);
+    for(int i=0;i<m*8;i++) {
+        ids[i]=i*3;
+        inverse[i]=(i*5)%64;
+        gates[i]=float(1+i%8)/36;
+    }
+    auto e=a.upload<int>(ids.data(),m*8),order=a.upload<int>(inverse.data(),m*8);
+    auto gate=a.upload<float>(gates.data(),m*8);
+    auto shared=data(m*dim),bias=data(m),local=data(m*8*dim),remote=data(m*8*dim);
+    auto ref=a.take<float>(m*dim);
+    Protected protect;
+    protect.mask[6/32]|=1u<<(6%32);
+    protect.mask[150/32]|=1u<<(150%32);
+    auto l=host(local,m*8*dim),r=host(remote,m*8*dim);
+    for(bool split:{false,true}) {
+        auto full=l;
+        for(int j=0;j<m*8;j++) if(ids[j]!=6 && ids[j]!=150) {
+            int at=inverse[j]*dim;
+            if(split) std::copy_n(r.data()+at/2,1024,full.data()+at+1024);
+            else if(ids[j]>=128) std::copy_n(r.data()+at,dim,full.data()+at);
+        }
+        clone();
+        auto route=a.upload<B>(full.data(),full.size());
+        combine_experts<<<m*8,256>>>(route,order,gate,shared,bias,ref);
+        inject<<<m*32,256>>>(h,g,ref);
+        if(split) combine_owned<true><<<m*8,256>>>(local,remote,e,order,gate,shared,bias,nullptr,protect,fused,g);
+        else combine_owned<false><<<m*8,256>>>(local,remote,e,order,gate,shared,bias,nullptr,protect,fused,g);
+        require(host(h,m*8192)==host(fused,m*8192),"fused peer/HC reduction differs");
+    }
+}
+
 template<int Rows>
 void check_hc() {
     Arena space(12<<20);
@@ -544,6 +596,7 @@ int main() try {
         if(m>1 && m<=4) check_gdn_inputs(m,true);
     }
     check_trials();
+    check_join();
     check_selector();
     check_long_tail();
     check_hc<8>();
