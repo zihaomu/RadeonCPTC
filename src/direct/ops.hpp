@@ -114,7 +114,9 @@ struct Math {
     }
     ~Math() {(void)rocblas_destroy_handle(handle);}
     void linear(const B* x,Matrix w,B* y,int rows) {
-        if(strict && rows>4) {
+        if(strict && rows==8 && !w.packed) {
+            verify_mv<8><<<(w.n+7)/8,256,0,s>>>(x,w,y);
+        } else if(strict && rows>4) {
             linear(x,w,y,4);
             linear(x+4*w.k,w,y+4*w.n,rows-4);
         } else if(w.packed && (rows==1 || (strict && rows<=4))) {
@@ -231,7 +233,7 @@ inline void hc(Math& op,const Layer& l,const std::string& p,const B* h,B* x,B* g
     norm_hc<<<m*4,256,0,op.s>>>(h,l.get(p+"hc_norm").data,flat,z);
     auto down=l.get(p+"hc_down");
     auto hidden=op.scratch.take<B>(m*256);
-    bool fused=g && !down.packed && (m==1 || (op.strict && m<=4));
+    bool fused=g && !down.packed && (m==1 || (op.strict && (m<=4 || m==8)));
     if(fused) {
         auto inject=l.get(p+"hc_inject");
         switch(m) {
@@ -239,6 +241,7 @@ inline void hc(Math& op,const Layer& l,const std::string& p,const B* h,B* x,B* g
             case 2: hc_project<2><<<65,128,0,op.s>>>(flat,down.data,inject.data,hidden,g);break;
             case 3: hc_project<3><<<65,128,0,op.s>>>(flat,down.data,inject.data,hidden,g);break;
             case 4: hc_project<4><<<65,128,0,op.s>>>(flat,down.data,inject.data,hidden,g);break;
+            case 8: hc_project<8><<<65,128,0,op.s>>>(flat,down.data,inject.data,hidden,g);break;
         }
     } else {
         op.linear(flat,down,hidden,m);
@@ -251,6 +254,7 @@ inline void hc(Math& op,const Layer& l,const std::string& p,const B* h,B* x,B* g
             case 2: hc_finish<2><<<256,256,0,op.s>>>(hidden,up.data,z,x);break;
             case 3: hc_finish<3><<<256,256,0,op.s>>>(hidden,up.data,z,x);break;
             case 4: hc_finish<4><<<256,256,0,op.s>>>(hidden,up.data,z,x);break;
+            case 8: hc_finish<8><<<256,256,0,op.s>>>(hidden,up.data,z,x);break;
         }
     } else {
         auto mix=op.proj(hidden,up,m);
@@ -427,13 +431,14 @@ inline void recurrent(Math& op,const Layer& l,const Step* step,float* history,fl
     auto inz=l.get("ssm_inz"),gate=l.get("ssm_ab");
     auto z=op.scratch.take<B>(m*inz.n);
     auto ab=op.scratch.take<B>(m*gate.n);
-    if(!inz.packed && (m==1 || (m<=4 && op.strict))) {
+    if(!inz.packed && (m==1 || ((m<=4 || m==8) && op.strict))) {
         int blocks=(inz.n+gate.n)/8;
         switch(m) {
             case 1: gdn_project<1><<<blocks,256,0,op.s>>>(x,inz,gate,z,ab);break;
             case 2: gdn_project<2><<<blocks,256,0,op.s>>>(x,inz,gate,z,ab);break;
             case 3: gdn_project<3><<<blocks,256,0,op.s>>>(x,inz,gate,z,ab);break;
             case 4: gdn_project<4><<<blocks,256,0,op.s>>>(x,inz,gate,z,ab);break;
+            case 8: gdn_project<8><<<blocks,256,0,op.s>>>(x,inz,gate,z,ab);break;
         }
     } else {
         op.linear(x,inz,z,m);

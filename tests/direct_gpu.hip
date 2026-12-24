@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "../src/direct/predictor.hpp"
+#include "../src/direct/dflash.hpp"
 #include "../src/direct/weights.hpp"
 #include <numeric>
 #include <random>
@@ -223,8 +223,8 @@ void check_gdn_inputs(int m,bool trial) {
 // Every possible rollback point must have the state of the corresponding
 // serial prefix. Include non-zero history to detect reads of reset buffers.
 void check_trials() {
-    Arena space(272<<20);
-    constexpr int steps=4;
+    Arena space(512<<20);
+    constexpr int steps=8;
     std::mt19937 rng(825);
     auto values=[&](int count,float bias) {
         std::vector<float> x(count);
@@ -430,6 +430,54 @@ void check_shared_keys() {
     require(!std::memcmp(a.data(),b.data(),n*sizeof(float)),"grouped value mismatch");
 }
 
+// Tie order, final partial vocabulary tile and a context-dependent walk.
+void check_selector() {
+    Arena space(8<<20);
+    std::vector<B> logits(vocab_size,pack_bf(-4.f));
+    for(int i=0;i<20;i++) logits[i*1024]=pack_bf(4.f);
+    logits.back()=pack_bf(5.f);
+    auto input=space.upload<B>(logits.data(),logits.size());
+    auto partial=space.take<Candidate>(df::groups*16);
+    auto output=space.take<Candidate>(16);
+    df::shortlist<false><<<df::groups,256>>>(input,partial,output);
+    df::shortlist<true><<<1,256>>>(nullptr,partial,output);
+    auto best=host(output,16);
+    require(best[0].id==vocab_size-1,"missing last draft token");
+    for(int j=1;j<16;j++) require(best[j].id==(j-1)*1024,"unstable shortlist");
+    std::vector<Candidate> choices(7*16);
+    for(int i=0;i<112;i++) choices[i]={float(-(i%16)),i%16};
+    std::vector<B> pred(16*256),succ(16*256),hp(7*256,pack_bf(1));
+    pred[0]=pack_bf(2);
+    pred[256]=pack_bf(-2);
+    succ[256]=pack_bf(1);
+    int anchor=0;
+    auto drafts=space.take<int>(7);
+    auto token=space.upload<int>(&anchor,1);
+    auto candidates=space.upload<Candidate>(choices.data(),choices.size());
+    auto before=space.upload<B>(pred.data(),pred.size());
+    auto after=space.upload<B>(succ.data(),succ.size());
+    auto weights=space.upload<B>(hp.data(),hp.size());
+    df::walk<<<1,512>>>(token,candidates,weights,before,after,drafts);
+    check(hipGetLastError());
+    require(host(drafts,7)==std::vector<int>{1,0,1,0,1,0,1},"selector predecessor lost");
+}
+void check_long_tail() {
+    Arena space(1<<20);
+    std::vector<B> keys(8*640);
+    Step cursor{0,5};
+    auto step=space.upload<Step>(&cursor,1);
+    KV view{nullptr,nullptr,step,space.take<B>(16*128),1,0,16};
+    for(int pass=0;pass<2;pass++) {
+        for(int i=0;i<8;i++) for(int j=0;j<128;j++) keys[i*640+512+j]=pass*8+i+1;
+        auto src=space.upload<B>(keys.data(),keys.size());
+        preserve_tail<<<16,128>>>(view,src,8);
+        cursor.pos+=8;
+        check(hipMemcpy(step,&cursor,sizeof(cursor),hipMemcpyHostToDevice));
+    }
+    auto kept=host(view.tail,16*128);
+    for(int i=0;i<16;i++) require(kept[((5+i)%16)*128]==i+1,"DFlash2 tail overwritten");
+}
+
 void check_selection() {
     Arena space(2<<20);
     for(int visible:{1,2048,2051,2052,2055,131071,262144}) {
@@ -471,6 +519,9 @@ int main() try {
         if(m>1 && m<=4) check_gdn_inputs(m,true);
     }
     check_trials();
+    check_selector();
+    check_long_tail();
+    check_hc<8>();
     check_vocabulary();
     check_hc<1>();check_hc<2>();check_hc<3>();check_hc<4>();
     check_shared_keys();

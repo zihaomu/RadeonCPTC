@@ -10,6 +10,11 @@ int main(int argc, char** argv) {
     c.abi=RC_ABI;
     c.mtp=1;
     EXPECT(rc_direct_open("missing",&c,&e)==RC_INVALID && !e);
+    EXPECT(rc_direct_open_dflash2("missing",&c,NULL,&e)==RC_INVALID && !e);
+    EXPECT(rc_direct_open_dflash2("missing",&c,"pack",&e)==RC_INVALID && !e);
+    c.slots=1;
+    EXPECT(rc_direct_open_dflash2("missing",&c,"pack",&e)==RC_INVALID && !e);
+    c.slots=2;
     if(argc==1) return 0;
     c.mtp=0;
     EXPECT(rc_direct_open(argv[1],&c,&e)==RC_OK);
