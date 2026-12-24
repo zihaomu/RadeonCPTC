@@ -1,12 +1,23 @@
 # RadeonCPTC
 
-[中文快速开始](README.zh-CN.md) · [Install and serve](docs/runtime.md) · [Benchmarks](benchmarks/results/20261223-tp1/README.md) · [Runtime proposal (中文)](docs/native-runtime.md) · [Native engine plan (中文)](docs/native-engine/README.md) · [Roadmap](ROADMAP.md) · [Milestones](CHANGELOG.md)
+[中文快速开始](README.zh-CN.md) · [Direct service (中文)](docs/native-engine/service.md) · [Integrated runtime](docs/runtime.md) · [Benchmarks](benchmarks/results/20261223-tp1/README.md) · [Runtime proposal (中文)](docs/native-runtime.md) · [Native engine plan (中文)](docs/native-engine/README.md) · [Roadmap](ROADMAP.md) · [Milestones](CHANGELOG.md)
 
-**1.0.0-dev** runs Qwen4-35B-A3B on one or two Radeon AI PRO R9700s (gfx1201). The package links the pinned Apache-2.0 Radiance core with native CPTC4 kernels, built-in model and quantization support, and an HTTP service. It needs the system ROCm stack and model files at runtime. See [provenance](THIRD_PARTY.md).
+**1.0.0-dev** runs Qwen4-35B-A3B on one or two Radeon AI PRO R9700s (gfx1201). The independent Direct service uses Rust, C++ and HIP. The separate integrated package links the pinned Apache-2.0 Radiance core with native CPTC4 kernels. Both need system ROCm and model files at runtime. See [provenance](THIRD_PARTY.md).
 
 ## Direct native engine
 
-**Main development direction** · [Rust + Tokio service plan and architecture (中文)](docs/native-engine/rust-control-plane.md). Rust will manage requests, sessions and GPU/RAM/NVMe placement. A batch-level C ABI will connect it to the C++ Direct executor and HIP kernels. The service is planned. The CLI below runs today, and the existing HTTP quick start uses the integrated runtime.
+**[Build and serve Direct](docs/native-engine/service.md)** · [Architecture](docs/native-engine/rust-control-plane.md) · [Service qualification](benchmarks/results/20261224-service/README.md)
+
+The independent Rust and Tokio service runs Qwen4 through a C ABI, C++ Direct and HIP. It provides streaming chat, continuous batching, cancellation, immutable session snapshots and shared agent branches. The service uses a text-only OpenAI-compatible subset and greedy decoding. Set `MODEL` to a local CPTC4 Down RAD file and `TOKENIZER` to its matching tokenizer.json.
+
+In a single R9700 streaming test with greedy decoding and no speculation, time to first visible content was 5.36 s at 8K and 96.91 s at 128K. Both responses reached the 192-token cap and matched the CLI text. A separate 128K session resumed from NVMe and returned eight more tokens in 0.95 s after model startup. [Test configuration and limits](benchmarks/results/20261224-service/README.md)
+
+```bash
+# Linux, ROCm + rocBLAS, CMake, Ninja, C/C++17, Rust 1.90 and Cargo.
+bash runtime/build-direct.sh out/direct-build out/direct-01
+HIP_VISIBLE_DEVICES=0 out/direct-01/bin/rcptc-service --model "$MODEL" --tokenizer "$TOKENIZER" \
+  --listen 127.0.0.1:8140 --context 16384 --slots 4 --graph --bf16-index
+```
 
 [Quick start (中文)](docs/native-engine/direct.md) · [Architecture diagram (中文)](docs/native-engine/direct-architecture.png) · [Measurements and reproduction](benchmarks/results/20261224-direct-parallel/README.md) · [Progress](docs/native-engine/progress.md)
 
@@ -42,7 +53,7 @@ Each row is one request. The repeated 8K coding prompt ended at EOS after 129 to
 
 Each configuration ran 16 requests at 8K, 16 at 128K and 4 at 1,048,256 input tokens. The table shows medians with prefix reuse disabled. In the longest group, 1 of 4 TP1 responses and 3 of 4 TP2 responses reached the 256-token output cap. [Measurement details](benchmarks/results/20261223-tp1/README.md) · [Quality checks](benchmarks/results/20261222-full/quality.md)
 
-## Quick start
+## Integrated runtime quick start
 
 The runtime defaults to i4r KV and MTP0. To reproduce the benchmark settings, use `--mtp 3 --kv i4r --context 1048576` with `--tp 1` on one card or `--tp 2 --wire wht6` on two. Changing MTP depth can change greedy outputs.
 

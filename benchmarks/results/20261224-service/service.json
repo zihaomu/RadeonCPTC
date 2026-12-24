@@ -1,0 +1,271 @@
+{
+  "sse": [
+    {
+      "concurrency": 1,
+      "requests": 24,
+      "requests_per_s": 1.0544300328039637,
+      "first_ms": {
+        "n": 24,
+        "p50": 208.13515386544168,
+        "p95": 1065.4256220441312,
+        "p99": 1067.661790177226
+      },
+      "gap_ms": {
+        "n": 546,
+        "p50": 22.80219690874219,
+        "p95": 23.42691202647984,
+        "p99": 46.72778001986444
+      },
+      "total_ms": {
+        "n": 24,
+        "p50": 735.8495499938726,
+        "p95": 1603.178238030523,
+        "p99": 1604.6932470053434
+      }
+    },
+    {
+      "concurrency": 2,
+      "requests": 24,
+      "requests_per_s": 1.1471992905243544,
+      "first_ms": {
+        "n": 24,
+        "p50": 318.1187210138887,
+        "p95": 1202.6118070352823,
+        "p99": 1484.3878338579088
+      },
+      "gap_ms": {
+        "n": 546,
+        "p50": 37.17643301934004,
+        "p95": 245.84652110934258,
+        "p99": 281.69461502693594
+      },
+      "total_ms": {
+        "n": 24,
+        "p50": 1420.8331699483097,
+        "p95": 2240.2819579001516,
+        "p99": 2402.910803910345
+      }
+    },
+    {
+      "concurrency": 4,
+      "requests": 24,
+      "requests_per_s": 1.236705798807802,
+      "first_ms": {
+        "n": 24,
+        "p50": 370.2096289489418,
+        "p95": 1366.2362918257713,
+        "p99": 1914.8794619832188
+      },
+      "gap_ms": {
+        "n": 546,
+        "p50": 62.62004212476313,
+        "p95": 310.2186140604317,
+        "p99": 505.4651808459312
+      },
+      "total_ms": {
+        "n": 24,
+        "p50": 3127.029340947047,
+        "p95": 3378.337545087561,
+        "p99": 4042.5492480862886
+      }
+    }
+  ],
+  "trace": {
+    "fair": {
+      "events": {
+        "admit": 29,
+        "step": 549,
+        "finish": 27,
+        "cancel": 2
+      },
+      "decode_batches_by_requests": {
+        "1": 397,
+        "2": 79
+      },
+      "maximum_shared_pages": 0,
+      "admission_wait_us": {
+        "n": 29,
+        "median": 40,
+        "maximum": 250521
+      },
+      "prefill_step_us": {
+        "n": 73,
+        "median": 241282,
+        "maximum": 654195
+      },
+      "decode_step_us": {
+        "n": 476,
+        "median": 22959.5,
+        "maximum": 52119
+      },
+      "between_calls_wall_us": {
+        "n": 548,
+        "median": 39.0,
+        "maximum": 926314
+      }
+    },
+    "profile": {
+      "events": {
+        "admit": 47,
+        "step": 737,
+        "finish": 46,
+        "cancel": 1
+      },
+      "decode_batches_by_requests": {
+        "1": 485,
+        "2": 94,
+        "3": 37,
+        "4": 34
+      },
+      "maximum_shared_pages": 0,
+      "admission_wait_us": {
+        "n": 47,
+        "median": 57,
+        "maximum": 236448
+      },
+      "prefill_step_us": {
+        "n": 87,
+        "median": 207884,
+        "maximum": 730112
+      },
+      "decode_step_us": {
+        "n": 650,
+        "median": 23084.0,
+        "maximum": 185015
+      },
+      "between_calls_wall_us": {
+        "n": 736,
+        "median": 48.0,
+        "maximum": 1128174
+      }
+    },
+    "cancel": {
+      "events": {
+        "admit": 6,
+        "step": 66,
+        "finish": 5,
+        "cancel": 1
+      },
+      "decode_batches_by_requests": {
+        "1": 29
+      },
+      "maximum_shared_pages": 32,
+      "admission_wait_us": {
+        "n": 6,
+        "median": 19.0,
+        "maximum": 25422
+      },
+      "prefill_step_us": {
+        "n": 37,
+        "median": 321150,
+        "maximum": 946412
+      },
+      "decode_step_us": {
+        "n": 29,
+        "median": 23530,
+        "maximum": 30853
+      },
+      "between_calls_wall_us": {
+        "n": 65,
+        "median": 46,
+        "maximum": 158161
+      }
+    }
+  },
+  "memory": {
+    "aligned": {
+      "interval_s": 0.1,
+      "samples": 5721,
+      "peak_device_bytes": 27352829952
+    },
+    "profile": {
+      "interval_s": 0.1,
+      "samples": 397,
+      "peak_device_bytes": 26690260992
+    }
+  },
+  "cancel": {
+    "shared_pages": 32,
+    "cancelled_at": 8194,
+    "sibling_matches": true,
+    "rollback": true,
+    "reused_name": true
+  },
+  "fairness": {
+    "first_short_s": 0.6406542919576168,
+    "cancel_to_next_completion_s": 2.4624692238867283,
+    "cancel_to_retire_ms": 257.494,
+    "shorts_before_long": 1,
+    "all_match": true
+  },
+  "boundaries": {
+    "on": [
+      {
+        "input": 255,
+        "output": 192,
+        "stop": "eos",
+        "matches": true
+      },
+      {
+        "input": 256,
+        "output": 182,
+        "stop": "eos",
+        "matches": true
+      },
+      {
+        "input": 257,
+        "output": 160,
+        "stop": "eos",
+        "matches": true
+      }
+    ],
+    "off": [
+      {
+        "input": 255,
+        "output": 192,
+        "stop": "eos",
+        "matches": true
+      },
+      {
+        "input": 256,
+        "output": 182,
+        "stop": "eos",
+        "matches": true
+      },
+      {
+        "input": 257,
+        "output": 160,
+        "stop": "eos",
+        "matches": true
+      }
+    ]
+  },
+  "aligned": [
+    {
+      "restored": 131072,
+      "bytes": 832415175,
+      "branches": 3,
+      "rollback": true,
+      "replay": true,
+      "tp": 1
+    }
+  ],
+  "fixed": [
+    {
+      "restored": 257,
+      "bytes": 67680957,
+      "branches": 3,
+      "rollback": true,
+      "replay": true,
+      "tp": 1
+    },
+    {
+      "restored": 257,
+      "bytes": 67680956,
+      "branches": 3,
+      "rollback": true,
+      "replay": true,
+      "tp": 1
+    }
+  ]
+}

@@ -8,7 +8,7 @@
 
 ## 1. 从现有实现迁移
 
-集成开发版的[构建脚本](../runtime/build.sh)提取指定版本的 Radiance，应用适配补丁，再由[链接脚本](../runtime/link.py)把核心和七个模块链接到安装包。安装后可独立启动。该路径的构建、调度、模型执行和转换仍依赖上游实现。独立的 [Direct CLI](native-engine/direct.md) 已能加载权重并运行 TP1 和 TP2。以下是新服务的目标分工，尚未整套交付。
+集成开发版的[构建脚本](../runtime/build.sh)提取指定版本的 Radiance，应用适配补丁，再由[链接脚本](../runtime/link.py)把核心和七个模块链接到安装包。安装后可独立启动。该路径的构建、调度、模型执行和转换仍依赖上游实现。独立的 [Direct CLI](native-engine/direct.md) 已能加载权重并运行 TP1 和 TP2。[Rust 服务](native-engine/service.md)已接入 Direct，以下分工涵盖已实现功能和后续目标。
 
 | 现有部分 | 处置方式 | 独立性检查 |
 |---|---|---|

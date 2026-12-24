@@ -2,7 +2,7 @@
 
 [架构图](#数据流和资源归属) · [TP1、TP2 和 MTP 实测](../../benchmarks/results/20261224-direct-parallel/README.md) · [首版与 ATen 的差异](../../benchmarks/results/20261224-direct/README.md) · [进度表](progress.md) · [历史 ATen 对照](run.md)
 
-本文描述现有 CLI。未来的 [Rust + Tokio 服务架构与迁移计划](rust-control-plane.md)沿用同一个 Direct 执行器。当前构建无需 Rust。
+本文描述现有 CLI。[Rust + Tokio 服务](service.md)通过 [C ABI](../../include/radeoncptc/direct.h)调用同一个 Direct 执行器。当前构建无需 Rust。
 
 `rcptc-direct` 从 RAD 文件读取 Qwen4-35B-A3B，完成整段 Prefill、增量 Decode 和贪心采样。编译和运行 ID 接口都只需 C++、HIP、rocBLAS 和本仓库内核。默认单卡，单流。旧 ATen 实验程序是单独的目标，Direct 没有回退到它的代码。现有集成版服务保持不变。
 
@@ -114,4 +114,4 @@ PYTHONPATH=python python3 -m rcptc_native.direct \
 
 将构建参数中的 `BUILD_TESTING` 改为 `ON` 并构建全部目标，可在空闲 GPU 上运行 `ctest --test-dir build-direct --output-on-failure`。仓库的完整测试套件额外需要 Python。单独构建和使用 ID 程序无此要求。固定模型复测命令见[实测报告](../../benchmarks/results/20261224-direct-parallel/README.md)。
 
-这个版本支持 TP1、TP2、贪心、可选 MTP 和关闭 MTP 时的离线交错请求。尚未接入 DFlash2、跨请求共享前缀、SSD 快照、并行批量前向或 HTTP 服务。旧路径的数值对齐、恢复能力及吞吐数据不能沿用到这里。
+CLI 支持 TP1、TP2、贪心、可选 MTP 和关闭 MTP 时的离线交错请求。多请求合批 Decode、HTTP、跨请求共享前缀与 SSD 快照使用[独立服务](service.md)调用同一份 Direct 库。[服务测试报告](../../benchmarks/results/20261224-service/README.md)单列了并发、恢复和故障测试。DFlash2 尚未接入 Direct。

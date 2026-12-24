@@ -2,6 +2,8 @@
 
 [开发路线图](../../ROADMAP.md#独立引擎实施顺序) · [架构与数据流](../native-runtime.md) · [现有集成版使用说明](../runtime.md)
 
+**[独立服务快速开始](service.md)** · [服务测试报告](../../benchmarks/results/20261224-service/README.md)
+
 **[当前主线计划与架构图](rust-control-plane.md)** · Rust + Tokio 管理请求和会话，C++ Direct 负责逐轮执行，HIP 承担计算。开发顺序见 [M1–M8](rust-control-plane.md#实施顺序)。本页保留原八阶段的能力定义、共用协议和历史验证。
 
 **[P0–P2 最新进展](progress.md)** · 查看独立引擎接管服务前的九项任务、下一步和实测记录。

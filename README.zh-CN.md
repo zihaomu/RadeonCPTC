@@ -1,12 +1,23 @@
 # RadeonCPTC
 
-[安装与快速开始](docs/runtime.md) · [测试详情](benchmarks/results/20261223-tp1/README.md) · [独立引擎设计](docs/native-runtime.md) · [八阶段实施计划](docs/native-engine/README.md) · [开发路线图](ROADMAP.md) · [开发记录](CHANGELOG.md)
+[独立服务](docs/native-engine/service.md) · [集成版快速开始](docs/runtime.md) · [测试详情](benchmarks/results/20261223-tp1/README.md) · [独立引擎设计](docs/native-runtime.md) · [八阶段实施计划](docs/native-engine/README.md) · [开发路线图](ROADMAP.md) · [开发记录](CHANGELOG.md)
 
 **1.0.0-dev 开发版**面向 AMD Radeon AI PRO R9700（gfx1201），可运行 Qwen4-35B-A3B 的单卡、双卡推理和 HTTP 服务。支持正式 IQR-V4 和校准后的 CPTC Down 整模。CPU [编解码器](docs/format.md)支持 2、3、4 bit，HIP 计算路径使用 CPTC4 权重和 A8 激活。
 
 ## Direct 原生引擎
 
-**开发主线** · [Rust + Tokio 调度、C++ Direct 执行与 HIP 计算](docs/native-engine/rust-control-plane.md)。Rust 将管理请求、会话和 GPU、RAM、NVMe 三级存储，通过批次级 C ABI 驱动 Direct。新服务尚在规划阶段，当前可运行 Direct CLI，下方 HTTP 快速开始使用集成版。
+**[安装与启动 Rust 服务](docs/native-engine/service.md)** · [架构与里程碑](docs/native-engine/rust-control-plane.md) · [服务实测](benchmarks/results/20261224-service/README.md)
+
+Rust + Tokio 负责请求调度、会话和存储策略，通过批次级 C ABI 驱动 C++ Direct 与 HIP。独立服务支持文本流式生成、连续批处理、取消、跨进程恢复和 Agent 分支。使用匹配的 CPTC4 Down 权重与分词器，按实际部署设置 `MODEL` 和 `TOKENIZER`。
+
+单卡贪心、关闭推测时，8K 和 128K 的首段可见文本分别在 5.36 秒和 96.91 秒到达。各测一次，均达到 192 token 上限，文本与 CLI 一致。另一次会话测试中，模型已就绪时从 NVMe 恢复 128K 状态并续写 8 枚 token 用时 0.95 秒。[测量条件与限制](benchmarks/results/20261224-service/README.md)
+
+```bash
+# 需要 Linux、ROCm、rocBLAS、CMake、Ninja、C/C++17、Rust 1.90 和 Cargo。
+bash runtime/build-direct.sh out/direct-build out/direct-01
+HIP_VISIBLE_DEVICES=0 out/direct-01/bin/rcptc-service --model "$MODEL" --tokenizer "$TOKENIZER" \
+  --listen 127.0.0.1:8140 --context 16384 --slots 4 --graph --bf16-index
+```
 
 [快速开始](docs/native-engine/direct.md) · [双卡架构图](docs/native-engine/direct-architecture.png) · [实测与复测](benchmarks/results/20261224-direct-parallel/README.md) · [进度表](docs/native-engine/progress.md)
 
@@ -42,7 +53,7 @@ Direct 使用 C++、HIP 和 rocBLAS，执行时无需 PyTorch、ATen 或集成�
 
 表中各项均为中位数。8K、128K 各测 16 条请求，近 1M 测 4 条，均关闭前缀复用。近 1M 实际输入 1,048,256 个 token，单卡有 1 条、双卡有 3 条回答达到 256 token 输出上限。[测试详情](benchmarks/results/20261223-tp1/README.md) · [精度验证](benchmarks/results/20261222-full/quality.md)
 
-## 快速开始
+## 集成版快速开始
 
 从源码构建和转换 BF16 请阅读[使用指南](docs/runtime.md)。已安装并持有相应权重时可直接运行以下命令。按本机映射指定可用设备。
 

@@ -2,7 +2,9 @@
 
 [九项任务](#九项任务) · [验收清单](#验收清单) · [真机基线](#真机基线) · [进展记录](#进展记录) · [八阶段计划](README.md) · [构建与复现](run.md)
 
-**2026-12-24 · [主线计划与架构图](rust-control-plane.md)**　确定 Rust + Tokio 管理服务、调度和分层存储，C++ Direct 管理逐轮执行与物理资源，HIP 负责计算。新服务实现和实测待开始。[下一项 M1](rust-control-plane.md#首批提交) 固定 CLI 对照，拆出共用执行器与 C ABI。下方旧原型的完成数不计入新服务验收。
+**2026-12-24 · [独立服务](service.md)**　Rust 已接入 C++ Direct，支持多槽连续批处理、HTTP/SSE、快照和分支。TP2 多槽与单槽推测分开验证。[里程碑](rust-control-plane.md#实施顺序) · [测试证据与限制](../../benchmarks/results/20261224-service/README.md)。旧版九项任务的计数不变。
+
+**2026-12-24 · [主线计划与架构图](rust-control-plane.md)**　确定 Rust + Tokio 管理服务、调度和分层存储，C++ Direct 管理逐轮执行与物理资源，HIP 负责计算。[首批任务](rust-control-plane.md#首批提交)先固定 CLI 对照，拆出共用执行器与 C ABI。下方旧原型的完成数不计入新服务验收。
 
 **2026-12-24 · [Direct 原生 Prefill、TP2 和 MTP](../../benchmarks/results/20261224-direct-parallel/README.md)**　执行器已接入有效专家分块、TP1 临时展开、双卡路由专家与词表投影分片，以及一至三个草稿的验证和回滚。单卡和双卡各四组模式在 11 条短请求上全部逐 ID 对齐。8K 和 128K 的结果以报告中的实际配置为准。
 
@@ -101,6 +103,9 @@
 
 | 日期 | 涉及任务 | 变化与结论 | 证据 |
 |---|---|---|---|
+| 2026-12-24 | 03、06、07、08 | 分块边界回归、取消与安装包实测 | [分块修复](https://github.com/zihaomu/RadeonCPTC/commit/bf32d56) · [取消与跟踪](https://github.com/zihaomu/RadeonCPTC/commit/3979e5d) · [恢复测量](https://github.com/zihaomu/RadeonCPTC/commit/4f4c8e6) · [在线聊天](https://github.com/zihaomu/RadeonCPTC/commit/d657cc9) · [测试报告](../../benchmarks/results/20261224-service/README.md) |
+| 2026-12-24 | 03、08 | 共用执行器、Rust 驱动与流式连续批处理 | [M1](https://github.com/zihaomu/RadeonCPTC/commit/d92530f) · [M2](https://github.com/zihaomu/RadeonCPTC/commit/ac7b565) · [M3](https://github.com/zihaomu/RadeonCPTC/commit/eecfb7a) · [M4](https://github.com/zihaomu/RadeonCPTC/commit/d76658c) |
+| 2026-12-24 | 06–09 | 持久化、分支、双卡错误隔离和独立安装 | [M5](https://github.com/zihaomu/RadeonCPTC/commit/451b5d6) · [M6](https://github.com/zihaomu/RadeonCPTC/commit/9fa3ff3) · [M7](https://github.com/zihaomu/RadeonCPTC/commit/a642190) · [M8](https://github.com/zihaomu/RadeonCPTC/commit/9a500d1) |
 | 2026-12-24 | 03、06–09 | 确定 Rust 服务与 Direct 的分工、迁移顺序和验收方法。仅更新文档，未做新实测。 | [实施计划](rust-control-plane.md) · [Direct 基线](../../benchmarks/results/20261224-direct-parallel/README.md) |
 | 2026-12-23 | 01、03–06 | 增加外部权重及同权重运行时对照，拆分模板与生成上限。双卡合并传输，新增 QSA、GDN 图。 | [任务表现、计时与边界](../../benchmarks/results/20261223-native-focus/README.md) |
 | 2026-12-23 | 01、06 | 延长到自然停止，单卡、双卡 148 步相同。两者均未完成加法函数任务，保留失败样本。 | [逐步记录](../../benchmarks/results/20261223-native-triad/continuation.json) |

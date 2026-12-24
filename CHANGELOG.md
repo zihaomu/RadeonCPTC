@@ -1,5 +1,9 @@
 # Milestones
 
+## Direct service on Radeon · 2026-12-24
+
+The [independent service](docs/native-engine/service.md) runs the same native executor as the C++ CLI. Rust handles request queues, SSE, session publication and tiered storage. Direct supports independent decode rows, versioned slot handles, shared sealed KV pages and explicit drain. The [qualification report](benchmarks/results/20261224-service/README.md) separates service, CLI and restart measurements. A separate test executable simulates a missing TP2 acknowledgement. The existing integrated package retains its entry points.
+
 ## Rust service and Direct execution plan · 2026-12-24
 
 The [mainline plan](docs/native-engine/rust-control-plane.md) assigns request scheduling and tiered session storage to Rust and Tokio. C++ Direct will own device execution and HIP resource lifetimes. The first milestone extracts a shared executor and a batch C ABI for the CLI and Rust driver. This decision changes documentation only. The Rust service and its hardware qualification are pending.

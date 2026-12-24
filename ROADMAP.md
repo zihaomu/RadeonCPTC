@@ -4,7 +4,7 @@
 
 **主线决策 · 2026-12-24**　采用 [Rust + Tokio 控制层、C++ Direct 执行层、HIP 计算层](docs/native-engine/rust-control-plane.md)。先把已运行的 Direct CLI 拆出可调用的库和 C ABI，再接入 Rust 请求调度、流式服务、会话恢复与 GPU、RAM、NVMe 三级存储。首批开发任务见[提交清单](docs/native-engine/rust-control-plane.md#首批提交)。
 
-现有集成开发版在 Radeon AI PRO R9700（gfx1201）上运行 Qwen4-35B-A3B，构建时引入 Radiance 核心。[Direct CLI](docs/native-engine/direct.md) 已能独立运行。Rust 服务仍待实现，默认 HTTP 入口保持不变。
+现有集成开发版在 Radeon AI PRO R9700（gfx1201）上运行 Qwen4-35B-A3B，构建时引入 Radiance 核心。[Direct CLI](docs/native-engine/direct.md) 已能独立运行。[Rust 服务](docs/native-engine/service.md)是新部署的主线入口，集成版命令保持兼容。进展见[服务实测](benchmarks/results/20261224-service/README.md)。
 
 ## 独立引擎实施顺序
 
