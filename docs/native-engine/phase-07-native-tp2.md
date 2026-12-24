@@ -2,6 +2,8 @@
 
 [上一阶段 · Agent 分支](phase-06-agent-fork.md) · [总览](README.md) · [下一阶段 · 自适应推理](phase-08-adaptive-inference.md)
 
+**服务主线** · [Direct 的双卡路径](direct.md#数据流和资源归属)分片路由专家和词表投影。下方首版实测中的 QSA、GDN 分片属于早期执行器。新服务按 [M7](rust-control-plane.md#实施顺序) 验收。
+
 **首版实测** · [260fdbf](https://github.com/zihaomu/RadeonCPTC/commit/260fdbf26d26ef3bc40fd31599cd590f3c460e22) · [交付记录与边界](../../benchmarks/results/20261223-native-engine/README.md) · [复现](run.md)
 
 Python 参考路径只分片路由专家，支持双向 peer 和主机暂存。独立 C++ TP2 使用单进程控制两张 R9700，要求双向 peer。40 层路由专家按输出通道切分，10 层 QSA 各卡持有一个 KV 头和八个查询头，30 层 GDN 各卡推进 16 个 V 状态头。选块、稠密投影、PLE、保护专家、共享专家和采样仍在 rank 0。批接口会拆分并重新拼合缓存，连续生成保留各卡状态。[构建与复现](run.md)

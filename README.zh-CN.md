@@ -6,6 +6,8 @@
 
 ## Direct 原生引擎
 
+**开发主线** · [Rust + Tokio 调度、C++ Direct 执行与 HIP 计算](docs/native-engine/rust-control-plane.md)。Rust 将管理请求、会话和 GPU、RAM、NVMe 三级存储，通过批次级 C ABI 驱动 Direct。新服务尚在规划阶段，当前可运行 Direct CLI，下方 HTTP 快速开始使用集成版。
+
 [快速开始](docs/native-engine/direct.md) · [双卡架构图](docs/native-engine/direct-architecture.png) · [实测与复测](benchmarks/results/20261224-direct-parallel/README.md) · [进度表](docs/native-engine/progress.md)
 
 Direct 使用 C++、HIP 和 rocBLAS，执行时无需 PyTorch、ATen 或集成服务。下表为 Qwen4-35B-A3B、CPTC4 Down、MAD Gate/Up、i4r KV、R9700、Batch 1 的本地 CLI 结果。TP1 使用整步图，TP2 切分路由专家和词表投影，常驻展开后的 INT8 专家权重。

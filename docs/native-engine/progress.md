@@ -2,9 +2,11 @@
 
 [九项任务](#九项任务) · [验收清单](#验收清单) · [真机基线](#真机基线) · [进展记录](#进展记录) · [八阶段计划](README.md) · [构建与复现](run.md)
 
+**2026-12-24 · [主线计划与架构图](rust-control-plane.md)**　确定 Rust + Tokio 管理服务、调度和分层存储，C++ Direct 管理逐轮执行与物理资源，HIP 负责计算。新服务实现和实测待开始。[下一项 M1](rust-control-plane.md#首批提交) 固定 CLI 对照，拆出共用执行器与 C ABI。下方旧原型的完成数不计入新服务验收。
+
 **2026-12-24 · [Direct 原生 Prefill、TP2 和 MTP](../../benchmarks/results/20261224-direct-parallel/README.md)**　执行器已接入有效专家分块、TP1 临时展开、双卡路由专家与词表投影分片，以及一至三个草稿的验证和回滚。单卡和双卡各四组模式在 11 条短请求上全部逐 ID 对齐。8K 和 128K 的结果以报告中的实际配置为准。
 
-双卡仍以 GPU 0 承担注意力和递归计算。多槽和 MTP 不能同时启用，TP2 暂用显式流。下一步应单独计量长输入的 QSA 成本，评估注意力分片和基于实际接受率的草稿深度选择。旧版的 HTTP、持久化和跨后端一致性门槛继续独立跟踪。
+双卡仍以 GPU 0 承担注意力和递归计算。多槽和 MTP 不能同时启用，TP2 暂用显式流。执行层继续跟踪长输入的 QSA 成本、注意力分片和基于实际接受率的草稿深度选择。旧版的 HTTP、持久化和跨后端一致性门槛继续独立跟踪。
 
 **2026-12-24 · [Direct](direct.md)**　新增独立 C++ / HIP 执行器，覆盖 40 层 Qwen4、分页 i4r、槽位隔离、整步图重放和设备端贪心采样。新版本开关图及双槽交错的 11 条响应逐 ID 和停止原因一致。ATen 对照与 Direct 在两个不同长度的代码输入上发生分歧。单卡 128 token 短输入 16.20 → 43.96 tok/s，8K 代码题两次为 36.27 和 42.24 tok/s。最终安装版的 128K 加法题为 701.34 tok/s Prefill、40.77 tok/s Decode，函数通过 AST 检查，回答达到 192 token 上限。[数据和复测方法](../../benchmarks/results/20261224-direct/README.md)
 
@@ -99,6 +101,7 @@
 
 | 日期 | 涉及任务 | 变化与结论 | 证据 |
 |---|---|---|---|
+| 2026-12-24 | 03、06–09 | 确定 Rust 服务与 Direct 的分工、迁移顺序和验收方法。仅更新文档，未做新实测。 | [实施计划](rust-control-plane.md) · [Direct 基线](../../benchmarks/results/20261224-direct-parallel/README.md) |
 | 2026-12-23 | 01、03–06 | 增加外部权重及同权重运行时对照，拆分模板与生成上限。双卡合并传输，新增 QSA、GDN 图。 | [任务表现、计时与边界](../../benchmarks/results/20261223-native-focus/README.md) |
 | 2026-12-23 | 01、06 | 延长到自然停止，单卡、双卡 148 步相同。两者均未完成加法函数任务，保留失败样本。 | [逐步记录](../../benchmarks/results/20261223-native-triad/continuation.json) |
 | 2026-12-23 | 01、03–06 | 新增固定累加顺序、原生 C++ 图重放与 QSA、GDN 双卡分片。8K 和 128K 回归通过，双卡加速集中在 Prefill。 | [内核](https://github.com/zihaomu/RadeonCPTC/commit/258073d) · [执行器](https://github.com/zihaomu/RadeonCPTC/commit/f9ffce8) · [实测报告](../../benchmarks/results/20261223-native-triad/README.md) |

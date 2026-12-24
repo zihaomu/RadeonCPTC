@@ -2,6 +2,8 @@
 
 [架构图](#数据流和资源归属) · [TP1、TP2 和 MTP 实测](../../benchmarks/results/20261224-direct-parallel/README.md) · [首版与 ATen 的差异](../../benchmarks/results/20261224-direct/README.md) · [进度表](progress.md) · [历史 ATen 对照](run.md)
 
+本文描述现有 CLI。未来的 [Rust + Tokio 服务架构与迁移计划](rust-control-plane.md)沿用同一个 Direct 执行器。当前构建无需 Rust。
+
 `rcptc-direct` 从 RAD 文件读取 Qwen4-35B-A3B，完成整段 Prefill、增量 Decode 和贪心采样。编译和运行 ID 接口都只需 C++、HIP、rocBLAS 和本仓库内核。默认单卡，单流。旧 ATen 实验程序是单独的目标，Direct 没有回退到它的代码。现有集成版服务保持不变。
 
 ## 构建与启动

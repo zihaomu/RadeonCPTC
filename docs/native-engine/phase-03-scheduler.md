@@ -2,6 +2,8 @@
 
 [上一阶段 · 执行器](phase-02-qwen4-executor.md) · [总览](README.md) · [下一阶段 · 持久化](phase-04-persistent-inference.md)
 
+**服务主线** · [Rust + Tokio 调度计划](rust-control-plane.md#谁做决定)明确请求与设备的所有权。下方已勾选条目记录早期原型，Direct 服务按 M2–M5 复测。
+
 **首版实测** · [5bbc952](https://github.com/zihaomu/RadeonCPTC/commit/5bbc95208bb0f690e9066a597439e0c4ea63ca3e) · [交付记录与边界](../../benchmarks/results/20261223-native-engine/README.md) · [复现](run.md)
 
 连续批处理、取消、背压和按域前缀复用已运行。8c59969 接通暂停与恢复。b408d5c 的压缩前缀树按域索引完整提交点，LRU 限制保留数。已验证 8K 匹配只复用 6K 完整状态及 2,000 次随机操作，服务级并发仍待验收。

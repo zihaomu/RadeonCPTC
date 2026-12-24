@@ -6,6 +6,8 @@
 
 ## Direct native engine
 
+**Main development direction** · [Rust + Tokio service plan and architecture (中文)](docs/native-engine/rust-control-plane.md). Rust will manage requests, sessions and GPU/RAM/NVMe placement. A batch-level C ABI will connect it to the C++ Direct executor and HIP kernels. The service is planned. The CLI below runs today, and the existing HTTP quick start uses the integrated runtime.
+
 [Quick start (中文)](docs/native-engine/direct.md) · [Architecture diagram (中文)](docs/native-engine/direct-architecture.png) · [Measurements and reproduction](benchmarks/results/20261224-direct-parallel/README.md) · [Progress](docs/native-engine/progress.md)
 
 Direct runs Qwen4 in C++, HIP and rocBLAS without PyTorch, ATen or the integrated service. The local CLI runs below use Qwen4-35B-A3B, CPTC4 Down, MAD Gate/Up, i4r KV, R9700, batch 1. TP1 uses full-step graphs. TP2 shards the routed experts and output vocabulary, with resident INT8 expert operands.

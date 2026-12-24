@@ -2,9 +2,13 @@
 
 **当前版本为 1.0.0-dev。** [独立引擎设计](docs/native-runtime.md) · [安装与快速开始](docs/runtime.md) · [单卡与双卡实测](benchmarks/results/20261223-tp1/README.md) · [开发记录](CHANGELOG.md)
 
-现有开发版在 Radeon AI PRO R9700（gfx1201）上运行 Qwen4-35B-A3B。安装后 CLI 和服务可自行启动，构建时仍会引入 Radiance 核心。后续目标是只保留通过独立验证的内核及必要的来源和许可声明，由 RadeonCPTC 自行负责调度、执行、存储和工具链。
+**主线决策 · 2026-12-24**　采用 [Rust + Tokio 控制层、C++ Direct 执行层、HIP 计算层](docs/native-engine/rust-control-plane.md)。先把已运行的 Direct CLI 拆出可调用的库和 C ABI，再接入 Rust 请求调度、流式服务、会话恢复与 GPU、RAM、NVMe 三级存储。首批开发任务见[提交清单](docs/native-engine/rust-control-plane.md#首批提交)。
+
+现有集成开发版在 Radeon AI PRO R9700（gfx1201）上运行 Qwen4-35B-A3B，构建时引入 Radiance 核心。[Direct CLI](docs/native-engine/direct.md) 已能独立运行。Rust 服务仍待实现，默认 HTTP 入口保持不变。
 
 ## 独立引擎实施顺序
+
+[主线里程碑 M1–M8](docs/native-engine/rust-control-plane.md#实施顺序)决定后续开发顺序。下表保留原 Phase 1–8 的能力定义和验收条件，旧原型的通过项在新服务上单独复测。
 
 [独立引擎进度跟踪](docs/native-engine/progress.md)按 P0、P1、P2 列出九项工作、验收条件、当前问题和最近提交。
 

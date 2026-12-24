@@ -1,5 +1,9 @@
 # Milestones
 
+## Rust service and Direct execution plan · 2026-12-24
+
+The [mainline plan](docs/native-engine/rust-control-plane.md) assigns request scheduling and tiered session storage to Rust and Tokio. C++ Direct will own device execution and HIP resource lifetimes. The first milestone extracts a shared executor and a batch C ABI for the CLI and Rust driver. This decision changes documentation only. The Rust service and its hardware qualification are pending.
+
 ## Native prefill, tensor parallelism and MTP · 2026-12-24
 
 [Direct](docs/native-engine/direct.md) now compacts live expert tiles, shares grouped V decoding and reuses a TP1 prefill workspace. TP2 shards routed expert banks and vocabulary rows. Native MTP verifies up to three drafts and commits only the accepted recurrent state. [Hardware measurements](benchmarks/results/20261224-direct-parallel/README.md) include 8K and 128K prompts, acceptance counts and comparisons with greedy output.
