@@ -63,7 +63,7 @@ __global__ void combine_experts(const B* routed,const int* inverse,const float* 
     int i=blockIdx.x*256+threadIdx.x,row=i/2048;
     float sum=0;
     for(int j=row*8;j<row*8+8;j++)
-        sum+=gates[j]*f(routed[inverse[j]*2048+i%2048]);
+        sum+=gates[j]*f(routed[(inverse?inverse[j]:j)*2048+i%2048]);
     output[i]=sum+f(shared[i])*sigmoid(f(gate[row]));
 }
 // One wave computes two rows of a single expert. Each 16-lane group
@@ -176,6 +176,18 @@ inline void parallel_experts(Math& op,Peer& peer,Expert here,Expert there,int ro
     peer.calls++;
     peer.bytes+=bytes+rows*N*sizeof(B);
 }
+template<int N,int K>
+inline void prompt_mm(Math& op,const int* ends,const Tile* tiles,int rows,Expert bank,
+                      const I* x,const float* xs,B* y) {
+    if(op.temp_weights && rows>=8*256) {
+        bank.cache=op.temp_weights;
+        materialize<<<dim3(N*K/8/256,256),256,0,op.s>>>(bank.codes,bank.book,bank.cache,K,ends);
+        tile_mm<N,K,true>(op.s,ends,tiles,rows,bank,x,xs,y);
+    } else {
+        tile_mm<N,K,false>(op.s,ends,tiles,rows,bank,x,xs,y);
+    }
+}
+
 inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nullptr) {
     auto& buf=op.scratch;
     Mark mark(buf);
@@ -199,12 +211,12 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
     distribute<<<rows,256,0,s>>>(x,inverse,src);
     check(rcptc_transform(src,a,scales,rows,2048,false,s));
     if(peer) parallel_experts<512,2048>(op,*peer,l.gu,l.gu_peer,rows,ids,inverse,ends,tiles,a,scales,gu);
-    else if(m==1) expert_mv<1024,2048><<<dim3(128,8),128,0,s>>>(l.gu,ids,inverse,a,scales,gu);
-    else tile_mm<1024,2048,false>(s,ends,tiles,rows,l.gu,a,scales,gu);
+    else if(m==1 || op.strict) expert_mv<1024,2048><<<dim3(128,rows),128,0,s>>>(l.gu,ids,inverse,a,scales,gu);
+    else prompt_mm<1024,2048>(op,ends,tiles,rows,l.gu,a,scales,gu);
     check(rcptc_transform(gu,a,scales,rows,512,true,s));
     if(peer) parallel_experts<1024,512>(op,*peer,l.down,l.down_peer,rows,ids,inverse,ends,tiles,a,scales,result);
-    else if(m==1) expert_mv<2048,512><<<dim3(256,8),128,0,s>>>(l.down,ids,inverse,a,scales,result);
-    else tile_mm<2048,512,false>(s,ends,tiles,rows,l.down,a,scales,result);
+    else if(m==1 || op.strict) expert_mv<2048,512><<<dim3(256,rows),128,0,s>>>(l.down,ids,inverse,a,scales,result);
+    else prompt_mm<2048,512>(op,ends,tiles,rows,l.down,a,scales,result);
     // One route per expert per token at most. Empty protected runs exit on
     // the device. The unquantized branch must use the original BF16 input.
     for(int e:l.protected_ids) {

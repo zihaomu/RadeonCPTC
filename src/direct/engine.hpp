@@ -1,32 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "attention.hpp"
-#include "moe.hpp"
+#include "predictor.hpp"
 #include "weights.hpp"
 
 namespace direct {
-constexpr int vocab_size=248320;
-constexpr int scan_size=32*128*128;
-struct Candidate {float value;int id;};
-__global__ void argmax(const B* logits,Candidate* blocks,int* output) {
-    int i=blockIdx.x*256+threadIdx.x;
-    float v=-INFINITY;
-    int id=vocab_size;
-    if(logits) {
-        if(i<vocab_size) {v=f(logits[i]);id=i;}
-    } else {
-        for(;i<(vocab_size+255)/256;i+=256) {
-            Candidate next=blocks[i];
-            if(next.value>v || (next.value==v && next.id<id)) {v=next.value;id=next.id;}
-        }
-    }
-    float peak=reduce<true>(v);
-    int result=-int(reduce<true>(peak==v?-float(id):-float(vocab_size)));
-    if(!threadIdx.x) {
-        if(output) *output=isfinite(peak)?result:-1;
-        else blocks[blockIdx.x]={peak,result};
-    }
-}
 struct Graph {
     hipGraphExec_t exec=nullptr;
     Graph()=default;
@@ -54,6 +31,7 @@ struct Prompt {
     bool done=false;
     Clock::time_point begin,first,last;
     int64_t capture_us=0,replays=0;
+    int rounds=0,proposed=0,accepted=0;
     bool eos() const {return tokens.back()==248044 || tokens.back()==248046;}
 };
 struct Staging {
@@ -80,9 +58,11 @@ struct Runner {
     float *gdn,*conv,*ple_history;
     KV kv[10];
     Staging pinned;
+    std::unique_ptr<Predictor> predictor;
+    Graph proposer,verifier;
     std::vector<Graph> graphs;
 
-    Runner(const Model& m,int cap,int block,int requests,bool replay,bool bf16,Peer* other=nullptr):
+    Runner(const Model& m,int cap,int block,int requests,bool replay,bool bf16,Peer* other=nullptr,int depth=0):
         model(m),peer(other),context(cap),chunk(block),page_count((cap+page_size-1)/page_size),
         graph(replay),bf_index(bf16),
         scratch(size_t(block)*((1<<20)+cap)+(4<<20)),
@@ -91,13 +71,14 @@ struct Runner {
         step=cache.take<Step>(1);
         table=cache.take<int>(page_count*requests);
         input=cache.take<int>(block);
-        next=cache.take<int>(1);
+        next=cache.take<int>(depth+1);
         features=cache.take<B>(block*2048);
         gdn=cache.take<float>(requests*30*scan_size);
         conv=cache.take<float>(requests*30*3*8192);
         ple_history=cache.take<float>(requests*9*8192);
+        if(depth) predictor=std::make_unique<Predictor>(model,step,table,page_count,cap,depth,bf16);
         for(auto& group:kv)
-            group={cache.take<KVPage>(page_count),table,step,cache.take<B>(requests*3*128),page_count};
+            group={cache.take<KVPage>(page_count),table,step,cache.take<B>(requests*8*128),page_count};
     }
     ~Runner() {(void)hipStreamSynchronize(queue.s);}
 
@@ -135,10 +116,12 @@ struct Runner {
         send(input,tokens,rows*sizeof(int));
         send(features,z,rows*2048*sizeof(B));
     }
-    void forward(int id,int rows,int bound,bool sample) {
+    void forward(int id,int rows,int bound,bool sample,bool seed=false,bool verify=false) {
         Mark reset(scratch);
         auto s=queue.s;
-        auto h=scratch.take<B>(rows*8192);
+        auto trial=verify?&predictor->versions:nullptr;
+        op.strict=verify;
+        auto h=verify?predictor->verified:scratch.take<B>(rows*8192);
         auto x=scratch.take<B>(rows*2048);
         auto g=scratch.take<B>(rows*4);
         auto y=scratch.take<B>(rows*2048);
@@ -147,12 +130,12 @@ struct Runner {
         int scan=0;
         for(int i=0;i<40;i++) {
             const auto& l=model.layers[i];
-            if(i==1) ple(op,l,step,ple_history,features,h,rows);
+            if(i==1) ple(op,l,step,ple_history,features,h,rows,trial);
             hc(op,l,"attn_",h,x,g,rows);
             if(i%4==3) attention(op,l,kv[i/4],x,y,rows,bound,bf_index);
             else {
                 recurrent(op,l,step,conv+scan*graphs.size()*3*8192,
-                          gdn+(id*30+scan)*scan_size,x,y,rows);
+                          gdn+(id*30+scan)*scan_size,x,y,rows,trial,scan);
                 ++scan;
             }
             inject<<<rows*32,256,0,s>>>(h,g,y);
@@ -160,14 +143,9 @@ struct Runner {
             moe(op,l,x,out,rows,peer);
             inject<<<rows*32,256,0,s>>>(h,g,out);
         }
-        if(sample) {
-            hc(op,model.final,"output_",h+(rows-1)*8192,x,nullptr,1);
-            auto logits=op.proj(x,model.lm,1);
-            constexpr int groups=(vocab_size+255)/256;
-            auto blocks=scratch.take<Candidate>(groups);
-            argmax<<<groups,256,0,s>>>(logits,blocks,nullptr);
-            argmax<<<1,256,0,s>>>(nullptr,blocks,next);
-        }
+        if(seed) predictor->seed(op,h,input,rows,bound==rows);
+        if(sample) sample_rows(op,model.final,model.lm,verify?h:h+(rows-1)*8192,next,verify?rows:1,peer);
+        op.strict=false;
         check(hipGetLastError());
     }
     Prompt admit(std::vector<int> ids,int limit) {
@@ -191,22 +169,73 @@ struct Runner {
         check(hipMemsetAsync(ple_history+slot*9*8192,0,9*8192*sizeof(float),queue.s));
         return req;
     }
+    template<class F> void execute(Graph& g,Prompt& req,F body) {
+        if(!graph) { body();return; }
+        if(!g.exec) {
+            queue.wait();
+            auto start=Clock::now();
+            g.capture(queue.s,body);
+            req.capture_us+=elapsed(start,Clock::now());
+        }
+        check(hipGraphLaunch(g.exec,queue.s));
+        ++req.replays;
+    }
+
+    void speculate(Prompt& req,int limit) {
+        auto& d=*predictor;
+        int n=d.depth+1;
+        auto s=queue.s;
+        stage(req,1);
+        execute(proposer,req,[&]{d.propose(op,input,peer);});
+        auto result=static_cast<int*>(pinned.host);
+        check(hipMemcpyAsync(result,d.drafts,d.depth*sizeof(int),hipMemcpyDeviceToHost,s));
+        queue.wait();
+        auto start=req.tokens.size();
+        for(int i=0;i<d.depth;i++) {
+            require(result[i]>=0 && result[i]<vocab_size,"non-finite draft logits");
+            req.tokens.push_back(result[i]);
+        }
+        stage(req,n);
+        execute(verifier,req,[&]{forward(req.id,n,context,true,false,true);});
+        check(hipMemcpyAsync(result,next,n*sizeof(int),hipMemcpyDeviceToHost,s));
+        queue.wait();
+        int keep=0;
+        bool end=false;
+        for(int i=0;i<n;i++) {
+            int id=result[i];
+            require(id>=0 && id<vocab_size,"non-finite target logits");
+            ++keep;
+            bool accepted=i<d.depth && id==req.tokens[start+i];
+            req.accepted+=accepted;
+            end=id==248044 || id==248046;
+            if(end || !accepted) break;
+        }
+        req.tokens.resize(start);
+        req.tokens.insert(req.tokens.end(),result,result+keep);
+        req.rounds++;
+        req.proposed+=d.depth;
+        req.pos+=keep;
+        d.commit(op,input,keep,gdn,conv,ple_history);
+        check(hipGetLastError());
+        queue.wait();
+        req.last=Clock::now();
+        if(end || int(req.tokens.size())-req.input>=limit) {
+            slots.release(req.id);
+            req.done=true;
+        }
+    }
     void advance(Prompt& req,int limit) {
         bool decode=req.pos>=req.input;
         int rows=decode?1:std::min(chunk,req.input-req.pos);
         bool sample=req.pos+rows>=req.input;
+        if(decode && predictor && limit-(int(req.tokens.size())-req.input)>predictor->depth) {
+            speculate(req,limit);
+            return;
+        }
         stage(req,rows);
-        if(graph && decode) {
-            auto& g=graphs.at(req.id);
-            if(!g.exec) {
-                queue.wait();
-                auto start=Clock::now();
-                g.capture(queue.s,[&]{forward(req.id,1,context,true);});
-                req.capture_us=elapsed(start,Clock::now());
-            }
-            check(hipGraphLaunch(g.exec,queue.s));
-            ++req.replays;
-        } else forward(req.id,rows,req.pos+rows,sample);
+        if(graph && decode)
+            execute(graphs.at(req.id),req,[&]{forward(req.id,1,context,true);});
+        else forward(req.id,rows,req.pos+rows,sample,predictor && !decode);
         auto result=static_cast<int*>(pinned.host);
         if(sample) check(hipMemcpyAsync(result,next,sizeof(int),hipMemcpyDeviceToHost,queue.s));
         queue.wait();

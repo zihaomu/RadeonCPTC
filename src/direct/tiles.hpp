@@ -37,10 +37,12 @@ __device__ inline rcptc_device::i2v expand_word(const unsigned* codes,const I* b
     return a;
 }
 
-// With room on two cards, expand each resident shard once to a tiled INT8
+// With room on two cards, expand each resident shard once to an INT8
 // execution cache. No requantization: the signed bytes are exact LUT results.
-__global__ void materialize(const unsigned* codes,const I* book,I* cache,int k) {
-    int idx=blockIdx.x*256+threadIdx.x;
+__global__ void materialize(const unsigned* codes,const I* book,I* cache,int k,const int* ends=nullptr) {
+    int e=blockIdx.y;
+    if(ends && ends[e]==(e?ends[e-1]:0)) return;
+    int idx=(blockIdx.x+e*gridDim.x)*256+threadIdx.x;
     int col=idx/(k/8),offset=idx%(k/8);
     reinterpret_cast<rcptc_device::i2v*>(cache)[idx]=expand_word(codes,book,col,k,offset);
 }

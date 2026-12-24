@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include "attention.hpp"
+#include "moe.hpp"
+
+namespace direct {
+constexpr int vocab_size=248320;
+struct Candidate {float value;int id;};
+constexpr int vocab_groups=(vocab_size+255)/256;
+__global__ void argmax(const B* logits,Candidate* blocks,int* output) {
+    int i=blockIdx.x*256+threadIdx.x;
+    float v=-INFINITY;
+    int id=vocab_size;
+    blocks+=blockIdx.y*vocab_groups;
+    if(logits) {
+        if(i<vocab_size) {v=f(logits[blockIdx.y*vocab_size+i]);id=i;}
+    } else {
+        for(;i<vocab_groups;i+=256) {
+            Candidate next=blocks[i];
+            if(next.value>v || (next.value==v && next.id<id)) {v=next.value;id=next.id;}
+        }
+    }
+    float peak=reduce<true>(v);
+    int result=-int(reduce<true>(peak==v?-float(id):-float(vocab_size)));
+    if(!threadIdx.x) {
+        if(output) output[blockIdx.y]=isfinite(peak)?result:-1;
+        else blocks[blockIdx.x]={peak,result};
+    }
+}
+// Vocabulary rows are independent. Keep all hidden channels on each
+// device and gather only the second range of logits for stable argmax.
+inline void vocabulary(Peer& peer,Math& op,const B* x,Matrix lm,B* out,int m) {
+    auto& worker=*peer.worker;
+    size_t bytes=m*2048*sizeof(B);
+    require(bytes<=peer.capacity && m>=1 && m<=4,"invalid TP2 vocabulary packet");
+    auto run=[&](hipStream_t stream,Matrix w,const B* a,B* y,int pitch) {
+        int blocks=(w.n+7)/8;
+        if(m==1) gemv<<<blocks,256,0,stream>>>(a,w,y);
+        if(m==2) verify_mv<2><<<blocks,256,0,stream>>>(a,w,y,pitch);
+        if(m==3) verify_mv<3><<<blocks,256,0,stream>>>(a,w,y,pitch);
+        if(m==4) verify_mv<4><<<blocks,256,0,stream>>>(a,w,y,pitch);
+        check(hipGetLastError());
+    };
+    peer.ready.record(op.s);
+    run(op.s,lm,x,out,vocab_size);
+    {
+        OnPeer device;
+        auto s=worker.stream.s;
+        peer.ready.wait(s);
+        auto input=static_cast<B*>(worker.packet.ptr);
+        check(hipMemcpyPeerAsync(input,1,x,0,bytes,s));
+        run(s,worker.lm,input,worker.output,lm.n);
+        for(int i=0;i<m;i++)
+            check(hipMemcpyPeerAsync(out+i*vocab_size+lm.n,0,worker.output+i*lm.n,1,lm.n*sizeof(B),s));
+        worker.done.record(s);
+    }
+    worker.done.wait(op.s);
+    peer.calls++;
+    peer.bytes+=bytes+m*lm.n*sizeof(B);
+}
+inline void sample_rows(Math& op,const Layer& head,Matrix lm,const B* h,int* next,int m,Peer* peer) {
+    Mark mark(op.scratch);
+    auto x=op.scratch.take<B>(m*2048);
+    hc(op,head,"output_",h,x,nullptr,m);
+    auto logits=op.scratch.take<B>(m*vocab_size);
+    if(peer) vocabulary(*peer,op,x,lm,logits,m);
+    else op.linear(x,lm,logits,m);
+    auto blocks=op.scratch.take<Candidate>(vocab_groups*m);
+    argmax<<<dim3(vocab_groups,m),256,0,op.s>>>(logits,blocks,nullptr);
+    argmax<<<dim3(1,m),256,0,op.s>>>(nullptr,blocks,next);
+}
+__global__ void draft_position(Step* dst,const Step* source,int delta) {
+    *dst={source->slot,source->pos+delta};
+}
+template<int Width>
+__global__ void draft_norm(const B* src,const int* ids,const B* weight,B* result) {
+    int row=blockIdx.x;
+    src+=(ids?ids[row]:row)*Width;
+    float sum=0;
+    for(int i=threadIdx.x;i<Width;i+=256) {
+        float a=f(src[i]);
+        sum+=a*a;
+    }
+    float inv=rsqrtf(reduce(sum)/Width+1.e-6f);
+    for(int i=threadIdx.x;i<Width;i+=256)
+        result[row*Width+i]=b(f(src[i])*inv*(1+f(weight[i])));
+}
+__global__ void add_embedding(const B* hidden,const B* features,B* h) {
+    int i=blockIdx.x*256+threadIdx.x;
+    h[i]=b(f(hidden[i])+f(features[i/8192*2048+i%2048]));
+}
+template<int N,int K,bool Gate>
+__global__ void draft_mv(const B* x,const B* bank,const int* ids,B* out) {
+    int r=blockIdx.y,j=blockIdx.x*8+threadIdx.x/32;
+    float result=dot(x+(Gate?r/8:r)*K,bank+(ids[r]*N+j)*K,K);
+    if(threadIdx.x%32==0) out[r*N+j]=b(result);
+}
+inline void draft_moe(Math& op,const Layer& l,const B* x,float* out,int m) {
+    Mark reset(op.scratch);
+    auto& buf=op.scratch;
+    int rows=8*m;
+    auto logits=op.proj(x,l.get("ffn_gate_inp"),m);
+    auto ids=buf.take<int>(rows);
+    auto gates=buf.take<float>(rows);
+    auto gu=buf.take<B>(rows*1024);
+    auto hidden=buf.take<B>(rows*512);
+    auto result=buf.take<B>(rows*2048);
+    auto s=op.s;
+    route<<<m,256,0,s>>>(logits,ids,gates);
+    draft_mv<1024,2048,true><<<dim3(128,rows),256,0,s>>>(x,l.draft_gu,ids,gu);
+    gated<<<dim3(2,rows),256,0,s>>>(gu,hidden,nullptr,0);
+    draft_mv<2048,512,false><<<dim3(256,rows),256,0,s>>>(hidden,l.draft_down,ids,result);
+    auto pair=op.proj(x,l.get("ffn_gate_up_shexp"),m);
+    gated<<<dim3(2,m),256,0,s>>>(pair,hidden,nullptr,0);
+    auto shared=op.proj(hidden,l.get("ffn_down_shexp"),m);
+    auto gate=op.proj(x,l.get("ffn_gate_shexp"),m);
+    combine_experts<<<m*8,256,0,s>>>(result,nullptr,gates,shared,gate,out);
+}
+
+// Layer 40 consumes (trunk hidden[t], token[t+1]) at position t. The draft
+// has its own KV pages but shares the physical-to-logical page assignment.
+// Trunk recurrent versions are selected only after greedy verification.
+struct Predictor {
+    const Model& model;
+    const Step* current;
+    int depth,context;
+    bool bf_index;
+    Arena memory;
+    Trial versions;
+    KV kv;
+    Step* position;
+    B *carry,*verified,*work;
+    int* drafts;
+    Predictor(const Model& model_,const Step* step,int* table,int pages,int cap,int count,bool bf):
+        model(model_),current(step),depth(count),context(cap),bf_index(bf),
+        memory(size_t(pages)*sizeof(KVPage)+size_t(count+1)*(65<<20)+(4<<20)) {
+        position=memory.take<Step>(1);
+        kv={memory.take<KVPage>(pages),table,position,memory.take<B>(8*128),pages};
+        carry=memory.take<B>(8192);
+        work=memory.take<B>(8192);
+        verified=memory.take<B>((depth+1)*8192);
+        drafts=memory.take<int>(depth);
+        versions={memory.take<float>((depth+1)*30*scan_size),
+                  memory.take<float>((depth+1)*30*conv_size),
+                  memory.take<float>((depth+1)*ple_size)};
+    }
+
+    // Only the normalized input projections and QSA are needed to seed
+    // private history. MLP and vocabulary output are needed for proposals.
+    void layer(Math& op,const B* hidden,const int* ids,int m,int delta,bool generate) {
+        Mark mark(op.scratch);
+        auto s=op.s;
+        auto& l=model.draft;
+        auto a=op.scratch.take<B>(m*8192);
+        auto e=op.scratch.take<B>(m*2048);
+        draft_position<<<1,1,0,s>>>(position,current,delta);
+        draft_norm<8192><<<m,256,0,s>>>(hidden,nullptr,l.get("pre_fc_norm_hidden").data,a);
+        draft_norm<2048><<<m,256,0,s>>>(model.embed.data,ids,l.get("pre_fc_norm_embedding").data,e);
+        auto z=op.proj(a,l.get("fc_hidden"),m*4);
+        auto features=op.proj(e,l.get("fc_embedding"),m);
+        auto h=generate?work:op.scratch.take<B>(m*8192);
+        add_embedding<<<m*32,256,0,s>>>(z,features,h);
+        auto x=op.scratch.take<B>(m*2048);
+        auto g=op.scratch.take<B>(m*4);
+        auto y=op.scratch.take<B>(m*2048);
+        hc(op,l,"attn_",h,x,g,m);
+        attention(op,l,kv,x,y,m,context,bf_index,!generate);
+        if(!generate) return;
+        inject<<<m*32,256,0,s>>>(h,g,y);
+        hc(op,l,"ffn_",h,x,g,m);
+        auto out=op.scratch.take<float>(m*2048);
+        draft_moe(op,l,x,out,m);
+        inject<<<m*32,256,0,s>>>(h,g,out);
+    }
+    void seed(Math& op,const B* h,const int* ids,int m,bool first) {
+        Mark reset(op.scratch);
+        if(first) {
+            if(m>1) layer(op,h,ids+1,m-1,0,false);
+        } else {
+            auto shifted=op.scratch.take<B>(m*8192);
+            copy(op,shifted,carry,8192);
+            if(m>1) copy(op,shifted+8192,h,(m-1)*8192);
+            layer(op,shifted,ids,m,-1,false);
+        }
+        copy(op,carry,h+(m-1)*8192,8192);
+    }
+    void propose(Math& op,const int* input,Peer* peer) {
+        op.strict=true;
+        for(int i=0;i<depth;i++) {
+            layer(op,i?work:carry,i?drafts+i-1:input,1,i-1,true);
+            sample_rows(op,model.draft,model.lm,work,drafts+i,1,peer);
+        }
+        op.strict=false;
+        check(hipGetLastError());
+    }
+    void commit(Math& op,const int* input,int keep,float* gdn,float* conv,float* ple) {
+        int last=keep-1;
+        copy(op,gdn,versions.gdn+last*30*scan_size,30*scan_size);
+        copy(op,conv,versions.conv+last*30*conv_size,30*conv_size);
+        copy(op,ple,versions.ple+last*ple_size,ple_size);
+        // Replace draft-derived KV with teacher-forced KV up to keep-1.
+        // Later positions are unreachable and will be overwritten.
+        if(last) layer(op,verified,input+1,last,0,false);
+        copy(op,carry,verified+last*8192,8192);
+    }
+    template<class T> static void copy(Math& op,T* dst,const T* src,size_t count) {
+        check(hipMemcpyAsync(dst,src,count*sizeof(T),hipMemcpyDeviceToDevice,op.s));
+    }
+};
+}

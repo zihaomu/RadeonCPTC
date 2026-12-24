@@ -82,13 +82,14 @@ struct Expert {
 };
 struct Layer {
     std::unordered_map<std::string,Matrix> w;
+    B *draft_gu=nullptr,*draft_down=nullptr;
     Expert gu{},down{},gu_peer{},down_peer{};
     std::vector<int> protected_ids;
     Matrix get(const std::string& name) const {return w.at(name);}
 };
 struct Model {
     Matrix embed,lm;
-    Layer layers[40],final;
+    Layer layers[40],final,draft;
     const U* table;
     int64_t mult[3],vocab[16],offset[16];
     B decode[256];

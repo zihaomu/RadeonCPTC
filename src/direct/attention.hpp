@@ -64,16 +64,17 @@ __global__ void index_rows(KV cache,const B* qk,const B* qw,const B* kw,float* q
         float sum=0;
         for(int j=0;j<4;j++) {
             int row=r-3+j;
-            sum+=f(row<0 ? cache.tail[(cache.step->slot*3+j)*128+t] : qk[row*640+512+t]);
+            sum+=f(row<0 ? cache.tail[(cache.step->slot*8+((pos-3+j)&7))*128+t] : qk[row*640+512+t]);
         }
         float v=norm_rope<128>(roundb(sum/4),kw,pos-3,bf_index);
         cache.page(pos).index[(pos%page_size)/4][t]=b(v);
     }
 }
 __global__ void preserve_tail(KV cache,const B* qk,int m) {
-    int j=blockIdx.x,t=threadIdx.x,remain=(cache.step->pos+m)%4;
-    int row=m-remain+j;
-    if(j<remain && row>=0) cache.tail[(cache.step->slot*3+j)*128+t]=qk[row*640+512+t];
+    // Keep enough raw keys to reconstruct a partial group after a
+    // speculative suffix (at most three rows) is discarded.
+    int r=m-1-int(blockIdx.x),t=threadIdx.x;
+    if(r>=0) cache.tail[(cache.step->slot*8+((cache.step->pos+r)&7))*128+t]=qk[r*640+512+t];
 }
 // A group is visible only after its fourth token. The remaining 0..3 rows
 // always participate in attention, even beyond the sparse cutoff.
@@ -228,7 +229,7 @@ __global__ void finish_attention(KV cache,const B* qg,const float* partial,B* ou
     float value=fwht<256>(roundb(v),tmp)*sign256(t)/16;
     out[(r*16+h)*256+t]=b(value*sigmoid(f(qg[r*8192+h*512+256+t])));
 }
-inline void attention(Math& op,const Layer& l,KV cache,const B* x,B* y,int m,int max_pos,bool bf_index) {
+inline void attention(Math& op,const Layer& l,KV cache,const B* x,B* y,int m,int max_pos,bool bf_index,bool seed_only=false) {
     Mark mark(op.scratch);
     auto s=op.s;
     auto qg=op.proj(x,l.get("attn_qg"),m);
@@ -239,7 +240,8 @@ inline void attention(Math& op,const Layer& l,KV cache,const B* x,B* y,int m,int
     auto qk=op.proj(x,l.get("qsa_qk"),m);
     auto query=op.scratch.take<float>(m*512);
     index_rows<<<dim3(5,m),128,0,s>>>(cache,qk,l.get("qsa_q_norm").data,l.get("qsa_k_norm").data,query,bf_index);
-    preserve_tail<<<3,128,0,s>>>(cache,qk,m);
+    preserve_tail<<<8,128,0,s>>>(cache,qk,m);
+    if(seed_only) return;
     int stride=max_pos/4;
     auto scores=op.scratch.take<float>(m*stride);
     if(stride>512) index_scores<<<dim3((stride+255)/256,m),256,0,s>>>(cache,query,scores,stride);

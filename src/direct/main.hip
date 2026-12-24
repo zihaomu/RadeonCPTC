@@ -20,33 +20,38 @@ void report(const Prompt& req) {
     std::cout<<"],\"stop\":\""<<(req.eos()?"eos":"length")<<"\",\"prefill_us\":"
         <<elapsed(req.begin,req.first)<<",\"decode_us\":"<<elapsed(req.first,req.last)
         <<",\"slot\":"<<req.id<<",\"capture_us\":"<<req.capture_us
-        <<",\"replays\":"<<req.replays<<"}"<<std::endl;
+        <<",\"replays\":"<<req.replays<<",\"rounds\":"<<req.rounds
+        <<",\"proposed\":"<<req.proposed<<",\"accepted\":"<<req.accepted<<"}"<<std::endl;
 }
 }
 int main(int argc,char** argv) try {
     if(argc<2 || std::string_view(argv[1])=="--help") {
         std::cerr<<"rcptc-direct MODEL [--context N] [--chunk N] [--max-new N] "
-                   "[--slots N] [--tp 1|2] [--graph] [--bf16-index]\n"
+                   "[--slots N] [--tp 1|2] [--mtp 0..3] [--packed-prefill] [--graph] [--bf16-index]\n"
                    "One space-separated prompt of token IDs per line. Replies in input order.\n";
         return argc<2?1:0;
     }
-    int limit=32,context=8192,chunk=256,slots=1,tp=1;
-    bool graph=false,index=false;
+    int limit=32,context=8192,chunk=256,slots=1,tp=1,depth=0;
+    bool graph=false,index=false,packed=false;
     for(int i=2;i<argc;i++) {
         std::string_view key(argv[i]);
-        if(key=="--graph") graph=true;
+        if(key=="--packed-prefill") packed=true;
+        else if(key=="--graph") graph=true;
         else if(key=="--bf16-index") index=true;
         else {
             require(i+1<argc,"missing option value");
             if(key=="--max-new") limit=number(argv[++i],1,262144);
             else if(key=="--context") context=number(argv[++i],1,262144);
             else if(key=="--chunk") chunk=number(argv[++i],1,1024);
+            else if(key=="--mtp") depth=number(argv[++i],0,3);
             else if(key=="--tp") tp=number(argv[++i],1,2);
             else if(key=="--slots") slots=number(argv[++i],1,16);
             else throw std::invalid_argument("unknown option");
         }
     }
     require(limit<=context,"invalid output limit");
+    require(!depth || (slots==1 && chunk>depth),"MTP requires one slot and chunk > depth");
+    require(tp==1 || !packed,"--packed-prefill only applies to TP1");
     require(tp==1 || !graph,"TP2 uses two explicit streams. Omit --graph");
     hipDeviceProp_t prop{};
     check(hipGetDeviceProperties(&prop,0));
@@ -56,10 +61,24 @@ int main(int argc,char** argv) try {
     auto peer=tp==2?std::make_unique<Peer>(chunk*8):nullptr;
     Arena weights(size_t(23)<<30);
     Model model;
-    Loader(file,weights,peer.get()).load(model);
-    Runner runner(model,context,chunk,slots,graph,index,peer.get());
+    {
+        Loader loader(file,weights,peer.get());
+        loader.load(model);
+        if(depth) loader.load_predictor(model);
+    }
+    Allocation temp_weights;
+    Runner runner(model,context,chunk,slots,graph,index,peer.get(),depth);
+    if(!peer && !packed && chunk>=256) {
+        size_t available,total;
+        check(hipMemGetInfo(&available,&total));
+        // Leave headroom for rocBLAS and the first graph instantiation.
+        if(available>=(size_t(1)<<30)) {
+            temp_weights.allocate(size_t(512)<<20);
+            runner.op.temp_weights=static_cast<I*>(temp_weights.ptr);
+        }
+    }
     std::cerr<<"loaded_us="<<elapsed(start,Clock::now())<<" weight_bytes="<<weights.used
-             <<" tp="<<tp<<" peer_weight_bytes="<<(peer?peer->worker->weights.used:0)
+             <<" prefill_scratch="<<(temp_weights.ptr?536870912:0)<<" mtp="<<depth<<" tp="<<tp<<" peer_weight_bytes="<<(peer?peer->worker->weights.used:0)
              <<" context="<<context<<" slots="<<slots<<" graph="<<graph
              <<" bf16_index="<<index<<std::endl;
     // Offline round-robin scheduling. Reserve the worst-case page count per

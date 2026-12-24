@@ -22,27 +22,37 @@ inline float fp8(int i) {
 // Dense weights are unpacked once. The much larger routed banks stay packed.
 __global__ void expand_dense(B* dst,const U* src,const float* scale,const I* table,
                              const float* group,const float* lookup,int width,
-                             int k,int bits,bool transform) {
+                             int k,int bits,bool transform,int span) {
     int t=threadIdx.x, i=blockIdx.x*128+t;
     float x;
     if(bits) {
         int row=i/k,col=i%k;
         unsigned state=0;
         for(int shift=0;shift<16;shift+=bits) {
-            int r=(row&~255)|((row-shift/bits)&255);
+            int r=(row&~(span-1))|((row-shift/bits)&(span-1));
             int bit=col*bits;
             const U* p=src+size_t(r)*k*bits/8+bit/8;
             unsigned word=p[0];
             if((bit&7)+bits>8) word|=unsigned(p[1])<<8;
             state|=((word>>(bit&7))&((1u<<bits)-1))<<shift;
         }
-        x=float(table[state&65535])*scale[row]*group[col/128];
+        x=float(table[state&65535]);
+        x=group?x*scale[row]*group[col/128]:x*scale[i/128];
     } else {
         x=(lookup?lookup[src[i]]:float(reinterpret_cast<const I*>(src)[i]))*scale[i/width];
     }
     __shared__ float buf[128];
     if(transform) x=fwht<128>(x,buf);
     dst[i]=b(x);
+}
+
+__global__ void draft_bank(B* out,const U* code,const U* gain,const float* lookup,
+                            float outer,const float* book) {
+    int i=blockIdx.x*128+threadIdx.x;
+    float scale=roundb(lookup[gain[i/64]]*outer);
+    float value=book[(code[i/2]>>(4*(i&1)))&15]*scale;
+    __shared__ float tmp[128];
+    out[i]=b(fwht<128>(value,tmp));
 }
 
 struct Loader {
@@ -99,16 +109,25 @@ struct Loader {
                 scales=tmp.upload<float>(v.data(),ns);
             }
         } else {
-            require(r.scheme=="trellis" && p.size()==5 && n%256==0,"invalid dense scheme");
+            require(r.scheme=="trellis" && (p.size()==5 || p.size()==4) && n%256==0,"invalid dense scheme");
             bits=p[0].bytes*8/size;
             require(bits>=3 && bits<=5 && p[0].bytes*8==size*bits,"invalid packed width");
-            plane(p[1],1,n*4);plane(p[2],8,65536);plane(p[4],1,k/128*4);
-            scales=tmp.upload<float>(p[1].data,n);
+            plane(p[2],8,65536);
             table=tmp.upload<I>(p[2].data,65536);
-            group=tmp.upload<float>(p[4].data,k/128);
+            if(p.size()==5) {
+                plane(p[1],1,n*4);plane(p[4],1,k/128*4);
+                scales=tmp.upload<float>(p[1].data,n);
+                group=tmp.upload<float>(p[4].data,k/128);
+            } else {
+                plane(p[1],3,size/128*2);
+                std::vector<float> gain(size/128);
+                for(size_t i=0;i<gain.size();i++) gain[i]=unpack(reinterpret_cast<const B*>(p[1].data)[i]);
+                scales=tmp.upload<float>(gain.data(),gain.size());
+            }
         }
         auto src=tmp.upload<U>(p[0].data,p[0].bytes);
-        expand_dense<<<size/128,128>>>(dst,src,scales,table,group,lut,width,k,bits,!r.transform.empty());
+        expand_dense<<<size/128,128>>>(dst,src,scales,table,group,lut,width,k,bits,!r.transform.empty(),
+            name=="blk.40.ffn_gate_up_shexp.weight"?128:256);
         check(hipGetLastError());
         check(hipStreamSynchronize(nullptr));
         return {dst,n,k};
@@ -180,9 +199,68 @@ struct Loader {
         bank={pool.upload<unsigned>(codes.data(),codes.size()/4),
               pool.upload<float>(scales.data(),scales.size()),down?cptc:pool.upload<I>(table,65536)};
     }
+    void load_predictor(Model& model) {
+        auto& l=model.draft;
+        auto add=[&](const std::string& key,int n,int k,bool head=false) {
+            l.w.emplace(key,dense((head?"mtp.":"blk.40.")+key+".weight",n,k));
+        };
+        for(std::string p:{"attn_","ffn_","output_"}) {
+            add(p+"hc_norm",1,8192,true);
+            add(p+"hc_down",256,8192,true);
+            add(p+"hc_up",8192,256,true);
+            if(p!="output_") add(p+"hc_inject",4,8192,true);
+        }
+        add("pre_fc_norm_hidden",1,8192,true);
+        add("pre_fc_norm_embedding",1,2048,true);
+        add("fc_embedding",2048,2048,true);
+        add("fc_hidden",2048,2048,true);
+        add("attn_qg",8192,2048);add("attn_k",512,2048);add("attn_v",512,2048);
+        add("attn_q_norm",1,256);add("attn_k_norm",1,256);
+        add("attn_output",2048,4096);add("qsa_qk",640,2048);
+        add("qsa_k_norm",1,128);add("qsa_q_norm",1,128);
+        add("ffn_gate_inp",256,2048);add("ffn_gate_shexp",1,2048);
+        add("ffn_gate_up_shexp",1024,2048);add("ffn_down_shexp",2048,512);
+        // The auxiliary layer uses affine FP4 with an FP8 group gain,
+        // independent of the trunk's two trellis codecs.
+        for(bool down:{false,true}) {
+            int n=down?2048:1024,k=down?512:2048;
+            size_t count=n*k;
+            B*& data=down?l.draft_down:l.draft_gu;
+            data=pool.take<B>(256*count);
+            for(int e=0;e<256;e++) {
+                Mark reset(tmp);
+                auto prefix=down?"blk.40.ffn_down_exps.":"blk.40.ffn_gate_up_exps.";
+                const auto& r=file.get(prefix+std::to_string(e)+".weight");
+                const auto& p=r.planes;
+                require(r.shape==std::vector<uint64_t>{unsigned(n),unsigned(k)} &&
+                        r.scheme=="affine" && r.transform=="fwht128" && p.size()==4,
+                        "unexpected draft bank");
+                plane(p[0],19,count/2);plane(p[1],4,count/64);
+                plane(p[2],1,4);plane(p[3],1,64);
+                auto codes=tmp.upload<U>(p[0].data,count/2);
+                auto gain=tmp.upload<U>(p[1].data,count/64);
+                auto book=tmp.upload<float>(p[3].data,16);
+                float outer;
+                std::memcpy(&outer,p[2].data,sizeof(float));
+                draft_bank<<<count/128,128>>>(data+e*count,codes,gain,lookup,outer,book);
+                check(hipGetLastError());
+                check(hipStreamSynchronize(nullptr));
+            }
+        }
+    }
     void load(Model& model) {
         model.embed=dense("token_embd.weight",248320,2048);
         model.lm=dense("output.weight",248320,2048);
+        if(peer) {
+            model.lm.n/=2;
+            size_t n=size_t(model.lm.n)*model.lm.k;
+            auto& worker=*peer->worker;
+            OnPeer device;
+            worker.lm={worker.weights.take<B>(n),model.lm.n,model.lm.k};
+            check(hipMemcpyPeerAsync(worker.lm.data,1,model.lm.data+n,0,n*sizeof(B),worker.stream.s));
+            worker.stream.wait();
+            pool.used-=n*sizeof(B);
+        }
         auto& ple=file.get("blk.1.ple_ngram.weight");
         require(ple.scheme=="affine" && ple.planes.size()==2,"missing PLE");
         plane(ple.planes[0],4,160003584ull*128);plane(ple.planes[1],3,2);

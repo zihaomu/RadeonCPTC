@@ -28,10 +28,11 @@ struct Peer {
         Arena weights{size_t(16)<<30};
         Arena staging{size_t(160)<<20};
         Allocation packet;
+        Matrix lm;
         B* output;
         explicit Worker(size_t rows) {
             packet.allocate(rows*2304+8192);
-            output=weights.take<B>(rows*1024);
+            output=weights.take<B>(std::max(rows*1024,size_t(4)*124160));
         }
         ~Worker() {(void)hipStreamSynchronize(stream.s);}
     };

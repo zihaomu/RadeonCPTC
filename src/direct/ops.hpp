@@ -22,7 +22,31 @@ __global__ void gemv(const B* x,Matrix w,B* y) {
     float v=dot(x,w.data+size_t(j)*w.k,w.k);
     if(threadIdx.x%32==0) y[j]=b(v);
 }
+// Verify several positions in parallel with one read of each BF16 weight.
+// Keep the exact single-token accumulation and wave reduction order.
+template<int Rows>
+__global__ void verify_mv(const B* x,Matrix w,B* y,int pitch=0) {
+    int j=blockIdx.x*8+threadIdx.x/32;
+    if(j>=w.n) return;
+    float sum[Rows]{};
+    for(int i=8*(threadIdx.x%32);i<w.k;i+=256) {
+        Vec weight=*reinterpret_cast<const Vec*>(w.data+size_t(j)*w.k+i);
+#pragma unroll
+        for(int r=0;r<Rows;r++) {
+            Vec a=*reinterpret_cast<const Vec*>(x+r*w.k+i);
+#pragma unroll
+            for(int d=0;d<8;d++) sum[r]=fmaf(f(a[d]),f(weight[d]),sum[r]);
+        }
+    }
+#pragma unroll
+    for(int r=0;r<Rows;r++) {
+        float val=wave_sum(sum[r]);
+        if(threadIdx.x%32==0) y[r*(pitch?pitch:w.n)+j]=b(val);
+    }
+}
 struct Math {
+    bool strict=false;
+    I* temp_weights=nullptr;
     rocblas_handle handle{};
     hipStream_t s;
     Arena& scratch;
@@ -34,6 +58,11 @@ struct Math {
     void linear(const B* x,Matrix w,B* y,int rows) {
         if(rows==1) {
             gemv<<<(w.n+7)/8,256,0,s>>>(x,w,y);
+        } else if(strict && rows<=4) {
+            int blocks=(w.n+7)/8;
+            if(rows==2) verify_mv<2><<<blocks,256,0,s>>>(x,w,y);
+            if(rows==3) verify_mv<3><<<blocks,256,0,s>>>(x,w,y);
+            if(rows==4) verify_mv<4><<<blocks,256,0,s>>>(x,w,y);
         } else {
             float one=1,zero=0;
             constexpr auto type=rocblas_datatype_bf16_r;
@@ -145,7 +174,43 @@ __global__ void ple_residual(B* h,const float* value,const float* activated) {
     int i=blockIdx.x*256+threadIdx.x;
     h[i]=b(f(h[i])+value[i]+activated[i]);
 }
-inline void ple(Math& op,const Layer& l,const Step* step,float* state,const B* features,B* h,int m) {
+// An uncommitted verification block may be cut after any row. The
+// persistent states are read-only until the accepted prefix is known.
+constexpr int scan_size=32*128*128;
+constexpr int conv_size=3*8192;
+constexpr int ple_size=9*8192;
+struct Trial {
+    float *gdn,*conv,*ple;
+};
+template<int Stride>
+__global__ void trial_history(const float* data,float* versions) {
+    int i=blockIdx.x*256+threadIdx.x;
+    versions[blockIdx.y*Stride+i]=data[(blockIdx.y+1)*8192+i];
+}
+__global__ void trial_scan(const float* qk,const float* v,const float* decay,const float* beta,
+                           const float* state,float* out,int steps,float* versions) {
+    int lane=threadIdx.x%32,row=blockIdx.x*4+threadIdx.x/32,h=row/128;
+    float a[4];
+    for(int j=0;j<4;j++) a[j]=state[row*128+j*32+lane];
+    for(int t=0;t<steps;t++) {
+        auto q=qk+t*4096+(h/2)*128+lane;
+        float dot=0;
+        for(int j=0;j<4;j++) {
+            a[j]*=decay[t*32+h];
+            dot+=a[j]*q[2048+j*32];
+        }
+        float delta=beta[t*32+h]*(v[t*4096+row]-wave_sum(dot));
+        float value=0;
+        for(int j=0;j<4;j++) {
+            a[j]+=delta*q[2048+j*32];
+            value+=a[j]*q[j*32];
+            versions[t*30*scan_size+row*128+j*32+lane]=a[j];
+        }
+        value=wave_sum(value);
+        if(!lane) out[t*4096+row]=value;
+    }
+}
+inline void ple(Math& op,const Layer& l,const Step* step,float* state,const B* features,B* h,int m,const Trial* trial=nullptr) {
     Mark mark(op.scratch);
     auto key=op.proj(features,l.get("ple_key"),m);
     auto val=op.proj(features,l.get("ple_value"),m);
@@ -156,7 +221,8 @@ inline void ple(Math& op,const Layer& l,const Step* step,float* state,const B* f
     ple_gate<<<m*4,256,0,op.s>>>(h,key,val,l.get("ple_norm_key").data,l.get("ple_norm_query").data,
         l.get("ple_norm_conv").data,value,input+9*8192);
     conv4<<<m*32,256,0,op.s>>>(input,l.get("ple_conv").data,out,3);
-    save_history<3><<<9*32,256,0,op.s>>>(input,state,step,m,false);
+    if(trial) trial_history<ple_size><<<dim3(9*32,m),256,0,op.s>>>(input,trial->ple);
+    else save_history<3><<<9*32,256,0,op.s>>>(input,state,step,m,false);
     ple_residual<<<m*32,256,0,op.s>>>(h,value,out);
 }
 __global__ void scan_input(const B* z,float* rows) {
@@ -182,7 +248,7 @@ __global__ void finish_scan(const float* o,const B* z,const B* w,B* out) {
     out[i]=b(a*inv*f(w[threadIdx.x])*sigmoid(f(z[i/4096*12288+8192+i%4096])));
 }
 inline void recurrent(Math& op,const Layer& l,const Step* step,float* history,float* state,
-                      const B* x,B* y,int m) {
+                      const B* x,B* y,int m,const Trial* trial=nullptr,int layer=0) {
     Mark mark(op.scratch);
     auto z=op.proj(x,l.get("ssm_inz"),m);
     auto ab=op.proj(x,l.get("ssm_ab"),m);
@@ -191,7 +257,8 @@ inline void recurrent(Math& op,const Layer& l,const Step* step,float* history,fl
     save_history<1><<<3*32,256,0,op.s>>>(data,history,step,m,true);
     scan_input<<<m*32,256,0,op.s>>>(z,data+3*8192);
     conv4<<<m*32,256,0,op.s>>>(data,l.get("ssm_conv1d").data,conv,1);
-    save_history<1><<<3*32,256,0,op.s>>>(data,history,step,m,false);
+    if(trial) trial_history<30*conv_size><<<dim3(3*32,m),256,0,op.s>>>(data,trial->conv+layer*conv_size);
+    else save_history<1><<<3*32,256,0,op.s>>>(data,history,step,m,false);
     auto q=op.scratch.take<float>(m*4096);
     auto v=op.scratch.take<float>(m*4096);
     auto d=op.scratch.take<float>(m*32);
@@ -200,7 +267,8 @@ inline void recurrent(Math& op,const Layer& l,const Step* step,float* history,fl
     auto result=op.scratch.take<B>(m*4096);
     prepare_scan<<<dim3(32,m),128,0,op.s>>>(conv,ab,l.get("ssm_a_log").data,
         l.get("ssm_dt.bias").data,q,v,d,beta);
-    check(rcptc_gdn(q,v,d,beta,state,out,m,op.s));
+    if(trial) trial_scan<<<1024,128,0,op.s>>>(q,v,d,beta,state,out,m,trial->gdn+layer*scan_size);
+    else check(rcptc_gdn(q,v,d,beta,state,out,m,op.s));
     finish_scan<<<m*32,128,0,op.s>>>(out,z,l.get("ssm_norm").data,result);
     op.linear(result,l.get("ssm_out"),y,m);
 }

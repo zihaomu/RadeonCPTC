@@ -17,13 +17,23 @@ def main():
     parser.add_argument('--context', type=int, default=8192)
     parser.add_argument('--max-new', type=int, default=192)
     parser.add_argument('--chunk', type=int, default=256)
+    parser.add_argument('--tp', type=int, choices=(1, 2), default=1)
+    parser.add_argument('--mtp', type=int, choices=range(4), default=0)
+    parser.add_argument('--packed-prefill', action='store_true')
     parser.add_argument('--graph', action='store_true')
     parser.add_argument('--bf16-index', action='store_true')
     args = parser.parse_args()
+    if args.tp == 2 and (args.graph or args.packed_prefill):
+        parser.error('--graph and --packed-prefill only apply to TP1')
+    if args.mtp and args.chunk <= args.mtp:
+        parser.error('--chunk must be larger than --mtp')
     from tokenizers import Tokenizer
     tok = Tokenizer.from_file(args.tokenizer)
     command = [args.binary, args.model, '--max-new', str(args.max_new),
                '--context', str(args.context), '--chunk', str(args.chunk)]
+    command.extend(['--tp', str(args.tp), '--mtp', str(args.mtp)])
+    if args.packed_prefill:
+        command.append('--packed-prefill')
     if args.graph:
         command.append('--graph')
     if args.bf16_index:
