@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "ops.hpp"
+#include "heads.hpp"
 namespace direct {
 constexpr int window=2051;
 __device__ inline float sign256(int t) {
@@ -181,9 +181,9 @@ __device__ inline float dequant(int code,float scale) {
 // nibbles once per wave, then keep the original FP32 FMA and wave order
 // independently for every query. No changes to the causal ID list.
 template<int Heads>
-__global__ void attention_scores(KV cache,const int* ids,const B* q,float* logits) {
+__global__ void attention_scores(KV cache,const int* ids,const B* q,float* logits,int first=0) {
     static_assert(Heads>0 && 8%Heads==0);
-    int r=blockIdx.y,h=blockIdx.z*Heads,j=blockIdx.x*8+threadIdx.x/32,t=threadIdx.x%32;
+    int r=blockIdx.y,h=first+blockIdx.z*Heads,j=blockIdx.x*8+threadIdx.x/32,t=threadIdx.x%32;
     if(j>=length(cache.step->pos+cache.offset+r+1)) return;
     int id=ids[r*window+j];
     auto row=cache.page(id).kv[id%page_size][h/8];
@@ -205,9 +205,10 @@ __global__ void attention_scores(KV cache,const int* ids,const B* q,float* logit
         if(!t) logits[(r*16+h+u)*window+j]=roundb(value)/16;
     }
 }
-__global__ void softmax(KV cache,float* logits) {
-    logits+=blockIdx.x*window;
-    int n=length(cache.step->pos+cache.offset+blockIdx.x/16+1);
+__global__ void softmax(KV cache,float* logits,int first=0,int count=16) {
+    int r=blockIdx.x/count;
+    logits+=(r*16+first+blockIdx.x%count)*window;
+    int n=length(cache.step->pos+cache.offset+r+1);
     float peak=-INFINITY;
     for(int j=threadIdx.x;j<n;j+=256) peak=fmaxf(peak,logits[j]);
     peak=reduce<true>(peak);
@@ -222,8 +223,8 @@ __global__ void softmax(KV cache,float* logits) {
 }
 constexpr int slices=(window+63)/64;
 template<int Heads>
-__global__ void attend_values(KV cache,const int* ids,const float* logits,float* partial) {
-    int r=blockIdx.y,h=blockIdx.z*Heads,t=threadIdx.x;
+__global__ void attend_values(KV cache,const int* ids,const float* logits,float* partial,int first=0) {
+    int r=blockIdx.y,h=first+blockIdx.z*Heads,t=threadIdx.x;
     int start=blockIdx.x*64,n=length(cache.step->pos+cache.offset+r+1);
     if(start>=n) return;
     float a[Heads]{},c[Heads]{};
@@ -253,16 +254,85 @@ __global__ void attend_values(KV cache,const int* ids,const float* logits,float*
         dst[t*2+1]=c[u];
     }
 }
-__global__ void finish_attention(KV cache,const B* qg,const float* partial,B* out) {
-    int r=blockIdx.y,h=blockIdx.x,t=threadIdx.x;
+__global__ void finish_attention(KV cache,const B* qg,const float* partial,B* out,int first=0) {
+    int r=blockIdx.y,h=first+blockIdx.x,t=threadIdx.x;
     int count=(length(cache.step->pos+cache.offset+r+1)+63)/64;
     float v=0;
     for(int i=0;i<count;i++) v+=partial[((r*16+h)*slices+i)*256+t];
     __shared__ float tmp[256];
     float value=fwht<256>(roundb(v),tmp)*sign256(t)/16;
-    out[(r*16+h)*256+t]=b(value*sigmoid(f(qg[r*8192+h*512+256+t])));
+    out[(r*(first?8:16)+h-first)*256+t]=b(value*sigmoid(f(qg[r*8192+h*512+256+t])));
 }
-inline void attention(Math& op,const Layer& l,KV cache,const B* x,B* y,int m,int max_pos,bool bf_index,bool seed_only=false) {
+// Only head 1 of each new i4r record crosses the link. The remote pages
+// keep the same physical IDs. Rejected suffixes disappear at the next write.
+struct alignas(16) AttentionRow {
+    Step step;
+    int ids[window];
+    unsigned kv[65];
+    B query[2048],gate[2048];
+};
+__global__ void pack_attention(AttentionRow* dst,KV cache,const int* ids,const B* q,const B* qg) {
+    int t=threadIdx.x,r=blockIdx.x,pos=cache.step->pos+cache.offset+r;
+    auto& row=dst[r];
+    if(!t) row.step={cache.step->slot,pos};
+    if(t<65) row.kv[t]=reinterpret_cast<const unsigned*>(cache.page(pos).kv[pos%page_size][1])[t];
+    for(int j=t;j<length(pos+1);j+=256) row.ids[j]=ids[r*window+j];
+    for(int j=t;j<2048;j+=256) {
+        row.query[j]=q[r*4096+2048+j];
+        row.gate[j]=qg[r*8192+4096+(j/256)*512+256+j%256];
+    }
+}
+__global__ void unpack_attention(const AttentionRow* src,KV cache,int* ids,B* q,B* qg) {
+    auto& row=src[blockIdx.x];
+    int t=threadIdx.x,r=blockIdx.x,pos=row.step.pos;
+    if(t<65) reinterpret_cast<unsigned*>(cache.page(pos).kv[pos%page_size][1])[t]=row.kv[t];
+    for(int j=t;j<length(pos+1);j+=256) ids[r*window+j]=row.ids[j];
+    for(int j=t;j<2048;j+=256) {
+        q[r*4096+2048+j]=row.query[j];
+        qg[r*8192+4096+(j/256)*512+256+j%256]=row.gate[j];
+    }
+}
+__global__ void gather_attention(B* dst,const B* upper) {
+    int i=blockIdx.x*256+threadIdx.x;
+    dst[i/2048*4096+2048+i%2048]=upper[i];
+}
+inline void reduce_attention(hipStream_t s,KV cache,const int* ids,const B* q,const B* qg,
+                             float* logits,float* partial,B* out,int bound,int rows,int first,int count) {
+    attention_scores<8><<<dim3((bound+7)/8,rows,count/8),256,0,s>>>(cache,ids,q,logits,first);
+    softmax<<<rows*count,256,0,s>>>(cache,logits,first,count);
+    if(rows<4) attend_values<4><<<dim3((bound+63)/64,rows,count/4),128,0,s>>>(cache,ids,logits,partial,first);
+    else attend_values<8><<<dim3((bound+63)/64,rows,count/8),128,0,s>>>(cache,ids,logits,partial,first);
+    finish_attention<<<dim3(count,rows),256,0,s>>>(cache,qg,partial,out,first);
+}
+inline void split_attention(Math& op,Heads& heads,int index,KV cache,const int* ids,const B* q,
+                            const B* qg,float* logits,float* partial,B* out,int bound,int rows) {
+    Mark reset(op.scratch);
+    auto& peer=heads.peer;
+    auto& worker=*peer.worker;
+    size_t bytes=sizeof(AttentionRow)*rows;
+    require(bytes<=peer.capacity,"attention packet overflow");
+    auto packet=op.scratch.take<AttentionRow>(rows);
+    auto reply=op.scratch.take<B>(rows*2048);
+    pack_attention<<<rows,256,0,op.s>>>(packet,cache,ids,q,qg);
+    peer.issue(op.s,{packet,worker.output,reply,bytes,rows*2048*sizeof(B)},[&](hipStream_t s) {
+        auto& a=worker.staging;
+        Mark reset(a);
+        auto in=static_cast<AttentionRow*>(worker.packet.ptr);
+        KV view{heads.kv[index],heads.map,&in->step,nullptr,heads.pages};
+        auto selected=a.take<int>(rows*window);
+        auto query=a.take<B>(rows*4096);
+        auto gates=a.take<B>(rows*8192);
+        auto score=a.take<float>(rows*16*window);
+        auto values=a.take<float>(rows*16*slices*256);
+        unpack_attention<<<rows,256,0,s>>>(in,view,selected,query,gates);
+        reduce_attention(s,view,selected,query,gates,score,values,worker.output,bound,rows,8,8);
+    });
+    reduce_attention(op.s,cache,ids,q,qg,logits,partial,out,bound,rows,0,8);
+    peer.join(op.s);
+    gather_attention<<<rows*8,256,0,op.s>>>(out,reply);
+}
+inline void attention(Math& op,const Layer& l,KV cache,const B* x,B* y,int m,int max_pos,bool bf_index,
+                      bool seed_only=false,Heads* heads=nullptr,int index=0) {
     Mark mark(op.scratch);
     auto s=op.s;
     auto qg=op.proj(x,l.get("attn_qg"),m);
@@ -295,11 +365,10 @@ inline void attention(Math& op,const Layer& l,KV cache,const B* x,B* y,int m,int
             else index_scores<8><<<dim3(blocks,(rows+7)/8),128,0,s>>>(cache,in,scores,stride,rows);
         }
         select_blocks<<<rows,256,0,s>>>(cache,scores,stride,ids);
-        attention_scores<8><<<dim3((bound+7)/8,rows,2),256,0,s>>>(cache,ids,q+base*4096,logits);
-        softmax<<<rows*16,256,0,s>>>(cache,logits);
-        if(rows<4) attend_values<4><<<dim3((bound+63)/64,rows,4),128,0,s>>>(cache,ids,logits,partial);
-        else attend_values<8><<<dim3((bound+63)/64,rows,2),128,0,s>>>(cache,ids,logits,partial);
-        finish_attention<<<dim3(16,rows),256,0,s>>>(cache,qg+base*8192,partial,result+base*4096);
+        if(heads) split_attention(op,*heads,index,cache,ids,q+base*4096,qg+base*8192,
+                                  logits,partial,result+base*4096,bound,rows);
+        else reduce_attention(s,cache,ids,q+base*4096,qg+base*8192,
+                              logits,partial,result+base*4096,bound,rows,0,16);
     }
     op.linear(result,l.get("attn_output"),y,m);
 }

@@ -39,6 +39,7 @@ struct Runner {
     KV kv[10];
     Staging pinned;
     std::unique_ptr<Predictor> predictor;
+    std::unique_ptr<Heads> heads;
     Graph proposer,verifier;
     std::vector<Graph> graphs;
 
@@ -56,6 +57,10 @@ struct Runner {
         gdn=cache.take<float>(requests*30*scan_size);
         conv=cache.take<float>(requests*30*3*8192);
         ple_history=cache.take<float>(requests*9*8192);
+        if(enabled("RCPTC_TP_HEADS")) {
+            require(peer && !model.layers[0].get("ssm_inz").packed,"TP heads require TP2 and BF16 GDN");
+            heads=std::make_unique<Heads>(*peer,model,requests,page_count,depth);
+        }
         if(depth) predictor=std::make_unique<Predictor>(model,step,table,page_count,cap,depth,bf16);
         for(auto& group:kv)
             group={cache.take<KVPage>(page_count),table,step,cache.take<B>(requests*8*128),page_count};
@@ -121,11 +126,13 @@ struct Runner {
                 if(i%4==3) {
                     KV view=kv[i/4];
                     view.step=step+j;
-                    attention(op,l,view,x+j*2048,y+j*2048,length,bound,bf_index);
+                    attention(op,l,view,x+j*2048,y+j*2048,length,bound,bf_index,false,heads.get(),i/4);
                 } else {
                     int slot=batch?batch[j]->id:id;
-                    recurrent(op,l,step+j,conv+scan*graphs.size()*3*8192,
-                              gdn+(slot*30+scan)*scan_size,x+j*2048,y+j*2048,length,trial,scan);
+                    auto history=conv+scan*graphs.size()*conv_size;
+                    auto state=gdn+(slot*30+scan)*scan_size;
+                    if(heads) heads->run(op,l,slot,scan,history,state,x+j*2048,y+j*2048,length,trial);
+                    else recurrent(op,l,step+j,history,state,x+j*2048,y+j*2048,length,trial,scan);
                 }
             }
             if(i%4!=3) ++scan;
@@ -153,6 +160,7 @@ struct Runner {
         const auto& pages=slots.extend(slot,req.input+limit-1);
         check(hipMemcpyAsync(table+slot*page_count,pages.data(),pages.size()*sizeof(int),
                              hipMemcpyHostToDevice,queue.s));
+        if(heads) heads->admit(slot,pages);
         // Stale KV is unreachable through the current position and tail count.
         // Recurrent state, unlike paged KV, must be explicitly cleared.
         check(hipMemsetAsync(gdn+slot*30*scan_size,0,30*scan_size*sizeof(float),queue.s));
@@ -217,6 +225,7 @@ struct Runner {
         req.proposed+=d.depth;
         req.pos+=keep;
         d.commit(op,input,keep,gdn,conv,ple_history);
+        if(heads) heads->commit(keep);
         check(hipGetLastError());
         queue.wait();
         req.last=Clock::now();

@@ -212,9 +212,34 @@ void transfer(Runner& r,int slot,int pos,U* bytes,size_t skip=0) {
         else check(hipMemcpyAsync(bytes+offset,device,n,hipMemcpyDeviceToHost,r.queue.s));
         offset+=n;
     };
-    copy(r.gdn+slot*30*scan_size,30*scan_size*sizeof(float));
-    for(int l=0;l<30;l++)
-        copy(r.conv+(l*r.graphs.size()+slot)*3*8192,3*8192*sizeof(float));
+    auto local=r.gdn+slot*30*scan_size;
+    if(!r.heads) {
+        copy(local,30*scan_size*sizeof(float));
+        for(int l=0;l<30;l++)
+            copy(r.conv+(l*r.graphs.size()+slot)*conv_size,conv_size*sizeof(float));
+    } else {
+        // Preserve the unsharded snapshot ABI, including Q/K/V ordering
+        // inside each of the three causal convolution frames.
+        auto pair=[&](float* lo,float* hi,int count) {
+            copy(lo,count*sizeof(float));
+            OnPeer guard;
+            if constexpr(Load)
+                check(hipMemcpyAsync(hi,bytes+offset,count*sizeof(float),hipMemcpyHostToDevice,r.heads->math->s));
+            else check(hipMemcpyAsync(bytes+offset,hi,count*sizeof(float),hipMemcpyDeviceToHost,r.heads->math->s));
+            offset+=count*sizeof(float);
+        };
+        for(int l=0;l<30;l++)
+            pair(local+l*scan_size,r.heads->state+(slot*30+l)*scan_size,scan_size/2);
+        for(int l=0;l<30;l++) for(int t=0;t<3;t++) {
+            auto lo=r.conv+(l*r.graphs.size()+slot)*conv_size+t*4096;
+            auto hi=r.heads->conv+(slot*30+l)*conv_size+t*4096;
+            pair(lo,hi,1024);
+            pair(lo+1024,hi+1024,1024);
+            pair(lo+2048,hi+2048,2048);
+        }
+        OnPeer guard;
+        r.peer->worker->stream.wait();
+    }
     copy(r.ple_history+slot*9*8192,9*8192*sizeof(float));
     const size_t full=pos/page_size;
     int tail=pos%page_size;
@@ -234,6 +259,16 @@ void transfer(Runner& r,int slot,int pos,U* bytes,size_t skip=0) {
         }
     }
     r.queue.wait();
+    if constexpr(Load) if(r.heads) {
+        // Shared prefix pages already exist on both ranks.
+        OnPeer guard;
+        for(int l=0;l<10;l++) for(size_t i=skip;i<full+(tail!=0);i++) {
+            auto page=ids[i];
+            size_t n=i<full?sizeof(KVPage::kv):tail*sizeof(KVPage::kv[0]);
+            check(hipMemcpyPeerAsync(r.heads->kv[l]+page,1,r.kv[l].pages+page,0,n,r.heads->math->s));
+        }
+        r.peer->worker->stream.wait();
+    }
     require(offset==rc_direct_state_bytes(pos),"state layout mismatch");
 }
 }

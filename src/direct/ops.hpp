@@ -323,27 +323,28 @@ __global__ void trial_history(const float* data,float* versions) {
     int i=blockIdx.x*256+threadIdx.x;
     versions[blockIdx.y*Stride+i]=data[(blockIdx.y+1)*8192+i];
 }
+template<int H=32>
 __global__ void trial_scan(const float* qk,const float* v,const float* decay,const float* beta,
                            const float* state,float* out,int steps,float* versions) {
     int lane=threadIdx.x%32,row=blockIdx.x*4+threadIdx.x/32,h=row/128;
     float a[4];
     for(int j=0;j<4;j++) a[j]=state[row*128+j*32+lane];
     for(int t=0;t<steps;t++) {
-        auto q=qk+t*4096+(h/2)*128+lane;
+        auto q=qk+t*(H*128)+(h/2)*128+lane;
         float dot=0;
         for(int j=0;j<4;j++) {
-            a[j]*=decay[t*32+h];
-            dot+=a[j]*q[2048+j*32];
+            a[j]*=decay[t*H+h];
+            dot+=a[j]*q[H*64+j*32];
         }
-        float delta=beta[t*32+h]*(v[t*4096+row]-wave_sum(dot));
+        float delta=beta[t*H+h]*(v[t*(H*128)+row]-wave_sum(dot));
         float value=0;
         for(int j=0;j<4;j++) {
-            a[j]+=delta*q[2048+j*32];
+            a[j]+=delta*q[H*64+j*32];
             value+=a[j]*q[j*32];
             versions[t*30*scan_size+row*128+j*32+lane]=a[j];
         }
         value=wave_sum(value);
-        if(!lane) out[t*4096+row]=value;
+        if(!lane) out[t*(H*128)+row]=value;
     }
 }
 inline void ple(Math& op,const Layer& l,const Step* step,float* state,const B* features,B* h,int m,const Trial* trial=nullptr) {
@@ -365,55 +366,58 @@ inline void ple(Math& op,const Layer& l,const Step* step,float* state,const B* f
 // The short path advances the window in registers. Verification publishes
 // every possible prefix to the trial buffer, leaving the live slot intact.
 // Longer prompts split across rows and commit the tail after all reads.
-template<bool Short>
+template<bool Short,int H=32>
 __global__ void gdn_inputs(const Step* step,float* history,const B* z,const B* ab,
                            const B* kernel,const B* log_a,const B* bias,int m,
                            float* qk,float* v,float* decay,float* beta,float* versions) {
     int head=blockIdx.x,t=threadIdx.x,c=head*128+t;
     int start=blockIdx.y;
-    float* old=history+step->slot*conv_size+c;
+    float* old=history+(step?step->slot:0)*conv_size+c;
     float h[3];
 #pragma unroll
     for(int j=0;j<3;j++) {
         int pos=start+j-3;
-        h[j]=pos<0?old[(pos+3)*8192]:f(z[pos*12288+c]);
+        h[j]=pos<0?old[(pos+3)*(H*256)]:f(z[pos*(H*384)+c]);
     }
     const B* w=kernel+c*4;
     for(int r=start;r<(Short?m:start+1);r++) {
-        float current=f(z[r*12288+c]),a=0;
+        float current=f(z[r*(H*384)+c]),a=0;
 #pragma unroll
         for(int j=0;j<3;j++) a+=h[j]*f(w[j]);
         a=silu(a+current*f(w[3]));
-        if(head<32) {
+        if(head<H) {
             float norm=rsqrtf(reduce(a*a)+1.e-6f);
-            qk[r*4096+c]=a*norm*(head<16?0.08838834765f:1.f);
+            qk[r*(H*128)+c]=a*norm*(head<H/2?0.08838834765f:1.f);
             if(!t) {
-                float d=f(ab[r*64+head])+f(bias[head]);
-                decay[r*32+head]=expf(-expf(f(log_a[head]))*(d>20?d:log1pf(expf(d))));
-                beta[r*32+head]=sigmoid(f(ab[r*64+32+head]));
+                float d=f(ab[r*(2*H)+head])+f(bias[head]);
+                decay[r*H+head]=expf(-expf(f(log_a[head]))*(d>20?d:log1pf(expf(d))));
+                beta[r*H+head]=sigmoid(f(ab[r*(2*H)+H+head]));
             }
-        } else v[r*4096+c-4096]=a;
+        } else v[r*(H*128)+c-(H*128)]=a;
         if constexpr(Short) {
             h[0]=h[1];h[1]=h[2];h[2]=current;
             if(versions) {
                 float* dst=versions+r*30*conv_size+c;
-                for(int j=0;j<3;j++) dst[j*8192]=h[j];
+                for(int j=0;j<3;j++) dst[j*(H*256)]=h[j];
             }
         }
     }
     if constexpr(Short) {
-        if(!versions) for(int j=0;j<3;j++) old[j*8192]=h[j];
+        if(!versions) for(int j=0;j<3;j++) old[j*(H*256)]=h[j];
     }
 }
+template<int H=32>
 __global__ void gdn_tail(const Step* step,float* history,const B* z,int m) {
     int i=blockIdx.x*256+threadIdx.x;
-    history[step->slot*conv_size+i]=f(z[(m-3+i/8192)*12288+i%8192]);
+    history[(step?step->slot:0)*conv_size+i]=f(z[(m-3+i/(H*256))*(H*384)+i%(H*256)]);
 }
+template<int H=32>
 __global__ void finish_scan(const float* o,const B* z,const B* w,B* out) {
     int i=blockIdx.x*128+threadIdx.x;
     float a=o[i],inv=rsqrtf(reduce(a*a)/128+1.e-6f);
-    out[i]=b(a*inv*f(w[threadIdx.x])*sigmoid(f(z[i/4096*12288+8192+i%4096])));
+    out[i]=b(a*inv*f(w[threadIdx.x])*sigmoid(f(z[i/(H*128)*(H*384)+(H*256)+i%(H*128)])));
 }
+template<int H=32>
 inline void recurrent(Math& op,const Layer& l,const Step* step,float* history,float* state,
                       const B* x,B* y,int m,const Trial* trial=nullptr,int layer=0) {
     Mark mark(op.scratch);
@@ -432,24 +436,25 @@ inline void recurrent(Math& op,const Layer& l,const Step* step,float* history,fl
         op.linear(x,inz,z,m);
         op.linear(x,gate,ab,m);
     }
-    auto q=op.scratch.take<float>(m*4096);
-    auto v=op.scratch.take<float>(m*4096);
-    auto d=op.scratch.take<float>(m*32);
-    auto beta=op.scratch.take<float>(m*32);
-    auto out=op.scratch.take<float>(m*4096);
-    auto result=op.scratch.take<B>(m*4096);
+    auto q=op.scratch.take<float>(m*(H*128));
+    auto v=op.scratch.take<float>(m*(H*128));
+    auto d=op.scratch.take<float>(m*H);
+    auto beta=op.scratch.take<float>(m*H);
+    auto out=op.scratch.take<float>(m*(H*128));
+    auto result=H==16?y:op.scratch.take<B>(m*(H*128));
     auto w=l.get("ssm_conv1d").data,log_a=l.get("ssm_a_log").data,bias=l.get("ssm_dt.bias").data;
     if(m<=4) {
-        gdn_inputs<true><<<64,128,0,op.s>>>(step,history,z,ab,w,log_a,bias,m,q,v,d,beta,
+        gdn_inputs<true,H><<<2*H,128,0,op.s>>>(step,history,z,ab,w,log_a,bias,m,q,v,d,beta,
                                              trial?trial->conv+layer*conv_size:nullptr);
     } else {
         require(!trial,"GDN verification supports at most four rows");
-        gdn_inputs<false><<<dim3(64,m),128,0,op.s>>>(step,history,z,ab,w,log_a,bias,m,q,v,d,beta,nullptr);
-        gdn_tail<<<3*32,256,0,op.s>>>(step,history,z,m);
+        gdn_inputs<false,H><<<dim3(2*H,m),128,0,op.s>>>(step,history,z,ab,w,log_a,bias,m,q,v,d,beta,nullptr);
+        gdn_tail<H><<<3*H,256,0,op.s>>>(step,history,z,m);
     }
-    if(trial) trial_scan<<<1024,128,0,op.s>>>(q,v,d,beta,state,out,m,trial->gdn+layer*scan_size);
+    if(trial) trial_scan<H><<<H*32,128,0,op.s>>>(q,v,d,beta,state,out,m,trial->gdn+layer*scan_size);
+    else if constexpr(H==16) check(rcptc_gdn_half(q,v,d,beta,state,out,m,op.s));
     else check(rcptc_gdn(q,v,d,beta,state,out,m,op.s));
-    finish_scan<<<m*32,128,0,op.s>>>(out,z,l.get("ssm_norm").data,result);
-    op.linear(result,l.get("ssm_out"),y,m);
+    finish_scan<H><<<m*H,128,0,op.s>>>(out,z,l.get("ssm_norm").data,result);
+    if constexpr(H==32) op.linear(result,l.get("ssm_out"),y,m);
 }
 }
