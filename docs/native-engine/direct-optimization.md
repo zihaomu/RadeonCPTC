@@ -6,14 +6,14 @@
 
 | 顺序 | 项目 | 主要验收 | 当前阶段 |
 |---|---|---|---|
-| 1 | P0 专家验证 | 单卡多行 WMMA、复用、保持压缩权重，检查逐 ID 和多槽 | 进行中 |
-| 2 | P0 稠密 INT8 | GDN、HC、词表分别测试吞吐和输出漂移 | 待测 |
-| 3 | P0 TP2 | GDN、QSA 分头，检查两卡的历史状态与输出 | 待测 |
-| 4 | P0 HC | 归一化、门控、投影与写回融合 | 待测 |
-| 5 | P1 QSA | 分块 Prefill，减少中间量 | 待测 |
-| 6 | P1 PLE | 驻留与预取，区分加载和运行时缺页 | 待测 |
-| 7 | P1 DFlash2 | 原生分块草稿，核对目标输出和实际接受数 | 待测 |
-| 8 | P2 分段图 | 减少主机提交，检查捕获与重复重放 | 待测 |
+| 1 | P0 专家验证 | 单卡多行 WMMA、复用、保持压缩权重，检查逐 ID 和多槽 | TP1 验证已默认启用，双卡短行 WMMA 和压缩 Down 可选 |
+| 2 | P0 稠密 INT8 | GDN、HC、词表分别测试吞吐和输出漂移 | 已实现，逐 ID 对照未通过，默认关闭 |
+| 3 | P0 TP2 | GDN、QSA 分头，检查两卡的历史状态与输出 | 已分头，修复门控漂移，独立开关 |
+| 4 | P0 HC | 上投影、门控与四路合并融合 | 已启用，省去上投影写回，未证明独立加速 |
+| 5 | P1 QSA | 分块 Prefill，减少中间量 | 已启用，限制工作区峰值 |
+| 6 | P1 PLE | 驻留与预取，区分加载和运行时缺页 | 已实现，保留 lazy 默认值 |
+| 7 | P1 DFlash2 | 原生分块草稿，核对目标输出和实际接受数 | 已接入 CLI 和服务，单槽显式启用 |
+| 8 | P2 分段图 | 减少主机提交，检查捕获与重复重放 | 已实现工作卡图内复制，实验开关 |
 
 ## 实验口径
 
@@ -52,3 +52,58 @@
 
 - 双卡首次直接解码 Down 时出现 HIP 访存错误。原加载器只保留展开后的缓存，直接计算需要持久的压缩块和查找表。6029e76 将两种存储分开，按实际存在的权重分派，并检查指针。RCPTC_TP_WMMA=1 只切换短批验证，RCPTC_TP_PACKED=1 让两卡的 Down 都保留 CPTC4、即时解码。
 - 首次双卡分头达到约 3.86K Prefill，但 8 条都出现分歧，停止作为候选默认值，转为逐层比对。首次 DFlash2 实验有 4 条分歧，继续检查每个回滚点。
+
+### 第三轮，定位分歧
+
+**双卡 GDN 和 QSA**。在同一进程中插入未切分的对照计算，逐层保存 BF16 输出。128 行 Prefill 加 3 次单行 Decode，10 个 QSA 层全相同，30 个 GDN 层中有 11 个在 Prefill 出现差异。继续跟踪第 10 个 GDN 层，输入投影、QK、V 和衰减相同。门控矩阵第 62 行第 38 列出现 49117 与 49118 两个 BF16 位型，导致 223 个归一化值不同。d53af22 保持两卡门控 GEMM 都是 64 行，每卡取对应的 16 对门控。此后 8 个请求、768 枚输出全部相同。
+
+分头模式中，GDN 每卡做半数输入投影、卷积、16 个状态头和门控归一化。QSA 每卡做 8 个查询头、1 个 KV 头的打分、softmax 和值归约。工作卡只接收新增的第二个 i4r KV 头、本轮查询、门控与选择结果。主卡保留 QSA 投影和索引选择、两种输出投影、共享分支及完整 KV 页。此实现兼顾现有存档格式，仍保留主卡原始 GDN 权重和工作卡的额外页空间。TP2 没有覆盖每个算子。
+
+**DFlash2**。f8a12aa 从本地 BF16 权重载入五层草稿模型，在目标层 19、23、27、31、35 的下一层 HC 混合后取特征。已提交的目标特征进入 2K 环形缓存，锚点和 7 个掩码占独立位置。用全词表前 16 候选和前驱、后继码本选出 7 枚草稿，主干并行验证 8 行，只提交匹配前缀与首枚纠正或奖励 token。末尾剩余不足 8 个输出时改为普通解码。
+
+首次分歧只出现在超过 QSA 稀疏阈值的 2K、8K 输入。旧的 8 项索引尾部在 8 行试算后无法保证保留前一个未完成分组的原始键。1785293 将该模式的尾部扩大到 16 项，并补齐 8 行融合投影。单卡与双卡的 768 枚输出现在均与 TP1 关闭推测的贪心参考一致。短任务另测无图模式，11 个请求 238 枚输出相同。未验证草稿 logits 与外部框架逐值相同。
+
+1f6ff00 将 DFlash2 接入 Rust 服务。旧 ABI 仍使用 4 枚 ID 的结构体。新入口 `rc_direct_open_dflash2` 和 `rc_direct_step8` 用于最多 8 枚 ID 的单轮输出，普通请求仍支持原动态库。
+
+## 复现方式
+
+在已安装 Direct 的环境中，从仓库根目录运行。设置 MODEL 为匹配的 CPTC4 Down RAD、TOKENIZER 为对应 tokenizer.json，DF_DIR 为本地 Qwen4-35B-A3B DFlash2 BF16 目录。两张卡需支持双向 P2P，示例使用已分配的逻辑设备。
+
+```bash
+export PYTHONPATH="$PWD/python"
+RUN=$(mktemp -d)
+python3 benchmarks/direct_decode.py prepare "$TOKENIZER" "$RUN/perf.ids"
+python3 tools/pack_dflash2.py "$DF_DIR" "$RUN/draft.bin"
+
+run_direct_case() {
+    local name=$1
+    shift
+    rcptc-direct "$MODEL" --bf16-index --context 16384 --chunk 512 --graph \
+        --max-new 96 "$@" <"$RUN/perf.ids" >"$RUN/$name.jsonl" 2>"$RUN/$name.log"
+}
+run_direct_case oracle --tp 1 --mtp 0
+run_direct_case single --tp 1 --mtp 3
+run_direct_case dual --tp 2 --mtp 3
+RCPTC_TP_HEADS=1 run_direct_case heads --tp 2 --mtp 3
+RCPTC_GRAPH_COPY=1 run_direct_case copies --tp 2 --mtp 3
+RCPTC_GRAPH_COPY=1 RCPTC_TP_HEADS=1 run_direct_case both --tp 2 --mtp 3
+RCPTC_GRAPH_COPY=1 run_direct_case flash --tp 2 --dflash2 "$RUN/draft.bin"
+python3 benchmarks/direct_experiments.py "$RUN/perf.ids" \
+    "$RUN"/{oracle,single,dual,heads,copies,both,flash}.jsonl
+
+RCPTC_INT8=gdn,hc,lm run_direct_case quant --tp 1 --mtp 3
+python3 benchmarks/direct_experiments.py --allow-drift \
+    "$RUN/perf.ids" "$RUN"/{oracle,quant}.jsonl
+```
+
+服务启动示例。部署同一套构建产物的 Rust 可执行文件、C++ 库和 HIP 库。草稿包约 754 MiB，按指定的 81 个张量顺序存储。转换器检查形状和配置，不会覆盖已有文件。
+
+```bash
+rcptc-service --model "$MODEL" --tokenizer "$TOKENIZER" --tp 2 --slots 1 \
+  --context 16384 --chunk 512 --graph --bf16-index --dflash2 "$RUN/draft.bin" \
+  --listen 127.0.0.1:8140
+```
+
+- DFlash2 与 MTP、会话快照互斥。只接受单槽、chunk 至少 8。TP2 草稿位于主卡，额外复制完整 BF16 词表供全局 top-16 使用。
+- 分头与 INT8 GDN 互斥。其余环境变量在打开引擎时读取。图内复制仅在 TP2 且开启图时有作用，跨卡等待仍由事件完成。
+- 评测脚本按每条请求逐 ID 比较，出现分歧默认返回失败。仅对明确研究数值变化的实验使用 --allow-drift。

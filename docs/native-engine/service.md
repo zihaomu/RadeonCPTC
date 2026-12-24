@@ -21,6 +21,8 @@ export PATH="$PREFIX/bin:$PATH"
 
 ## 启动与请求
 
+[最新原生实验及开关](direct-optimization.md)包含分头 TP2、图内复制与 DFlash2 的启动示例。DFlash2 使用本地 BF16 草稿包和 7 个候选，只支持单槽。它与 MTP 和持久化会话互斥。W8A8 实验也不支持快照。
+
 选择可用的逻辑 GPU。打开 `--graph` 后，TP1 使用逐槽单步图，TP2 使用实验性[分段图](direct.md#原生-prefilltp2-和-mtp-的执行细节)。合批 Decode 走显式流。多槽示例预留 16K **共享**上下文容量。Web 服务与命令行 ID 模式均使用贪心采样。
 
 ```bash
