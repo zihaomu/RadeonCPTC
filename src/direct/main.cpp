@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <sys/resource.h>
 #include "radeoncptc/direct.h"
 #include "pool.hpp"
 #include <vector>
@@ -76,6 +77,8 @@ int main(int argc,char** argv) try {
     std::unique_ptr<rcptc_engine,decltype(&rc_direct_close)> owner(engine,rc_direct_close);
     rc_capacity capacity;
     ensure(rc_direct_capacity(engine,&capacity));
+    rusage loaded_usage{};
+    getrusage(RUSAGE_SELF,&loaded_usage);
     auto loaded=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-start).count();
     std::cerr<<"loaded_us="<<loaded<<" weight_bytes="<<capacity.weights
              <<" prefill_scratch="<<capacity.temporary<<" mtp="<<depth<<" tp="<<tp<<" peer_weight_bytes="<<capacity.peer_weights
@@ -123,6 +126,10 @@ int main(int argc,char** argv) try {
         }
     }
     ensure(rc_direct_capacity(engine,&capacity));
+    rusage usage{};
+    getrusage(RUSAGE_SELF,&usage);
+    std::cerr<<"run_minor_faults="<<usage.ru_minflt-loaded_usage.ru_minflt
+             <<" run_major_faults="<<usage.ru_majflt-loaded_usage.ru_majflt<<std::endl;
     if(tp==2) std::cerr<<"peer_projections="<<capacity.peer_calls<<" peer_bytes="<<capacity.peer_bytes<<std::endl;
     return 0;
 } catch(const std::exception& e) {

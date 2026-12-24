@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "radeoncptc/direct.h"
 #include "engine.hpp"
+#include "ple_table.hpp"
 #include <cstdio>
 #include <optional>
 
@@ -20,6 +21,7 @@ int fail(const char* why,int code=RC_INVALID) {
 struct rcptc_engine {
     rc_config cfg;
     rcptc::Rad file;
+    PleTable ple;
     std::unique_ptr<Peer> peer;
     Arena weights{size_t(23)<<30};
     Model model;
@@ -33,6 +35,7 @@ struct rcptc_engine {
         if(c.tp==2) peer=std::make_unique<Peer>(c.chunk*8);
         Loader loader(file,weights,peer.get());
         loader.load(model);
+        ple.prepare(model.table);
         if(c.mtp) loader.load_predictor(model);
         quant=prepare_dense(model,peer.get());
         run=std::make_unique<Runner>(model,c.context,c.chunk,c.slots,c.graph,c.bf16_index,peer.get(),c.mtp);
