@@ -72,12 +72,13 @@ struct ProposalHead {
         check(hipStreamSynchronize(nullptr));
     }
     B* project(Math& op,const B* x,int rows) const {
-        require(rows==1 || rows==7,"bad draft width");
+        require(rows==1 || rows==3 || rows==7,"bad draft width");
         auto out=op.scratch.take<B>(rows*n);
         auto values=op.scratch.take<I>(rows*2048);
         auto gain=op.scratch.take<float>(rows);
         quantize_rows<<<rows,256,0,op.s>>>(x,values,gain,2048);
         if(rows==1) proposal_logits<1><<<n/8,256,0,op.s>>>(values,gain,weights,scales,out,n);
+        else if(rows==3) proposal_logits<3><<<n/8,256,0,op.s>>>(values,gain,weights,scales,out,n);
         else proposal_logits<7><<<n/8,256,0,op.s>>>(values,gain,weights,scales,out,n);
         check(hipGetLastError());
         return out;

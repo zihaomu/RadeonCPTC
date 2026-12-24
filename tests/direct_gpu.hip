@@ -345,7 +345,7 @@ void check_heads() {
     check(hipMemcpy(x,rows.data(),rows.size()*sizeof(B),hipMemcpyHostToDevice));
     ProposalHead head(lm,nullptr);
     Math op(nullptr,space);
-    for(int count:{1,7}) {
+    for(int count:{1,3,7}) {
         auto values=host(head.project(op,x,count),count*n);
         for(int c=0;c<n;c++) {
             int sum=0;

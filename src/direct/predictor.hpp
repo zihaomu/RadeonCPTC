@@ -217,9 +217,9 @@ struct Predictor {
         }
         copy(op,carry,h+(m-1)*8192,8192);
     }
-    void propose(Math& op,const int* input,Peer* peer,const ProposalHead* head) {
+    void propose(Math& op,const int* input,Peer* peer,const ProposalHead* head,int count) {
         op.strict=true;
-        for(int i=0;i<depth;i++) {
+        for(int i=0;i<count;i++) {
             layer(op,i?work:carry,i?drafts+i-1:input,1,i-1,true);
             sample_rows(op,model.draft,model.lm,work,drafts+i,1,peer,nullptr,head);
         }

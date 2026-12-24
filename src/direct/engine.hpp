@@ -2,6 +2,7 @@
 #pragma once
 #include "dflash.hpp"
 #include "weights.hpp"
+#include "width.hpp"
 
 namespace direct {
 struct Prompt {
@@ -12,6 +13,7 @@ struct Prompt {
     Clock::time_point begin,first,last;
     int64_t capture_us=0,replays=0;
     int rounds=0,proposed=0,accepted=0;
+    WidthPolicy policy;
     bool eos() const {return tokens.back()==248044 || tokens.back()==248046;}
 };
 struct Staging {
@@ -43,7 +45,10 @@ struct Runner {
     std::unique_ptr<Predictor> predictor;
     std::unique_ptr<Heads> heads;
     std::unique_ptr<df::Draft> flash;
-    Graph proposer,verifier;
+    bool adaptive=enabled("RCPTC_ADAPTIVE");
+    bool trace_width=enabled("RCPTC_TRACE_WIDTHS");
+    // Width is part of a captured graph's launch shapes and copy lengths.
+    std::array<Graph,9> proposer,verifier;
     std::vector<Graph> graphs;
 
     Runner(const Model& m,int cap,int block,int requests,bool replay,bool bf16,Peer* other=nullptr,int depth=0):
@@ -211,25 +216,25 @@ struct Runner {
         ++req.replays;
     }
 
-    void speculate(Prompt& req,int limit) {
+    void speculate(Prompt& req,int limit,int n) {
         auto& d=*predictor;
-        int n=d.depth+1;
+        require(n>1 && n<=d.depth+1,"bad speculative width");
         auto s=queue.s;
         stage(req,1);
-        execute(proposer,req,[&]{
-            if(flash) flash->propose(op,step,input,model,d.drafts,proposal.get());
-            else d.propose(op,input,peer,proposal.get());
+        execute(proposer[n],req,[&]{
+            if(flash) flash->propose(op,step,input,model,d.drafts,proposal.get(),n-1);
+            else d.propose(op,input,peer,proposal.get(),n-1);
         });
         auto result=static_cast<int*>(pinned.host);
-        check(hipMemcpyAsync(result,d.drafts,d.depth*sizeof(int),hipMemcpyDeviceToHost,s));
+        check(hipMemcpyAsync(result,d.drafts,(n-1)*sizeof(int),hipMemcpyDeviceToHost,s));
         queue.wait();
         auto start=req.tokens.size();
-        for(int i=0;i<d.depth;i++) {
+        for(int i=0;i<n-1;i++) {
             require(result[i]>=0 && result[i]<vocab_size,"non-finite draft logits");
             req.tokens.push_back(result[i]);
         }
         stage(req,n);
-        execute(verifier,req,[&]{forward(req.id,n,context,true,false,true);});
+        execute(verifier[n],req,[&]{forward(req.id,n,context,true,false,true);});
         check(hipMemcpyAsync(result,next,n*sizeof(int),hipMemcpyDeviceToHost,s));
         queue.wait();
         int keep=0;
@@ -238,7 +243,7 @@ struct Runner {
             int id=result[i];
             require(id>=0 && id<vocab_size,"non-finite target logits");
             ++keep;
-            bool accepted=i<d.depth && id==req.tokens[start+i];
+            bool accepted=i<n-1 && id==req.tokens[start+i];
             req.accepted+=accepted;
             end=id==248044 || id==248046;
             if(end || !accepted) break;
@@ -246,7 +251,7 @@ struct Runner {
         req.tokens.resize(start);
         req.tokens.insert(req.tokens.end(),result,result+keep);
         req.rounds++;
-        req.proposed+=d.depth;
+        req.proposed+=n-1;
         req.pos+=keep;
         d.commit(op,input,keep,gdn,conv,ple_history);
         if(heads) heads->commit(keep);
@@ -277,14 +282,36 @@ struct Runner {
         bool decode=req.pos>=req.input;
         int rows=decode?1:std::min(budget,req.input-req.pos);
         bool sample=req.pos+rows>=req.input;
-        if(decode && predictor && limit-(int(req.tokens.size())-req.input)>predictor->depth) {
-            speculate(req,limit);
-            return;
+        bool track=decode && predictor && (adaptive || trace_width);
+        auto begin=track?Clock::now():Clock::time_point{};
+        size_t before=req.tokens.size();
+        auto captured=req.capture_us;
+        auto observe=[&](int width) {
+            if(!track) return;
+            auto us=elapsed(begin,req.last)-(req.capture_us-captured);
+            req.policy.observe(width,int(req.tokens.size()-before),us);
+            if(req.done && trace_width) {
+                for(int w=1;w<=8;w++) {
+                    auto& t=req.policy.stats[w];
+                    if(t.calls) std::cerr<<"verify_width="<<w<<" calls="<<t.calls
+                                         <<" tokens="<<t.tokens<<" us="<<t.us<<'\n';
+                }
+            }
+        };
+        if(decode && predictor) {
+            int remaining=limit-(int(before)-req.input);
+            int cap=predictor->depth+1;
+            int width=adaptive?req.policy.choose(cap,remaining):(remaining>=cap?cap:1);
+            if(width>1) {
+                speculate(req,limit,width);
+                observe(width);
+                return;
+            }
         }
         stage(req,rows);
         if(graph && decode)
-            execute(graphs.at(req.id),req,[&]{forward(req.id,1,context,true);});
-        else forward(req.id,rows,req.pos+rows,sample,predictor && !decode);
+            execute(graphs.at(req.id),req,[&]{forward(req.id,1,context,true,predictor && adaptive);});
+        else forward(req.id,rows,req.pos+rows,sample,predictor && (!decode || adaptive));
         auto result=static_cast<int*>(pinned.host);
         if(sample) check(hipMemcpyAsync(result,next,sizeof(int),hipMemcpyDeviceToHost,queue.s));
         queue.wait();
@@ -297,6 +324,7 @@ struct Runner {
         if(req.eos() || int(req.tokens.size())-req.input>=limit) {
             req.done=true;
         }
+        observe(1);
     }
 };
 }

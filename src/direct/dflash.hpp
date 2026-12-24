@@ -121,12 +121,12 @@ __global__ void shortlist(const B* logits,Candidate* parts,Candidate* winners) {
     }
 }
 __global__ void walk(const int* anchor,const Candidate* choices,const B* projection,
-                      const B* pred,const B* succ,int* drafts) {
+                      const B* pred,const B* succ,int* drafts,int count=block-1) {
     int lane=threadIdx.x%32,j=threadIdx.x/32;
     __shared__ Candidate options[top];
     __shared__ int last;
     if(!threadIdx.x) last=*anchor;
-    for(int r=0;r<block-1;r++) {
+    for(int r=0;r<count;r++) {
         __syncthreads();
         Candidate c=choices[r*top+j];
         float bias=0;
@@ -200,7 +200,7 @@ struct Draft {
             rotary<<<dim3(2,rows),128,0,op.s>>>(step,l.cache,k,v,l.kn.data,nullptr,nullptr);
         }
     }
-    void propose(Math& op,const Step* step,const int* input,const Model& model,int* drafts,const ProposalHead* head) {
+    void propose(Math& op,const Step* step,const int* input,const Model& model,int* drafts,const ProposalHead* head,int count) {
         Mark reset(op.scratch);
         auto s=op.s;
         auto x=op.scratch.take<B>(block*2048);
@@ -232,13 +232,13 @@ struct Draft {
             conv<<<block*8,256,0,s>>>(z,delta+256,l.fb.data+4096,x,true);
         }
         norm<<<block,256,0,s>>>(x,norm_w.data,x);
-        auto logits=head?head->project(op,x+2048,block-1):op.proj(x,lm,block)+vocab_size;
+        auto logits=head?head->project(op,x+2048,count):op.proj(x,lm,block)+vocab_size;
         auto hp=op.proj(x,proj,block);
         auto parts=op.scratch.take<Candidate>((block-1)*groups*top);
         auto best=op.scratch.take<Candidate>((block-1)*top);
-        shortlist<false><<<dim3(groups,block-1),256,0,s>>>(logits,parts,best);
-        shortlist<true><<<dim3(1,block-1),256,0,s>>>(nullptr,parts,best);
-        walk<<<1,512,0,s>>>(input,best,hp+256,pred.data,succ.data,drafts);
+        shortlist<false><<<dim3(groups,count),256,0,s>>>(logits,parts,best);
+        shortlist<true><<<dim3(1,count),256,0,s>>>(nullptr,parts,best);
+        walk<<<1,512,0,s>>>(input,best,hp+256,pred.data,succ.data,drafts,count);
         check(hipGetLastError());
     }
 };
