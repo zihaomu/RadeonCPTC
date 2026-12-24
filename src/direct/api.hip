@@ -24,6 +24,7 @@ struct rcptc_engine {
     Arena weights{size_t(23)<<30};
     Model model;
     Allocation temporary;
+    std::unique_ptr<Arena> quant;
     std::unique_ptr<Runner> run;
     std::array<std::optional<Request>,16> live;
     uint64_t generation=0;
@@ -33,6 +34,7 @@ struct rcptc_engine {
         Loader loader(file,weights,peer.get());
         loader.load(model);
         if(c.mtp) loader.load_predictor(model);
+        quant=prepare_dense(model,peer.get());
         run=std::make_unique<Runner>(model,c.context,c.chunk,c.slots,c.graph,c.bf16_index,peer.get(),c.mtp);
         if(!peer && !c.packed && c.chunk>=256) {
             size_t remaining,total;
@@ -235,7 +237,7 @@ void transfer(Runner& r,int slot,int pos,U* bytes,size_t skip=0) {
 extern "C" int rc_direct_export(rcptc_engine* e,uint64_t h,void* buffer,uint64_t len) {
     return guarded(e,[&]() -> int {
         auto q=e->get(h);
-        if(!q || e->cfg.mtp || !buffer || !len || len!=rc_direct_state_bytes(q->prompt.pos))
+        if(!q || e->cfg.mtp || e->quant || !buffer || !len || len!=rc_direct_state_bytes(q->prompt.pos))
             return fail("invalid state export");
         transfer<false>(*e->run,q->prompt.id,q->prompt.pos,static_cast<U*>(buffer));
         return RC_OK;
@@ -245,7 +247,7 @@ extern "C" int rc_direct_restore(rcptc_engine* e,const uint32_t* ids,uint32_t n,
                                  uint32_t pos,const void* buffer,uint64_t len,uint64_t sibling,uint64_t* out) {
     return guarded(e,[&]() -> int {
         if(!ids || !out || !limit || pos>=n || uint64_t(n)+limit-1>e->cfg.context ||
-           e->cfg.mtp || !buffer || !len || len!=rc_direct_state_bytes(pos))
+           e->cfg.mtp || e->quant || !buffer || !len || len!=rc_direct_state_bytes(pos))
             return fail("invalid state import");
         for(uint32_t i=0;i<n;i++) if(ids[i]>=vocab_size) return fail("invalid token ID");
         Request* parent=e->get(sibling);

@@ -53,6 +53,7 @@ inline void vocabulary(Peer& peer,Math& op,const B* x,Matrix lm,int* next,int m)
     auto remote=op.scratch.take<Candidate>(m);
     auto run=[&](hipStream_t stream,Matrix w,const B* a,B* y) {
         int grid=w.n/8;
+        if(w.packed) {linear_i8(stream,a,w,y,m);return;}
         if(m==1) gemv<<<grid,256,0,stream>>>(a,w,y);
         if(m==2) verify_mv<2><<<grid,256,0,stream>>>(a,w,y);
         if(m==3) verify_mv<3><<<grid,256,0,stream>>>(a,w,y);

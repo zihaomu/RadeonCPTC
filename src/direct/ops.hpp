@@ -57,6 +57,51 @@ __global__ void gdn_project(const B* x,Matrix inz,Matrix ab,B* z,B* gates) {
     else dot_rows<Rows>(x,inz,z,0,j-ab.n);
 }
 
+// Symmetric, per-output weight scales and per-token activation scales.
+// The longest dot is 8192 * 127^2, well within an int32 accumulator.
+__global__ void quantize_rows(const B* x,I* out,float* scales,int k) {
+    int r=blockIdx.x;
+    x+=size_t(r)*k;
+    out+=size_t(r)*k;
+    float peak=0;
+    for(int i=threadIdx.x;i<k;i+=256) peak=fmaxf(peak,fabsf(f(x[i])));
+    float scale=reduce<true>(peak)/127.f;
+    if(!threadIdx.x) scales[r]=scale;
+    float inv=scale>0?1.f/scale:0.f;
+    for(int i=threadIdx.x;i<k;i+=256)
+        out[i]=I(fminf(127.f,fmaxf(-127.f,nearbyintf(f(x[i])*inv))));
+}
+template<int Rows>
+__global__ void dense_i8(Matrix w,B* y) {
+    int j=blockIdx.x*8+threadIdx.x/32,lane=threadIdx.x%32;
+    if(j>=w.n) return;
+    int acc[Rows]{};
+    for(int i=lane*4;i<w.k;i+=128) {
+        int a=*reinterpret_cast<const int*>(w.packed+size_t(j)*w.k+i);
+#pragma unroll
+        for(int r=0;r<Rows;r++) {
+            int v=*reinterpret_cast<const int*>(w.workspace->values+r*w.k+i);
+            acc[r]=__builtin_amdgcn_sudot4(true,a,true,v,acc[r],false);
+        }
+    }
+#pragma unroll
+    for(int r=0;r<Rows;r++) {
+        for(int d=16;d;d/=2) acc[r]+=__shfl_xor(acc[r],d,32);
+        if(!lane) y[r*w.n+j]=b(float(acc[r])*w.scale[j]*w.workspace->scale[r]);
+    }
+}
+inline void linear_i8(hipStream_t stream,const B* x,Matrix w,B* y,int m) {
+    require(m>=1 && m<=4,"invalid int8 batch");
+    quantize_rows<<<m,256,0,stream>>>(x,w.workspace->values,w.workspace->scale,w.k);
+    int grid=(w.n+7)/8;
+    switch(m) {
+        case 1: dense_i8<1><<<grid,256,0,stream>>>(w,y);break;
+        case 2: dense_i8<2><<<grid,256,0,stream>>>(w,y);break;
+        case 3: dense_i8<3><<<grid,256,0,stream>>>(w,y);break;
+        case 4: dense_i8<4><<<grid,256,0,stream>>>(w,y);break;
+    }
+}
+
 struct Math {
     bool strict=false;
     I* temp_weights=nullptr;
@@ -69,7 +114,9 @@ struct Math {
     }
     ~Math() {(void)rocblas_destroy_handle(handle);}
     void linear(const B* x,Matrix w,B* y,int rows) {
-        if(rows==1) {
+        if(w.packed && (rows==1 || (strict && rows<=4))) {
+            linear_i8(s,x,w,y,rows);
+        } else if(rows==1) {
             gemv<<<(w.n+7)/8,256,0,s>>>(x,w,y);
         } else if(strict && rows<=4) {
             int blocks=(w.n+7)/8;
@@ -181,7 +228,7 @@ inline void hc(Math& op,const Layer& l,const std::string& p,const B* h,B* x,B* g
     norm_hc<<<m*4,256,0,op.s>>>(h,l.get(p+"hc_norm").data,flat,z);
     auto down=l.get(p+"hc_down");
     auto hidden=op.scratch.take<B>(m*256);
-    bool fused=g && (m==1 || (op.strict && m<=4));
+    bool fused=g && !down.packed && (m==1 || (op.strict && m<=4));
     if(fused) {
         auto inject=l.get(p+"hc_inject");
         switch(m) {
@@ -373,7 +420,7 @@ inline void recurrent(Math& op,const Layer& l,const Step* step,float* history,fl
     auto inz=l.get("ssm_inz"),gate=l.get("ssm_ab");
     auto z=op.scratch.take<B>(m*inz.n);
     auto ab=op.scratch.take<B>(m*gate.n);
-    if(m==1 || (m<=4 && op.strict)) {
+    if(!inz.packed && (m==1 || (m<=4 && op.strict))) {
         int blocks=(inz.n+gate.n)/8;
         switch(m) {
             case 1: gdn_project<1><<<blocks,256,0,op.s>>>(x,inz,gate,z,ab);break;

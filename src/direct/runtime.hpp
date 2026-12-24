@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <cstdlib>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -70,9 +71,25 @@ struct Mark {
     explicit Mark(Arena& a): pool(a),start(a.used) {}
     ~Mark() {pool.used=start;}
 };
+inline std::string option(const char* key) {
+    const char* value=std::getenv(key);
+    return value?value:"";
+}
+inline bool enabled(const char* key) {
+    auto v=option(key);
+    require(v.empty() || v=="0" || v=="1",key);
+    return v=="1";
+}
+struct QuantInput {
+    alignas(16) I values[4*8192];
+    float scale[4];
+};
 struct Matrix {
     B* data=nullptr;
     int n=0,k=0;
+    I* packed=nullptr;
+    float* scale=nullptr;
+    QuantInput* workspace=nullptr;
 };
 struct Expert {
     unsigned* codes;

@@ -55,6 +55,60 @@ __global__ void draft_bank(B* out,const U* code,const U* gain,const float* looku
     out[i]=b(fwht<128>(value,tmp));
 }
 
+// Only small decode/verification batches use the extra W8A8 copy.
+// Prefill GEMMs continue to consume the original BF16 matrices.
+inline std::unique_ptr<Arena> quantize_dense(std::vector<Matrix*> matrices) {
+    if(matrices.empty()) return {};
+    size_t bytes=sizeof(QuantInput)+256;
+    for(auto w:matrices) {
+        require(w->k<=8192 && w->k%128==0,"unsupported W8A8 dimension");
+        bytes+=size_t(w->n)*(w->k+sizeof(float))+512;
+    }
+    auto pool=std::make_unique<Arena>(bytes);
+    auto a=pool->take<QuantInput>(1);
+    for(auto w:matrices) {
+        w->workspace=a;
+        w->packed=pool->take<I>(size_t(w->n)*w->k);
+        w->scale=pool->take<float>(w->n);
+        quantize_rows<<<w->n,256>>>(w->data,w->packed,w->scale,w->k);
+        check(hipGetLastError());
+    }
+    check(hipStreamSynchronize(nullptr));
+    return pool;
+}
+inline std::unique_ptr<Arena> prepare_dense(Model& model,Peer* peer) {
+    std::vector<Matrix*> list;
+    auto v=option("RCPTC_INT8");
+    if(v.empty()) return {};
+    bool gdn=false,hc=false,lm=false;
+    for(size_t begin=0;;) {
+        auto end=v.find(',',begin);
+        auto key=v.substr(begin,end-begin);
+        if(key=="gdn") gdn=true;
+        else if(key=="hc") hc=true;
+        else if(key=="lm") lm=true;
+        else require(false,"RCPTC_INT8 expects gdn,hc,lm");
+        if(end==std::string::npos) break;
+        begin=end+1;
+    }
+    for(int i=0;i<=40;i++) {
+        auto& layer=i==40?model.final:model.layers[i];
+        for(auto& [key,w]:layer.w) {
+            if((gdn && (key=="ssm_inz" || key=="ssm_out")) ||
+               (hc && (key.find("hc_up")!=std::string::npos || key.find("hc_down")!=std::string::npos)))
+                list.push_back(&w);
+        }
+    }
+    if(lm) {
+        list.push_back(&model.lm);
+        if(peer) {
+            OnPeer device;
+            peer->worker->quant=quantize_dense({&peer->worker->lm});
+        }
+    }
+    return quantize_dense(list);
+}
+
 struct Loader {
     const rcptc::Rad& file;
     Arena& pool;

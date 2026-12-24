@@ -283,7 +283,7 @@ void check_vocabulary() {
 
 template<int Rows>
 void check_hc() {
-    Arena space(8<<20);
+    Arena space(12<<20);
     std::mt19937 gen(1234+Rows);
     auto data=[&](int n) {
         std::vector<B> v(n);
@@ -307,6 +307,42 @@ void check_hc() {
     check(hipGetLastError());
     require(host(y,Rows*256)==host(ref,Rows*256),"fused HC SiLU drift");
     require(host(gate,Rows*4)==host(ref_gate,Rows*4),"fused HC injection drift");
+    Matrix up{data(8192*256),8192,256};
+    auto mix=space.take<B>(Rows*8192);
+    auto baseline=space.take<B>(Rows*2048);
+    auto got=space.take<B>(Rows*2048);
+    std::vector<float> z(Rows*8192);
+    for(auto& v:z) v=(int(gen()%8192)-4096)*0.001f;
+    auto channels=space.upload<float>(z.data(),z.size());
+    verify_mv<Rows><<<1024,256>>>(y,up,mix);
+    collapse<<<Rows*8,256>>>(channels,mix,baseline);
+    hc_finish<Rows><<<256,256>>>(y,up.data,channels,got);
+    check(hipGetLastError());
+    require(host(got,Rows*2048)==host(baseline,Rows*2048),"HC up/collapse drift");
+}
+
+void check_i8() {
+    Arena space(1<<20);
+    constexpr int k=8192,n=9;
+    std::mt19937 rng(101);
+    std::vector<B> x(4*k),w(n*k);
+    // Exactly representable scales. Include zero rows and signed extrema.
+    for(int i=k;i<4*k;i++) x[i]=pack_bf(i<2*k?127.f:float(int(rng()%255)-127));
+    for(int i=k;i<n*k;i++) w[i]=pack_bf(i<2*k?-127.f:float(int(rng()%255)-127));
+    Matrix a{space.upload<B>(w.data(),w.size()),n,k};
+    auto storage=quantize_dense({&a});
+    auto input=space.upload<B>(x.data(),x.size());
+    auto result=space.take<B>(4*n);
+    for(int rows=1;rows<=4;rows++) {
+        linear_i8(nullptr,input,a,result,rows);
+        check(hipGetLastError());
+        auto got=host(result,rows*n);
+        for(int r=0;r<rows;r++) for(int j=0;j<n;j++) {
+            int acc=0;
+            for(int i=0;i<k;i++) acc+=int(unpack(x[r*k+i]))*int(unpack(w[j*k+i]));
+            require(got[r*n+j]==pack_bf(float(acc)),"W8A8 dot mismatch");
+        }
+    }
 }
 
 // Cross the sparse cutoff, a non-contiguous page boundary and the end
@@ -424,6 +460,7 @@ void check_selection() {
 }
 int main() try {
     check_graph_sequence();
+    check_i8();
     check_gdn_projection<1>();check_gdn_projection<2>();
     check_gdn_projection<3>();check_gdn_projection<4>();
     check_mv<1024,2048>();

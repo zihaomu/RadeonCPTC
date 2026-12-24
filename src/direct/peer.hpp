@@ -29,6 +29,7 @@ struct Peer {
         Arena weights{size_t(16)<<30};
         Arena staging{size_t(160)<<20};
         Allocation packet;
+        std::unique_ptr<Arena> quant;
         Matrix lm;
         B* output;
         explicit Worker(size_t rows) {
