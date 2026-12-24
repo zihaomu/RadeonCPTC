@@ -54,6 +54,28 @@ void check_mv() {
     require(host(ref,8*N)==host(got,8*N),"packed tiles differ from WMMA");
     cached_mv<N,K><<<dim3(N/8,8),128>>>(bank,routes,routes,quant,gain,candidate,N);
     require(host(ref,8*N)==host(candidate,8*N),"cached GEMV differs from WMMA");
+    if constexpr(K==2048) {
+        // Four tokens, each with eight unsorted routes. Distinct gains make
+        // incorrect indexing by sorted row or by expert visible in the result.
+        constexpr int rows=32;
+        std::vector<int> routes(rows),inverse(rows);
+        std::vector<I> expanded(rows*K);
+        std::vector<float> gains(rows*(K/128));
+        for(int j=0;j<rows;j++) {
+            int r=inverse[j]=(j*5+7)%rows;
+            routes[j]=ids[j%8];
+            std::copy_n(a.data()+j/8*K,K,expanded.data()+r*K);
+            std::copy_n(xs.data()+j/8*(K/128),K/128,gains.data()+r*(K/128));
+        }
+        auto chosen=load(routes),order=load(inverse);
+        auto input=load(expanded);
+        auto scales=load(gains);
+        auto full=space.take<B>(rows*N),small=space.take<B>(rows*N);
+        cached_mv<N,K><<<dim3(N/8,rows),128>>>(bank,chosen,order,input,scales,full,N);
+        cached_mv<N,K,true><<<dim3(N/8,rows),128>>>(bank,chosen,order,quant,gain,small,N);
+        check(hipGetLastError());
+        require(host(full,rows*N)==host(small,rows*N),"compact Gate/Up activation mismatch");
+    }
 }
 
 // Unfused reference from the original Direct sequence.
