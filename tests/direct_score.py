@@ -13,7 +13,7 @@ from direct_parallel import check_counters, compare
 from service_trace import summarize
 from service_pairs import paired
 from direct_decode import score as score_decode
-from direct_tp2 import expert_bytes, expected_saving
+from direct_tp2 import expert_bytes, expected_traffic
 
 
 class Score(unittest.TestCase):
@@ -78,9 +78,59 @@ class Score(unittest.TestCase):
         self.assertEqual([expert_bytes(i,True) for i in range(1,5)],
                          [32256,62976,94208,124928])
         row = dict(input_tokens=128,stop='length',output=8,rounds=2,accepted=4)
-        self.assertEqual(expected_saving([row],3), (2*63488+17408)*40)
+        for tokens, extra in ((128, 0), (513, 17408)):
+            rows = [dict(row,input_tokens=tokens)]
+            before = expected_traffic(rows,3,False)
+            after = expected_traffic(rows,3,True)
+            self.assertEqual(before['bytes']-after['bytes'], (2*63488+17408+extra)*40)
+            self.assertEqual(before['projections'], 1+81+2*84+80*((tokens+511)//512))
         with self.assertRaises(ValueError):
-            expected_saving([dict(row,input_tokens=513)],3)
+            expected_traffic([dict(row,stop='eos')],3,True)
+
+    def test_previous_peer_counters(self):
+        # Compare the packet model against physical runs before compact routing.
+        root_dir = root/'benchmarks/results'
+        layout = json.loads((root_dir/'20261224-gdn/packet-layout.json').read_text())
+        for item in layout['bytes']:
+            n = item['rows']
+            self.assertEqual(item['previous'],expert_bytes(n,False))
+            self.assertEqual(item['current'],expert_bytes(n,True))
+            self.assertEqual(item['saved'],item['previous']-item['current'])
+        totals = layout['full_fixture_including_prefill_and_vocabulary']
+        for label, depth in [('tp2',0), ('spec',3)]:
+            report = json.loads((root_dir/'20261224-decode'/(label+'.json')).read_text())
+            rows = report['launches'][label+'-b0']
+            self.assertEqual(expected_traffic(rows,depth,False), totals[str(depth)]['previous'])
+            self.assertEqual(expected_traffic(rows,depth,True), totals[str(depth)]['current_estimate'])
+
+    def test_gdn_service_and_split_graph(self):
+        folder = root/'benchmarks/results/20261224-gdn'
+        matrix = json.loads((folder/'matrix.json').read_text())
+        before = json.loads((folder.parent/'20261224-decode/matrix.json').read_text())
+        split = json.loads((folder/'two-stream.json').read_text())
+        self.assertEqual((split['physical_devices'],split['peer_to_peer']), (1,False))
+        self.assertEqual(split['indices'],[0,5,6,7,10])
+        self.assertEqual(set(split['modes']), {'graph-0','graph-1','graph-2','graph-3',
+                                               'explicit-0','explicit-3'})
+        fields = ['input','output','ids_sha256','stop','accepted','proposed','rounds','replays']
+        for depth in range(4):
+            name = 'final-tp1-'+str(depth)
+            svc = matrix[name]
+            self.assertTrue(svc['same_ids_and_stop'] and svc['repeat_128'])
+            self.assertEqual(len(svc['requests']),11)
+            for row, old in zip(svc['requests'],before[name]['requests'],strict=True):
+                self.assertEqual([row[k] for k in fields],[old[k] for k in fields])
+            selected = [svc['requests'][i] for i in split['indices']]
+            rows = [dict(r,input_tokens=r['input']) for r in selected]
+            traffic = expected_traffic(rows,depth,True)
+            for mode in ('graph','explicit') if depth in (0,3) else ('graph',):
+                run = split['modes'][mode+'-'+str(depth)]
+                self.assertEqual(run['counter'],traffic)
+                for result, row in zip(run['requests'],selected,strict=True):
+                    expected = {k:row[k] for k in fields}
+                    if mode=='explicit':
+                        expected['replays'] = 0
+                    self.assertEqual(result,expected)
 
     def test_decode_fixture(self):
         with TemporaryDirectory() as tmp:
@@ -123,8 +173,12 @@ class Score(unittest.TestCase):
         oracle = None
         fixture = None
         ratios = {}
-        for mode, depth, graph in [('tp2', 0, False), ('repeat', 0, False), ('spec', 3, False), ('tp1', 0, True)]:
-            report = json.loads((folder / (mode + '.json')).read_text())
+        gdn = folder.parent/'20261224-gdn'
+        old = [('tp2', 0, False), ('repeat', 0, False), ('spec', 3, False), ('tp1', 0, True)]
+        for mode, depth, graph in old + [('gdn-inputs', 0, True), ('gdn-full', 0, True)]:
+            is_gdn = mode.startswith('gdn-')
+            name = 'tp1' if mode == 'gdn-full' else mode
+            report = json.loads(((gdn if is_gdn else folder) / (name + '.json')).read_text())
             self.assertEqual((report['mtp'], report['graph']), (depth, graph))
             self.assertTrue(report['all_ids_stops_counters_match'])
             fixture = fixture or report['fixture_sha256']
@@ -132,7 +186,8 @@ class Score(unittest.TestCase):
             baab = mode == 'repeat'
             self.assertEqual(report['design'], 'BAAB' if baab else 'ABBA')
             order = ('b0','a0','a1','b1') if baab else ('a0','b0','b1','a1')
-            self.assertEqual(report['order'], [mode+'-'+s for s in order])
+            names = ['aa1','gf0','gf1','aa2'] if mode=='gdn-inputs' else [name+'-'+s for s in order]
+            self.assertEqual(report['order'], names)
             runs = [report['launches'][key] for key in report['order']]
             counters = None
             for rows in runs:
@@ -160,7 +215,8 @@ class Score(unittest.TestCase):
                     values = [sum(x[f] for f in fields)/sum(y[f] for f in fields) for x,y in samples]
                     entry = data[metric]
                     group = 'tp2' if mode == 'repeat' else mode
-                    ratios.setdefault((group, key, metric), []).extend(values)
+                    if not is_gdn:
+                        ratios.setdefault((group, key, metric), []).extend(values)
                     self.assertEqual(entry['n'], len(values))
                     for a,b in zip(values, entry['values'], strict=True):
                         self.assertAlmostEqual(a,b)

@@ -1,5 +1,9 @@
 # Milestones
 
+## GDN fusion, compact routing and segmented TP2 graphs · 2026-12-24
+
+Direct fuses GDN input preparation and gate projections, sends one Gate/Up input per token and schedules shared expert work before waiting for the second rank. Single-slot TP2 decode and MTP can opt into rank-local HIP graphs with explicit peer transfers. [TP1 measurements and validation](benchmarks/results/20261224-gdn/README.md) show a median paired greedy decode gain of 3.0% on one R9700. The new TP2 path still needs a physical two-card comparison. The default TP2 schedule uses explicit streams.
+
 ## Direct HC, QSA and TP2 vocabulary kernels · 2026-12-24
 
 Direct fuses HC projections for decode and verification, shares i4r dequantization across heads and reuses paged index keys across adjacent queries. The second rank returns one eight-byte vocabulary candidate per position. [Paired tests and streaming checks](benchmarks/results/20261224-decode/README.md) cover TP1 Graph, TP2, greedy output, MTP, HTTP and state recovery. Across 28 paired TP2 greedy requests the median decode improvement was 7.3%. The checkpoint, KV layout and default draft depth are unchanged.

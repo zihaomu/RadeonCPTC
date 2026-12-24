@@ -1,0 +1,361 @@
+{
+  "physical_devices": 1,
+  "peer_to_peer": false,
+  "indices": [
+    0,
+    5,
+    6,
+    7,
+    10
+  ],
+  "modes": {
+    "graph-0": {
+      "counter": {
+        "projections": 8100,
+        "bytes": 713810720
+      },
+      "requests": [
+        {
+          "input": 128,
+          "output": 32,
+          "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c",
+          "stop": "length",
+          "accepted": 0,
+          "proposed": 0,
+          "rounds": 0,
+          "replays": 31
+        },
+        {
+          "input": 23,
+          "output": 2,
+          "ids_sha256": "98549a148c211f4d491a348345851d112ce93acbe7d0935d40c537e584256243",
+          "stop": "eos",
+          "accepted": 0,
+          "proposed": 0,
+          "rounds": 0,
+          "replays": 1
+        },
+        {
+          "input": 21,
+          "output": 2,
+          "ids_sha256": "d7825e45f1a5b9c56a15cbab0ed1fa58964eaeeaec77445011ad30fe283dc810",
+          "stop": "eos",
+          "accepted": 0,
+          "proposed": 0,
+          "rounds": 0,
+          "replays": 1
+        },
+        {
+          "input": 19,
+          "output": 32,
+          "ids_sha256": "e16afa2aef1e3a58339d398b7cd858a7a479a04ed90508633886dc445518c971",
+          "stop": "length",
+          "accepted": 0,
+          "proposed": 0,
+          "rounds": 0,
+          "replays": 31
+        },
+        {
+          "input": 128,
+          "output": 32,
+          "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c",
+          "stop": "length",
+          "accepted": 0,
+          "proposed": 0,
+          "rounds": 0,
+          "replays": 31
+        }
+      ]
+    },
+    "graph-3": {
+      "counter": {
+        "projections": 4335,
+        "bytes": 804673872
+      },
+      "requests": [
+        {
+          "input": 128,
+          "output": 32,
+          "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c",
+          "stop": "length",
+          "accepted": 14,
+          "proposed": 45,
+          "rounds": 15,
+          "replays": 32
+        },
+        {
+          "input": 23,
+          "output": 2,
+          "ids_sha256": "98549a148c211f4d491a348345851d112ce93acbe7d0935d40c537e584256243",
+          "stop": "eos",
+          "accepted": 1,
+          "proposed": 3,
+          "rounds": 1,
+          "replays": 2
+        },
+        {
+          "input": 21,
+          "output": 2,
+          "ids_sha256": "d7825e45f1a5b9c56a15cbab0ed1fa58964eaeeaec77445011ad30fe283dc810",
+          "stop": "eos",
+          "accepted": 1,
+          "proposed": 3,
+          "rounds": 1,
+          "replays": 2
+        },
+        {
+          "input": 19,
+          "output": 32,
+          "ids_sha256": "e16afa2aef1e3a58339d398b7cd858a7a479a04ed90508633886dc445518c971",
+          "stop": "length",
+          "accepted": 20,
+          "proposed": 27,
+          "rounds": 9,
+          "replays": 20
+        },
+        {
+          "input": 128,
+          "output": 32,
+          "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c",
+          "stop": "length",
+          "accepted": 14,
+          "proposed": 45,
+          "rounds": 15,
+          "replays": 32
+        }
+      ]
+    },
+    "graph-1": {
+      "counter": {
+        "projections": 4997,
+        "bytes": 732603752
+      },
+      "requests": [
+        {
+          "input": 128,
+          "output": 32,
+          "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c",
+          "stop": "length",
+          "accepted": 12,
+          "proposed": 19,
+          "rounds": 19,
+          "replays": 38
+        },
+        {
+          "input": 23,
+          "output": 2,
+          "ids_sha256": "98549a148c211f4d491a348345851d112ce93acbe7d0935d40c537e584256243",
+          "stop": "eos",
+          "accepted": 1,
+          "proposed": 1,
+          "rounds": 1,
+          "replays": 2
+        },
+        {
+          "input": 21,
+          "output": 2,
+          "ids_sha256": "d7825e45f1a5b9c56a15cbab0ed1fa58964eaeeaec77445011ad30fe283dc810",
+          "stop": "eos",
+          "accepted": 1,
+          "proposed": 1,
+          "rounds": 1,
+          "replays": 2
+        },
+        {
+          "input": 19,
+          "output": 32,
+          "ids_sha256": "e16afa2aef1e3a58339d398b7cd858a7a479a04ed90508633886dc445518c971",
+          "stop": "length",
+          "accepted": 15,
+          "proposed": 16,
+          "rounds": 16,
+          "replays": 32
+        },
+        {
+          "input": 128,
+          "output": 32,
+          "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c",
+          "stop": "length",
+          "accepted": 12,
+          "proposed": 19,
+          "rounds": 19,
+          "replays": 38
+        }
+      ]
+    },
+    "graph-2": {
+      "counter": {
+        "projections": 4545,
+        "bytes": 767817560
+      },
+      "requests": [
+        {
+          "input": 128,
+          "output": 32,
+          "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c",
+          "stop": "length",
+          "accepted": 13,
+          "proposed": 32,
+          "rounds": 16,
+          "replays": 34
+        },
+        {
+          "input": 23,
+          "output": 2,
+          "ids_sha256": "98549a148c211f4d491a348345851d112ce93acbe7d0935d40c537e584256243",
+          "stop": "eos",
+          "accepted": 1,
+          "proposed": 2,
+          "rounds": 1,
+          "replays": 2
+        },
+        {
+          "input": 21,
+          "output": 2,
+          "ids_sha256": "d7825e45f1a5b9c56a15cbab0ed1fa58964eaeeaec77445011ad30fe283dc810",
+          "stop": "eos",
+          "accepted": 1,
+          "proposed": 2,
+          "rounds": 1,
+          "replays": 2
+        },
+        {
+          "input": 19,
+          "output": 32,
+          "ids_sha256": "e16afa2aef1e3a58339d398b7cd858a7a479a04ed90508633886dc445518c971",
+          "stop": "length",
+          "accepted": 19,
+          "proposed": 22,
+          "rounds": 11,
+          "replays": 23
+        },
+        {
+          "input": 128,
+          "output": 32,
+          "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c",
+          "stop": "length",
+          "accepted": 13,
+          "proposed": 32,
+          "rounds": 16,
+          "replays": 34
+        }
+      ]
+    },
+    "explicit-0": {
+      "counter": {
+        "projections": 8100,
+        "bytes": 713810720
+      },
+      "requests": [
+        {
+          "input": 128,
+          "output": 32,
+          "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c",
+          "stop": "length",
+          "accepted": 0,
+          "proposed": 0,
+          "rounds": 0,
+          "replays": 0
+        },
+        {
+          "input": 23,
+          "output": 2,
+          "ids_sha256": "98549a148c211f4d491a348345851d112ce93acbe7d0935d40c537e584256243",
+          "stop": "eos",
+          "accepted": 0,
+          "proposed": 0,
+          "rounds": 0,
+          "replays": 0
+        },
+        {
+          "input": 21,
+          "output": 2,
+          "ids_sha256": "d7825e45f1a5b9c56a15cbab0ed1fa58964eaeeaec77445011ad30fe283dc810",
+          "stop": "eos",
+          "accepted": 0,
+          "proposed": 0,
+          "rounds": 0,
+          "replays": 0
+        },
+        {
+          "input": 19,
+          "output": 32,
+          "ids_sha256": "e16afa2aef1e3a58339d398b7cd858a7a479a04ed90508633886dc445518c971",
+          "stop": "length",
+          "accepted": 0,
+          "proposed": 0,
+          "rounds": 0,
+          "replays": 0
+        },
+        {
+          "input": 128,
+          "output": 32,
+          "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c",
+          "stop": "length",
+          "accepted": 0,
+          "proposed": 0,
+          "rounds": 0,
+          "replays": 0
+        }
+      ]
+    },
+    "explicit-3": {
+      "counter": {
+        "projections": 4335,
+        "bytes": 804673872
+      },
+      "requests": [
+        {
+          "input": 128,
+          "output": 32,
+          "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c",
+          "stop": "length",
+          "accepted": 14,
+          "proposed": 45,
+          "rounds": 15,
+          "replays": 0
+        },
+        {
+          "input": 23,
+          "output": 2,
+          "ids_sha256": "98549a148c211f4d491a348345851d112ce93acbe7d0935d40c537e584256243",
+          "stop": "eos",
+          "accepted": 1,
+          "proposed": 3,
+          "rounds": 1,
+          "replays": 0
+        },
+        {
+          "input": 21,
+          "output": 2,
+          "ids_sha256": "d7825e45f1a5b9c56a15cbab0ed1fa58964eaeeaec77445011ad30fe283dc810",
+          "stop": "eos",
+          "accepted": 1,
+          "proposed": 3,
+          "rounds": 1,
+          "replays": 0
+        },
+        {
+          "input": 19,
+          "output": 32,
+          "ids_sha256": "e16afa2aef1e3a58339d398b7cd858a7a479a04ed90508633886dc445518c971",
+          "stop": "length",
+          "accepted": 20,
+          "proposed": 27,
+          "rounds": 9,
+          "replays": 0
+        },
+        {
+          "input": 128,
+          "output": 32,
+          "ids_sha256": "a7a39b8eb832a1284063b124460e8f7cd5cdc836b2ba1d19a2da7fd3dd3e508c",
+          "stop": "length",
+          "accepted": 14,
+          "proposed": 45,
+          "rounds": 15,
+          "replays": 0
+        }
+      ]
+    }
+  }
+}

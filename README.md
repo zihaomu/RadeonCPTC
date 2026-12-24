@@ -10,7 +10,9 @@
 
 The independent Rust and Tokio service runs Qwen4 through a C ABI, C++ Direct and HIP. It provides streaming chat, continuous batching, cancellation, immutable session snapshots and shared agent branches. The service uses a text-only OpenAI-compatible subset and greedy decoding. Set `MODEL` to a local CPTC4 Down RAD file and `TOKENIZER` to its matching tokenizer.json.
 
-### Direct on two R9700s
+[GDN and TP2 update](benchmarks/results/20261224-gdn/README.md) · On one R9700, the median paired decode gain was **3.0%** across 14 warm requests with speculation off. At 8K, decode rose from 44.44 to 45.87 tok/s. Segmented TP2 graphs are experimental and disabled by default. A physical two-card comparison is pending.
+
+### Direct on two R9700s before the GDN update
 
 Qwen4-35B-A3B, TP2, one slot, MTP3, CPTC4 Down, MAD Gate/Up and i4r KV. These are single observations from the Rust ID interface. The 8K row uses the repeated coding request.
 

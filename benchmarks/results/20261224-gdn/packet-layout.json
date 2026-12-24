@@ -1,0 +1,51 @@
+{
+  "scope": "calculated, both expert projections per layer, excludes vocabulary",
+  "bytes": [
+    {
+      "rows": 1,
+      "previous": 49664,
+      "current": 32256,
+      "saved": 17408
+    },
+    {
+      "rows": 2,
+      "previous": 95744,
+      "current": 62976,
+      "saved": 32768
+    },
+    {
+      "rows": 3,
+      "previous": 141824,
+      "current": 94208,
+      "saved": 47616
+    },
+    {
+      "rows": 4,
+      "previous": 188416,
+      "current": 124928,
+      "saved": 63488
+    }
+  ],
+  "full_fixture_including_prefill_and_vocabulary": {
+    "0": {
+      "previous": {
+        "projections": 65248,
+        "bytes": 40567519232
+      },
+      "current_estimate": {
+        "projections": 65248,
+        "bytes": 40038316032
+      }
+    },
+    "3": {
+      "previous": {
+        "projections": 29854,
+        "bytes": 41336963552
+      },
+      "current_estimate": {
+        "projections": 29854,
+        "bytes": 40570438112
+      }
+    }
+  }
+}

@@ -21,7 +21,7 @@ export PATH="$PREFIX/bin:$PATH"
 
 ## 启动与请求
 
-选择可用的逻辑 GPU。TP1 使用逐槽单步图，合批 Decode 走显式流。多槽示例预留 16K **共享**上下文容量。Web 服务与命令行 ID 模式均使用贪心采样。
+选择可用的逻辑 GPU。打开 `--graph` 后，TP1 使用逐槽单步图，TP2 使用实验性[分段图](direct.md#原生-prefilltp2-和-mtp-的执行细节)。合批 Decode 走显式流。多槽示例预留 16K **共享**上下文容量。Web 服务与命令行 ID 模式均使用贪心采样。
 
 ```bash
 HIP_VISIBLE_DEVICES=0 rcptc-service --model "$MODEL" --tokenizer "$TOKENIZER" \
@@ -53,8 +53,8 @@ HIP_VISIBLE_DEVICES=0,1 rcptc-service --model "$MODEL" --tokenizer "$TOKENIZER" 
 | 输出 | SSE 仅发送已验证文本，结尾为停止原因和 `[DONE]`。普通 JSON 计入实际采样的 EOS。HTTP 断开触发取消，已经发往设备的一轮会先排空 |
 | `--queue`、`--slots` | 命令通道默认 32，槽位 1–16。每请求预留输入长度加最大输出减一，向上取整至 256 token 一页。慢读者有独立的 16 条输出缓冲，满 30 秒后释放设备槽。并发数、槽位数与真实 batch 分开计量 |
 | 前向 | Prefill 逐请求分块，最多 4 条就绪 Decode 在一次前向中计算。稠密投影和专家执行合批，QSA、GDN 和 PLE 保持独立状态。最大合批数同时受槽位和 chunk 限制 |
-| TP2 | 两卡分片路由专家和词表，首卡持有注意力和递归状态。禁止 TP2 搭配 `--graph` 或 `--packed-prefill`。设备错误隔离整个执行器，进程重启后重新加载 |
-| 推测 | `--mtp 0` 为默认值。深度 1–3 限单槽，chunk 需大于深度。MTP 不支持持久化。Direct 尚未接入 DFlash2、TP2 Graph、多槽 MTP 或运行中自动换量化 |
+| TP2 | 两卡分片路由专家和词表，首卡持有注意力和递归状态。默认关闭图，允许 `--graph` 试验，不能搭配 `--packed-prefill`。设备错误隔离整个执行器，进程重启后重新加载 |
+| 推测 | `--mtp 0` 为默认值。深度 1–3 限单槽，chunk 需大于深度。MTP 不支持持久化。Direct 尚未接入 DFlash2、多槽 MTP 或运行中自动换量化 |
 | 上下文 | 参数上限 256K，真机长输入验证到 128K。近 1M 数据来自集成版。会话快照增加可恢复总量，不扩大单次前向支持的窗口 |
 
 ### ID 驱动

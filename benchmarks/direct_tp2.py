@@ -10,8 +10,8 @@ from direct_decode import score
 
 def expert_bytes(m, compact):
     """Bytes for both routed projections of a single layer, including alignment."""
-    if m not in (1, 2, 3, 4):
-        raise ValueError('only decode and verification packets supported')
+    if not 1 <= m <= 512:
+        raise ValueError('expected one prefill chunk, decode or verification step')
 
     def align(n):
         return (n+255)//256*256
@@ -19,29 +19,47 @@ def expert_bytes(m, compact):
     rows = 8*m
     # IDs and inverse indices. The two projections reuse this buffer.
     header = 2*align(4*rows)
-    if compact:
+    if compact and m <= 4:
         header += align(rows*4*4)  # scales needed for the larger Down buffer
         inputs = m
     else:
-        header += 1024 + align((rows+1)*8) + align(rows*16*4)
+        tiles = min(rows, (rows+15*256)//16)
+        header += 1024 + align((tiles+1)*8) + align(rows*16*4)
         inputs = rows
     return 2*header + inputs*2048 + rows*512 + rows*(512+1024)*2
 
 
-def expected_saving(rows, depth):
-    # The fixed fixture has no small prefill remainder at chunk 512.
-    def saved(m):
-        return expert_bytes(m, False)-expert_bytes(m, True)
+def expected_traffic(rows, depth, compact):
+    """Predict each CLI counter including prefill, MTP draft heads and sampling.
 
-    total = 0
+    One target pass sends two packets per layer. Its final vocabulary
+    projection sends 2048 BF16 values and receives one eight-byte candidate
+    per sampled position. Only the last prefill chunk needs a sample.
+    """
+    calls = size = 0
     for row in rows:
-        if row['stop'] != 'length' or 0 < row['input_tokens'] % 512 <= 4:
-            raise ValueError('unexpected fixture shape or EOS')
-        normal = row['output']-1-row['accepted']-row['rounds']
-        if normal < 0:
-            raise ValueError('invalid verification count')
-        total += normal*saved(1) + row['rounds']*saved(depth+1)
-    return total*40
+        tokens = row['input_tokens']
+        rounds = row['rounds']
+        normal = row['output']-1-row['accepted']-rounds
+        if row['stop'] == 'eos' and row.get('replays'):
+            # A matched draft can end the round without a bonus token.
+            ordinary = row['replays']-2*rounds
+            if ordinary != normal and not (row['accepted'] and ordinary == normal+1):
+                raise ValueError('inconsistent EOS counters')
+            normal = ordinary
+        elif row['stop'] != 'length':
+            raise ValueError('need graph replay counters to account for EOS')
+        if normal < 0 or tokens <= 0:
+            raise ValueError('invalid token counts')
+        for start in range(0, tokens, 512):
+            size += 40*expert_bytes(min(512, tokens-start), compact)
+            calls += 80
+        size += 40*(normal*expert_bytes(1, compact) + rounds*expert_bytes(depth+1, compact))
+        # Draft heads use one call per position, verification samples all
+        # depth+1 positions in one call. Both use the split vocabulary.
+        size += (1 + normal + rounds*(2*depth+1)) * (2048*2+8)
+        calls += 1 + normal*81 + rounds*(81+depth)
+    return dict(projections=calls, bytes=size)
 
 
 def run(base, new, model, fixture, folder, depth):
@@ -62,12 +80,14 @@ def run(base, new, model, fixture, folder, depth):
         counters[name] = dict(projections=calls, bytes=size)
     explicit = score(folder,fixture,['a0','e0','e1','a1'],depth,False)
     graphs = score(folder,fixture,['e0','g0','g1','e1'],depth,False,candidate_graph=True)
-    delta = expected_saving(explicit['launches']['a0'], depth)
+    oracle = explicit['launches']['a0']
+    previous = expected_traffic(oracle, depth, False)
+    current = expected_traffic(oracle, depth, True)
+    delta = previous['bytes']-current['bytes']
     for name, item in counters.items():
-        before = counters['a0']
-        expected = before['bytes'] if name.startswith('a') else before['bytes']-delta
-        if not item['projections'] or item['projections'] != before['projections'] or item['bytes'] != expected:
-            raise ValueError(f'{name} peer traffic mismatch')
+        expected = previous if name.startswith('a') else current
+        if item != expected:
+            raise ValueError(f'{name} peer traffic mismatch: {item} vs {expected}')
         if name.startswith('g'):
             rows = graphs['launches'][name]
             # A request ending with a full speculative block may not need

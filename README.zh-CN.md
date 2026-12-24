@@ -10,7 +10,9 @@
 
 Rust + Tokio 负责请求调度、会话和存储策略，通过批次级 C ABI 驱动 C++ Direct 与 HIP。独立服务支持文本流式生成、连续批处理、取消、跨进程恢复和 Agent 分支。使用匹配的 CPTC4 Down 权重与分词器，按实际部署设置 `MODEL` 和 `TOKENIZER`。
 
-### 双卡 Direct 实测
+[GDN 与 TP2 进展](benchmarks/results/20261224-gdn/README.md) · 单张 R9700 关闭推测解码，14 对热请求的 Decode 配对中位数提升 **3.0%**。8K 从 44.44 提升到 45.87 tok/s。双卡分段图为实验选项，默认关闭，待双卡真机复测。
+
+### GDN 更新前的双卡 Direct 实测
 
 Qwen4-35B-A3B，双 R9700，TP2，单槽，MTP3，CPTC4 Down，MAD Gate/Up，i4r KV。下表使用 Rust 服务的 ID 入口。每行一次代码题，8K 取重复请求，128K 取近满窗请求。
 

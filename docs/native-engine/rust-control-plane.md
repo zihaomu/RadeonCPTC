@@ -54,7 +54,7 @@ flowchart TB
 |---|---|---|
 | [Direct 入口](../../src/direct/main.cpp) | 加载一次模型，按输入 ID 运行，支持多槽轮转 | 读取下一行可能阻塞，按输入顺序返回完整响应。拆出可调用的执行器并逐轮返回增量 |
 | [Runner](../../src/direct/engine.hpp) 与 [Pool](../../src/direct/pool.hpp) | 分块 Prefill、单步 Decode、每页 256 个 token、按槽独立的 GDN、卷积和 PLE 状态 | 准入按最坏长度预留，终止直接释放槽位。加入代次、排空、共享页和显式导出恢复 |
-| [TP2](../../src/direct/peer.hpp) 与 [MTP](../../src/direct/predictor.hpp) | 双卡分片路由专家与词表投影，验证 1–3 个草稿并回滚 | 注意力与递归计算仍在 GPU 0。TP2 使用显式流，MTP 限单槽。多槽混批与多卡故障要单独验证 |
+| [TP2](../../src/direct/peer.hpp) 与 [MTP](../../src/direct/predictor.hpp) | 双卡分片路由专家与词表投影，验证 1–3 个草稿并回滚 | 注意力与递归计算仍在 GPU 0。TP2 默认使用显式流，单请求可试用分段 HIP Graph，MTP 限单槽。多槽混批与多卡故障要单独验证 |
 | [早期独立原型](../../benchmarks/results/20261223-native-engine/README.md) | 128K 恢复、会话迁移、共享前缀和分支的测试场景 | 在 Rust + Direct 上重建并复测。现有 Python / ATen 结果仅作对照 |
 | [集成版服务](../runtime.md) | 客户端行为、请求集和独立性能对照 | 保留原命令，单独发布新服务入口。禁止缺功能时静默调用集成版 |
 
