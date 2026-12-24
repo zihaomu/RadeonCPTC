@@ -11,6 +11,7 @@ from direct import mismatch, rates, read
 from direct_parallel import check_counters, compare
 from service_trace import summarize
 from service_pairs import paired
+from direct_decode import score as score_decode
 
 
 class Score(unittest.TestCase):
@@ -68,6 +69,29 @@ class Score(unittest.TestCase):
             write('b2', rows)
             with self.assertRaises(ValueError):
                 paired(folder)
+
+    def test_decode_fixture(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            fixture = folder / "fixture.txt"
+            sizes = [128,128,2112,128,2112,128,8192,8192]
+            fixture.write_text("".join("1 "*n+"\n" for n in sizes))
+            launches = ["a0","b0","b1","a1"]
+            for name in launches:
+                t = 2000 if name[0]=="a" else 1000
+                rows = [dict(input_tokens=n, ids=[2]*96, stop="length", rounds=0,
+                             accepted=0, proposed=0, capture_us=0, replays=0,
+                             prefill_us=t, decode_us=t if i else 5000)
+                        for i,n in enumerate(sizes)]
+                dest = folder / (name+".jsonl")
+                dest.write_text("".join(json.dumps(r)+"\n" for r in rows))
+            result = score_decode(folder, fixture, launches, 0, False)
+            self.assertEqual(result["speedup"]["all"]["decode"]["n"],14)
+            self.assertEqual(result["speedup"]["8192"]["seconds"]["values"],[2.0]*4)
+            rows[-1]["ids"][-1] = 8
+            dest.write_text("".join(json.dumps(r)+"\n" for r in rows))
+            with self.assertRaises(ValueError):
+                score_decode(folder,fixture,launches,0,False)
 
     def test_fail_closed(self):
         with TemporaryDirectory() as folder:

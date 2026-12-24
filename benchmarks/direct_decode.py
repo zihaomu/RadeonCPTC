@@ -1,0 +1,94 @@
+"""Reproduce the decode fixture or compare uninstrumented Direct ABBA launches."""
+from argparse import ArgumentParser
+from collections import defaultdict
+from hashlib import sha256
+import json
+from pathlib import Path
+from statistics import median
+
+from direct import read
+from direct_parallel import check_counters, prompts
+
+
+def prepare(tokenizer, output):
+    cases = prompts(tokenizer)
+    short, middle, long = cases['check'][0], cases['check'][3], cases['scale'][0]
+    rows = [short, short, middle, short, middle, short, long, long]
+    output.write_text(''.join(' '.join(map(str, row)) + '\n' for row in rows))
+
+
+def metrics(row):
+    p, d = row['prefill_us'], row['decode_us']
+    return dict(prefill=row['input_tokens']*1e6/p, decode=(len(row['ids'])-1)*1e6/d,
+                seconds=(p+d)/1e6)
+
+
+def launch(folder, name, inputs, depth, graph, reference):
+    rows = read(folder/(name+'.jsonl'), inputs)
+    for i, (row, oracle) in enumerate(zip(rows, reference)):
+        check_counters(row, depth, graph)
+        for k in ('ids', 'stop', 'accepted', 'proposed', 'rounds'):
+            if row[k] != oracle[k]:
+                raise ValueError(f'{name} row {i} differs in {k}')
+    return rows
+
+
+def summarize(values):
+    result = dict(n=len(values), median=median(values), values=values)
+    if len(values) >= 4:
+        result['inner_range'] = [sorted(values)[1],sorted(values)[-2]]
+    return result
+
+
+def score(folder, fixture, names, depth, graph):
+    if len(set(names)) != 4:
+        raise ValueError('four independent launches required')
+    inputs = [list(map(int, line.split())) for line in fixture.read_text().splitlines()]
+    if list(map(len, inputs)) != [128,128,2112,128,2112,128,8192,8192]:
+        raise ValueError('invalid prompt order')
+    ref = read(folder/(names[0]+'.jsonl'), inputs)
+    if any(len(r['ids'])!=96 or r['stop']!='length' for r in ref):
+        raise ValueError('fixed 96-token output required for this benchmark')
+    for i,j in ((0,1),(1,3),(3,5),(2,4),(6,7)):
+        if inputs[i]!=inputs[j] or ref[i]['ids']!=ref[j]['ids']:
+            raise ValueError('repeated prompt or output differs')
+    launches = {n:launch(folder,n,inputs,depth,graph,ref) for n in names}
+    # A B B A, pairing by prompt ordinal in each launch pair. Only the
+    # first request of each process is warmup. The middle prompt is 2112.
+    groups = defaultdict(lambda: defaultdict(list))
+    for control, candidate in ((names[0],names[1]), (names[3],names[2])):
+        for a,b in zip(launches[control][1:],launches[candidate][1:]):
+            x,y = metrics(a), metrics(b)
+            for key in x:
+                ratio = x[key]/y[key] if key=='seconds' else y[key]/x[key]
+                for group in ('all',str(a['input_tokens'])):
+                    groups[group][key].append(ratio)
+    def sample(row):
+        values = {k:row[k] for k in ('input_tokens','prefill_us','decode_us','rounds',
+                                     'proposed','accepted','stop','capture_us','replays')}
+        digest = sha256(json.dumps(row['ids']).encode()).hexdigest()
+        return dict(**values, output=len(row['ids']), output_sha256=digest)
+    return dict(mtp=depth, graph=graph, order=names, fixture_sha256=sha256(fixture.read_bytes()).hexdigest(),
+                all_ids_stops_counters_match=True,
+                speedup={g:{k:summarize(v) for k,v in values.items()} for g,values in groups.items()},
+                launches={name:list(map(sample,rows)) for name,rows in launches.items()})
+
+
+if __name__=='__main__':
+    ap = ArgumentParser(description=__doc__)
+    sub = ap.add_subparsers(dest='action', required=True)
+    command = sub.add_parser('prepare')
+    command.add_argument('tokenizer')
+    command.add_argument('fixture',type=Path)
+    command = sub.add_parser('score')
+    command.add_argument('folder',type=Path)
+    command.add_argument('fixture',type=Path)
+    command.add_argument('names',nargs=4,help='four JSONL file stems in ABBA order')
+    command.add_argument('--mtp',type=int, choices=range(4), default=0)
+    command.add_argument('--graph',action='store_true')
+    args = ap.parse_args()
+    if args.action=='prepare':
+        from tokenizers import Tokenizer
+        prepare(Tokenizer.from_file(args.tokenizer),args.fixture)
+    else:
+        print(json.dumps(score(args.folder, args.fixture, args.names, args.mtp, args.graph),indent=2))
