@@ -50,7 +50,10 @@ struct rcptc_engine {
     }
     void wait() {
         run->queue.wait();
-        if(peer) peer->worker->stream.wait();
+        if(peer) {
+            OnPeer device;
+            peer->worker->stream.wait();
+        }
     }
     ~rcptc_engine() {
         if(run) (void)hipStreamSynchronize(run->queue.s);
@@ -136,6 +139,15 @@ extern "C" int rc_direct_step(rcptc_engine* e,const rc_work* items,uint32_t n,rc
         }
         if(n==1) e->run->advance(*prompts[0],e->get(items[0].handle)->limit,items[0].rows);
         else e->run->decode_batch(prompts,n);
+        // The primary stream already consumed the peer's event. Confirm the
+        // secondary stream also completed successfully before publishing IDs.
+        if(e->peer) {
+            OnPeer device;
+            e->peer->worker->stream.wait();
+#ifdef RCPTC_TEST_LOST_PEER_ACK
+            throw std::runtime_error("injected lost rank-1 completion");
+#endif
+        }
         for(unsigned i=0;i<n;i++) {
             auto& p=*prompts[i];
             const auto& w=items[i];
