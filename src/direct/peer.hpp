@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "tiles.hpp"
+#include "graph.hpp"
 
 namespace direct {
 struct OnPeer {
@@ -40,6 +41,35 @@ struct Peer {
     std::unique_ptr<Worker> worker;
     size_t capacity;
     int64_t calls=0,bytes=0;
+    Graph::Builder* recording=nullptr;
+    // A single packet is live at a time. Issue the worker first so the
+    // primary can run its local shard and shared branch before the join.
+    template<class F> void issue(hipStream_t s,Dispatch packet,F project) {
+        if(recording) {
+            recording->issue(packet,[&](DeviceGraph& remote) {
+                OnPeer guard;
+                Capture capture;
+                capture.begin(worker->stream.s);
+                project(worker->stream.s);
+                capture.finish(remote);
+            });
+            return;
+        }
+        ready.record(s);
+        OnPeer guard;
+        auto remote=worker->stream.s;
+        ready.wait(remote);
+        check(hipMemcpyPeerAsync(worker->packet.ptr,1,packet.request,0,packet.send_bytes,remote));
+        project(remote);
+        check(hipMemcpyPeerAsync(packet.destination,0,packet.reply,1,packet.receive_bytes,remote));
+        worker->done.record(remote);
+        ++calls;
+        bytes+=packet.send_bytes+packet.receive_bytes;
+    }
+    void join(hipStream_t s) {
+        if(recording) recording->join();
+        else worker->done.wait(s);
+    }
     explicit Peer(size_t rows):capacity(rows*2304+8192) {
         int count=0;
         check(hipGetDeviceCount(&count));

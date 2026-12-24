@@ -59,29 +59,19 @@ inline void vocabulary(Peer& peer,Math& op,const B* x,Matrix lm,int* next,int m)
         if(m==4) verify_mv<4><<<grid,256,0,stream>>>(a,w,y);
         check(hipGetLastError());
     };
-    peer.ready.record(op.s);
-    run(op.s,lm,x,logits);
-    vocab_blocks<<<dim3(shard_groups,m),256,0,op.s>>>(logits,blocks,0);
-    {
-        OnPeer device;
-        auto s=worker.stream.s;
-        peer.ready.wait(s);
-        auto input=static_cast<B*>(worker.packet.ptr);
-        check(hipMemcpyPeerAsync(input,1,x,0,bytes,s));
-        run(s,worker.lm,input,worker.output);
-        // The input packet is free after GEMV on this same stream.
-        auto local=static_cast<Candidate*>(worker.packet.ptr);
-        auto winner=local+shard_groups*m;
+    // The input packet is free after GEMV on the same stream.
+    auto local=static_cast<Candidate*>(worker.packet.ptr);
+    auto winner=local+shard_groups*m;
+    peer.issue(op.s,{x,winner,remote,bytes,reply},[&](hipStream_t s) {
+        run(s,worker.lm,static_cast<B*>(worker.packet.ptr),worker.output);
         vocab_blocks<<<dim3(shard_groups,m),256,0,s>>>(worker.output,local,lm.n);
         top_token<shard_groups><<<m,256,0,s>>>(local,nullptr,winner,nullptr);
         check(hipGetLastError());
-        check(hipMemcpyPeerAsync(remote,0,winner,1,reply,s));
-        worker.done.record(s);
-    }
-    worker.done.wait(op.s);
+    });
+    run(op.s,lm,x,logits);
+    vocab_blocks<<<dim3(shard_groups,m),256,0,op.s>>>(logits,blocks,0);
+    peer.join(op.s);
     top_token<shard_groups><<<m,256,0,op.s>>>(blocks,remote,nullptr,next);
-    peer.calls++;
-    peer.bytes+=bytes+reply;
 }
 inline void sample_rows(Math& op,const Layer& head,Matrix lm,const B* h,int* next,int m,Peer* peer) {
     Mark mark(op.scratch);

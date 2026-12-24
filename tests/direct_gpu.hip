@@ -13,6 +13,72 @@ template<class T> std::vector<T> host(const T* ptr,size_t count) {
     return ret;
 }
 
+// Exercise the actual graph builder and replay with two streams on one
+// device. This checks packet ordering, dynamic inputs and failure cleanup.
+// Cross-device P2P must additionally be tested with two physical devices.
+__global__ void graph_add(const int* input,int* output,int n) {*output=*input+n;}
+__global__ void graph_sum(const int* a,const int* b,int* out) {*out=*a+*b;}
+struct Loopback {
+    Stream stream;
+    Fence ready,done;
+    int* packet;
+    int calls=0;
+    template<class F> void issue(hipStream_t primary,Dispatch data,F project) {
+        ready.record(primary);
+        ready.wait(stream.s);
+        check(hipMemcpyAsync(packet,data.request,data.send_bytes,hipMemcpyDeviceToDevice,stream.s));
+        project(stream.s);
+        check(hipMemcpyAsync(data.destination,data.reply,data.receive_bytes,hipMemcpyDeviceToDevice,stream.s));
+        done.record(stream.s);
+        ++calls;
+    }
+    void join(hipStream_t primary) {done.wait(primary);}
+};
+
+void check_graph_sequence() {
+    Stream main;
+    Arena arena(1<<16);
+    auto ptr=arena.take<int>(7);
+    Loopback peer;
+    peer.packet=ptr+5;
+    Graph plan;
+    {
+        Graph::Builder recording(plan,main.s);
+        for(int i=0;i<3;i++) {
+            graph_add<<<1,1,0,main.s>>>(ptr,ptr+1,i);
+            recording.issue({ptr+1,ptr+6,ptr+2,sizeof(int),sizeof(int)},[&](DeviceGraph& remote) {
+                Capture capture;
+                capture.begin(peer.stream.s);
+                graph_add<<<1,1,0,peer.stream.s>>>(peer.packet,ptr+6,10);
+                capture.finish(remote);
+            });
+            graph_add<<<1,1,0,main.s>>>(ptr+1,ptr+3,2);
+            recording.join();
+            graph_sum<<<1,1,0,main.s>>>(ptr+2,ptr+3,ptr);
+        }
+        recording.finish();
+    }
+    require(!peer.calls && plan.steps.size()==3,"capture dispatched a packet");
+    for(int x:{7,-12,91}) {
+        check(hipMemcpy(ptr,&x,sizeof(x),hipMemcpyHostToDevice));
+        plan.replay(main.s,&peer);
+        main.wait();
+        int expected=x;
+        for(int i=0;i<3;i++) expected=2*(expected+i)+12;
+        require(host(ptr,1)[0]==expected,"segmented graph replay mismatch");
+    }
+    require(peer.calls==9,"incorrect replay accounting");
+    bool failed=false;
+    try {
+        Graph broken;
+        Graph::Builder recording(broken,main.s);
+        recording.join();
+    } catch(const std::exception&) {failed=true;}
+    hipStreamCaptureStatus status{};
+    check(hipStreamIsCapturing(main.s,&status));
+    require(failed && status==hipStreamCaptureStatusNone,"failed graph capture was not unwound");
+}
+
 // Expert IDs 0..7 in deliberately non-sorted order. The other 248 runs are
 // empty, so neither implementation may access weights for them.
 template<int N,int K>
@@ -357,6 +423,7 @@ void check_selection() {
 }
 }
 int main() try {
+    check_graph_sequence();
     check_gdn_projection<1>();check_gdn_projection<2>();
     check_gdn_projection<3>();check_gdn_projection<4>();
     check_mv<1024,2048>();

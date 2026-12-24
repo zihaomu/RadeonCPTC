@@ -163,24 +163,14 @@ inline B* parallel_experts(Math& op,Peer& peer,Expert here,Expert there,int rows
         }
         check(hipGetLastError());
     };
-    peer.ready.record(op.s);
+    peer.issue(op.s,{begin,worker.output,incoming,bytes,rows*N*sizeof(B)},
+               [&](hipStream_t s){project(there,worker.output,s,true);});
     project(here,y,op.s,false);
-    {
-        OnPeer guard;
-        auto stream=worker.stream.s;
-        peer.ready.wait(stream);
-        check(hipMemcpyPeerAsync(worker.packet.ptr,1,begin,0,bytes,stream));
-        project(there,worker.output,stream,true);
-        check(hipMemcpyPeerAsync(incoming,0,worker.output,1,rows*N*sizeof(B),stream));
-        worker.done.record(stream);
-    }
-    peer.calls++;
-    peer.bytes+=bytes+rows*N*sizeof(B);
     return incoming;
 }
 template<int N>
 inline void collect_experts(Math& op,Peer& peer,int rows,B* y,const B* incoming) {
-    peer.worker->done.wait(op.s);
+    peer.join(op.s);
     join_rows<N><<<rows*N/(8*128),128,0,op.s>>>(y,incoming);
 }
 template<int N,int K>

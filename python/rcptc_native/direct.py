@@ -23,8 +23,8 @@ def main():
     parser.add_argument('--graph', action='store_true')
     parser.add_argument('--bf16-index', action='store_true')
     args = parser.parse_args()
-    if args.tp == 2 and (args.graph or args.packed_prefill):
-        parser.error('--graph and --packed-prefill only apply to TP1')
+    if args.tp == 2 and args.packed_prefill:
+        parser.error('--packed-prefill only applies to TP1')
     if args.mtp and args.chunk <= args.mtp:
         parser.error('--chunk must be larger than --mtp')
     from tokenizers import Tokenizer

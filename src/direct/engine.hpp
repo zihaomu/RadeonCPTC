@@ -4,26 +4,6 @@
 #include "weights.hpp"
 
 namespace direct {
-struct Graph {
-    hipGraphExec_t exec=nullptr;
-    Graph()=default;
-    Graph(const Graph&)=delete;
-    ~Graph() {if(exec) (void)hipGraphExecDestroy(exec);}
-    template<class F> void capture(hipStream_t s,F body) {
-        hipGraph_t graph=nullptr;
-        check(hipStreamBeginCapture(s,hipStreamCaptureModeThreadLocal));
-        try { body(); }
-        catch(...) {
-            (void)hipStreamEndCapture(s,&graph);
-            if(graph) (void)hipGraphDestroy(graph);
-            throw;
-        }
-        check(hipStreamEndCapture(s,&graph));
-        auto status=hipGraphInstantiate(&exec,graph,nullptr,nullptr,0);
-        (void)hipGraphDestroy(graph);
-        check(status);
-    }
-};
 struct Prompt {
     int id;
     std::vector<int> tokens;
@@ -183,13 +163,22 @@ struct Runner {
     }
     template<class F> void execute(Graph& g,Prompt& req,F body) {
         if(!graph) { body();return; }
-        if(!g.exec) {
+        if(!g.tail.ready()) {
             queue.wait();
             auto start=Clock::now();
-            g.capture(queue.s,body);
+            Graph::Builder builder(g,queue.s);
+            if(peer) peer->recording=&builder;
+            try {
+                body();
+                builder.finish();
+            } catch(...) {
+                if(peer) peer->recording=nullptr;
+                throw;
+            }
+            if(peer) peer->recording=nullptr;
             req.capture_us+=elapsed(start,Clock::now());
         }
-        check(hipGraphLaunch(g.exec,queue.s));
+        g.replay(queue.s,peer);
         ++req.replays;
     }
 

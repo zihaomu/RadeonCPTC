@@ -80,7 +80,7 @@ extern "C" int rc_direct_open(const char* path,const rc_config* cfg,rcptc_engine
     auto c=*cfg;
     if(!c.context || c.context>262144 || !c.chunk || c.chunk>1024 || !c.slots || c.slots>16 ||
        !c.tp || c.tp>2 || c.mtp>3 || c.graph>1 || c.bf16_index>1 || c.packed>1 ||
-       (c.mtp && (c.slots!=1 || c.chunk<=c.mtp)) || (c.tp==2 && (c.graph || c.packed)))
+       (c.mtp && (c.slots!=1 || c.chunk<=c.mtp)) || (c.tp==2 && c.packed))
         return fail("unsupported Direct configuration");
     check(hipSetDevice(0));
     hipDeviceProp_t prop{};

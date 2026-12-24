@@ -109,9 +109,9 @@ if(RCPTC_DIRECT)
     add_test(NAME direct_limit COMMAND rcptc-direct no.rad --slots 0)
     add_test(NAME direct_bad_depth COMMAND rcptc-direct no.rad --mtp 4)
     add_test(NAME direct_invalid_tp COMMAND rcptc-direct no.rad --tp 3)
-    add_test(NAME direct_tp_graph COMMAND rcptc-direct no.rad --tp 2 --graph)
+    add_test(NAME direct_tp_packed COMMAND rcptc-direct no.rad --tp 2 --packed-prefill)
     add_test(NAME direct_mtp_slots COMMAND rcptc-direct no.rad --slots 2 --mtp 1)
-    set_tests_properties(direct_limit direct_bad_depth direct_invalid_tp direct_tp_graph
+    set_tests_properties(direct_limit direct_bad_depth direct_invalid_tp direct_tp_packed
                          direct_mtp_slots PROPERTIES WILL_FAIL TRUE)
   endif()
   install(TARGETS rcptc-direct rcptc_direct)

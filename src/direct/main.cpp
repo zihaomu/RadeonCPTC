@@ -67,7 +67,6 @@ int main(int argc,char** argv) try {
     require(limit<=context,"invalid output limit");
     require(!depth || (slots==1 && chunk>depth),"MTP requires one slot and chunk > depth");
     require(tp==1 || !packed,"--packed-prefill only applies to TP1");
-    require(tp==1 || !graph,"TP2 uses two explicit streams. Omit --graph");
     using Clock=std::chrono::steady_clock;
     auto start=Clock::now();
     rc_config config{RC_ABI,sizeof(rc_config),uint32_t(context),uint32_t(chunk),uint32_t(slots),
