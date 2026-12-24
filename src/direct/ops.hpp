@@ -25,9 +25,7 @@ __global__ void gemv(const B* x,Matrix w,B* y) {
 // Verify several positions in parallel with one read of each BF16 weight.
 // Keep the exact single-token accumulation and wave reduction order.
 template<int Rows>
-__global__ void verify_mv(const B* x,Matrix w,B* y,int pitch=0) {
-    int j=blockIdx.x*8+threadIdx.x/32;
-    if(j>=w.n) return;
+__device__ inline void dot_rows(const B* x,Matrix w,B* y,int pitch,int j) {
     float sum[Rows]{};
     for(int i=8*(threadIdx.x%32);i<w.k;i+=256) {
         Vec weight=*reinterpret_cast<const Vec*>(w.data+size_t(j)*w.k+i);
@@ -44,6 +42,21 @@ __global__ void verify_mv(const B* x,Matrix w,B* y,int pitch=0) {
         if(threadIdx.x%32==0) y[r*(pitch?pitch:w.n)+j]=b(val);
     }
 }
+template<int Rows>
+__global__ void verify_mv(const B* x,Matrix w,B* y,int pitch=0) {
+    int j=blockIdx.x*8+threadIdx.x/32;
+    if(j<w.n) dot_rows<Rows>(x,w,y,pitch,j);
+}
+
+// The 64 gate rows have the same reduction width as the 12288 input
+// rows. Schedule them in one grid without repacking either matrix.
+template<int Rows>
+__global__ void gdn_project(const B* x,Matrix inz,Matrix ab,B* z,B* gates) {
+    int j=blockIdx.x*8+threadIdx.x/32;
+    if(j<ab.n) dot_rows<Rows>(x,ab,gates,0,j);
+    else dot_rows<Rows>(x,inz,z,0,j-ab.n);
+}
+
 struct Math {
     bool strict=false;
     I* temp_weights=nullptr;
@@ -323,8 +336,21 @@ __global__ void finish_scan(const float* o,const B* z,const B* w,B* out) {
 inline void recurrent(Math& op,const Layer& l,const Step* step,float* history,float* state,
                       const B* x,B* y,int m,const Trial* trial=nullptr,int layer=0) {
     Mark mark(op.scratch);
-    auto z=op.proj(x,l.get("ssm_inz"),m);
-    auto ab=op.proj(x,l.get("ssm_ab"),m);
+    auto inz=l.get("ssm_inz"),gate=l.get("ssm_ab");
+    auto z=op.scratch.take<B>(m*inz.n);
+    auto ab=op.scratch.take<B>(m*gate.n);
+    if(m==1 || (m<=4 && op.strict)) {
+        int blocks=(inz.n+gate.n)/8;
+        switch(m) {
+            case 1: gdn_project<1><<<blocks,256,0,op.s>>>(x,inz,gate,z,ab);break;
+            case 2: gdn_project<2><<<blocks,256,0,op.s>>>(x,inz,gate,z,ab);break;
+            case 3: gdn_project<3><<<blocks,256,0,op.s>>>(x,inz,gate,z,ab);break;
+            case 4: gdn_project<4><<<blocks,256,0,op.s>>>(x,inz,gate,z,ab);break;
+        }
+    } else {
+        op.linear(x,inz,z,m);
+        op.linear(x,gate,ab,m);
+    }
     auto q=op.scratch.take<float>(m*4096);
     auto v=op.scratch.take<float>(m*4096);
     auto d=op.scratch.take<float>(m*32);

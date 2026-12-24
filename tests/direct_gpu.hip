@@ -78,6 +78,27 @@ void check_mv() {
     }
 }
 
+template<int Rows>
+void check_gdn_projection() {
+    Arena arena(60<<20);
+    std::mt19937 rng(1761);
+    auto data=[&](int n) {
+        std::vector<B> values(n);
+        for(auto& a:values) a=pack_bf((int(rng()%2001)-1000)*0.001f);
+        return arena.upload<B>(values.data(),n);
+    };
+    Matrix inz{data(12288*2048),12288,2048},ab{data(64*2048),64,2048};
+    auto x=data(Rows*2048);
+    auto ref=arena.take<B>(Rows*12352),got=arena.take<B>(Rows*12352);
+    for(int r=0;r<Rows;r++) {
+        gemv<<<12288/8,256>>>(x+r*2048,inz,ref+r*12288);
+        gemv<<<64/8,256>>>(x+r*2048,ab,ref+Rows*12288+r*64);
+    }
+    gdn_project<Rows><<<12352/8,256>>>(x,inz,ab,got,got+Rows*12288);
+    check(hipGetLastError());
+    require(host(got,Rows*12352)==host(ref,Rows*12352),"fused GDN projections differ");
+}
+
 // Unfused reference from the original Direct sequence.
 __global__ void scan_input(const B* z,float* rows) {
     int i=blockIdx.x*256+threadIdx.x;
@@ -336,6 +357,8 @@ void check_selection() {
 }
 }
 int main() try {
+    check_gdn_projection<1>();check_gdn_projection<2>();
+    check_gdn_projection<3>();check_gdn_projection<4>();
     check_mv<1024,2048>();
     check_mv<2048,512>();
     check_selection();
