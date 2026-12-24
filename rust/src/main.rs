@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+mod http;
 mod native;
 mod scheduler;
 use clap::Parser;
@@ -33,6 +34,11 @@ struct Args {
     max_new: u32,
     #[arg(long, default_value_t = 32)]
     queue: usize,
+    /// Bind the text HTTP API instead of reading ID lines from stdin.
+    #[arg(long, requires = "tokenizer")]
+    listen: Option<String>,
+    #[arg(long)]
+    tokenizer: Option<String>,
 }
 fn ids(client: scheduler::Client, cfg: Config, limit: u32) -> Result<()> {
     for line in io::stdin().lock().lines() {
@@ -88,7 +94,16 @@ fn main() -> Result<()> {
         scheduler::serve(engine, cfg, rx)
     });
     let frontend = if started.recv().is_ok() {
-        ids(tx, cfg, a.max_new)
+        if let Some(addr) = a.listen {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(4)
+                .enable_all()
+                .build()
+                .map_err(|e| e.to_string())?
+                .block_on(http::run(tx, cfg, a.max_new, addr, a.tokenizer.unwrap()))
+        } else {
+            ids(tx, cfg, a.max_new)
+        }
     } else {
         Err("worker failed to start".into())
     };
