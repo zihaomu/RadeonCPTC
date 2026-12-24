@@ -189,22 +189,35 @@ __global__ void softmax(KV cache,float* logits) {
 }
 constexpr int slices=(window+63)/64;
 __global__ void attend_values(KV cache,const int* ids,const float* logits,float* partial) {
-    int r=blockIdx.y,h=blockIdx.z,t=threadIdx.x;
+    int r=blockIdx.y,h=blockIdx.z*4,t=threadIdx.x;
     int start=blockIdx.x*64,n=length(cache.step->pos+r+1);
     if(start>=n) return;
-    float a=0,c=0;
-    for(int j=start;j<min(n,start+64);++j) {
+    float a[4]{},c[4]{};
+    // Selection always emits complete groups in order, followed by a
+    // partial group. Four tokens share the same page, four heads share V.
+    for(int j=start;j<min(n,start+64);j+=4) {
         int id=ids[r*window+j];
-        auto row=cache.page(id).kv[id%page_size][h/8];
-        float scale=__half2float(reinterpret_cast<const __half*>(row+256)[1]);
-        int v=row[128+t];
-        float p=logits[(r*16+h)*window+j];
-        a=fmaf(p,dequant(v&15,scale),a);
-        c=fmaf(p,dequant(v>>4,scale),c);
+        auto& page=cache.page(id);
+#pragma unroll
+        for(int d=0;d<4;d++) if(j+d<n) {
+            auto row=page.kv[id%page_size+d][h/8];
+            float scale=__half2float(reinterpret_cast<const __half*>(row+256)[1]);
+            int v=row[128+t];
+            float lo=dequant(v&15,scale),hi=dequant(v>>4,scale);
+#pragma unroll
+            for(int u=0;u<4;u++) {
+                float p=logits[(r*16+h+u)*window+j+d];
+                a[u]=fmaf(p,lo,a[u]);
+                c[u]=fmaf(p,hi,c[u]);
+            }
+        }
     }
-    auto dst=partial+((r*16+h)*slices+blockIdx.x)*256;
-    dst[t*2]=a;
-    dst[t*2+1]=c;
+#pragma unroll
+    for(int u=0;u<4;u++) {
+        auto dst=partial+((r*16+h+u)*slices+blockIdx.x)*256;
+        dst[t*2]=a[u];
+        dst[t*2+1]=c[u];
+    }
 }
 __global__ void finish_attention(KV cache,const B* qg,const float* partial,B* out) {
     int r=blockIdx.y,h=blockIdx.x,t=threadIdx.x;
@@ -238,7 +251,7 @@ inline void attention(Math& op,const Layer& l,KV cache,const B* x,B* y,int m,int
     int bound=std::min(max_pos,window);
     attention_scores<<<dim3((bound+7)/8,m,16),256,0,s>>>(cache,ids,q,logits);
     softmax<<<m*16,256,0,s>>>(cache,logits);
-    attend_values<<<dim3((bound+63)/64,m,16),128,0,s>>>(cache,ids,logits,partial);
+    attend_values<<<dim3((bound+63)/64,m,4),128,0,s>>>(cache,ids,logits,partial);
     finish_attention<<<dim3(16,m),256,0,s>>>(cache,qg,partial,result);
     op.linear(result,l.get("attn_output"),y,m);
 }

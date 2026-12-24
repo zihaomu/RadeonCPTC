@@ -26,11 +26,11 @@ void report(const Prompt& req) {
 int main(int argc,char** argv) try {
     if(argc<2 || std::string_view(argv[1])=="--help") {
         std::cerr<<"rcptc-direct MODEL [--context N] [--chunk N] [--max-new N] "
-                   "[--slots N] [--graph] [--bf16-index]\n"
+                   "[--slots N] [--tp 1|2] [--graph] [--bf16-index]\n"
                    "One space-separated prompt of token IDs per line. Replies in input order.\n";
         return argc<2?1:0;
     }
-    int limit=32,context=8192,chunk=256,slots=1;
+    int limit=32,context=8192,chunk=256,slots=1,tp=1;
     bool graph=false,index=false;
     for(int i=2;i<argc;i++) {
         std::string_view key(argv[i]);
@@ -41,21 +41,25 @@ int main(int argc,char** argv) try {
             if(key=="--max-new") limit=number(argv[++i],1,262144);
             else if(key=="--context") context=number(argv[++i],1,262144);
             else if(key=="--chunk") chunk=number(argv[++i],1,1024);
+            else if(key=="--tp") tp=number(argv[++i],1,2);
             else if(key=="--slots") slots=number(argv[++i],1,16);
             else throw std::invalid_argument("unknown option");
         }
     }
     require(limit<=context,"invalid output limit");
+    require(tp==1 || !graph,"TP2 uses two explicit streams. Omit --graph");
     hipDeviceProp_t prop{};
     check(hipGetDeviceProperties(&prop,0));
     require(std::string_view(prop.gcnArchName).substr(0,7)=="gfx1201","gfx1201 required");
     auto start=Clock::now();
     rcptc::Rad file(argv[1]);
+    auto peer=tp==2?std::make_unique<Peer>(chunk*8):nullptr;
     Arena weights(size_t(23)<<30);
     Model model;
-    Loader(file,weights).load(model);
-    Runner runner(model,context,chunk,slots,graph,index);
+    Loader(file,weights,peer.get()).load(model);
+    Runner runner(model,context,chunk,slots,graph,index,peer.get());
     std::cerr<<"loaded_us="<<elapsed(start,Clock::now())<<" weight_bytes="<<weights.used
+             <<" tp="<<tp<<" peer_weight_bytes="<<(peer?peer->worker->weights.used:0)
              <<" context="<<context<<" slots="<<slots<<" graph="<<graph
              <<" bf16_index="<<index<<std::endl;
     // Offline round-robin scheduling. Reserve the worst-case page count per
@@ -91,6 +95,7 @@ int main(int argc,char** argv) try {
             queue.pop_front();
         }
     }
+    if(peer) std::cerr<<"peer_projections="<<peer->calls<<" peer_bytes="<<peer->bytes<<std::endl;
     return 0;
 } catch(const std::exception& e) {
     std::cerr<<e.what()<<std::endl;

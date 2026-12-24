@@ -78,10 +78,11 @@ struct Expert {
     unsigned* codes;
     float* scales;
     I* book;
+    I* cache=nullptr;
 };
 struct Layer {
     std::unordered_map<std::string,Matrix> w;
-    Expert gu{},down{};
+    Expert gu{},down{},gu_peer{},down_peer{};
     std::vector<int> protected_ids;
     Matrix get(const std::string& name) const {return w.at(name);}
 };

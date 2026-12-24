@@ -67,6 +67,7 @@ inline int64_t elapsed(Clock::time_point x,Clock::time_point y) {
 }
 struct Runner {
     const Model& model;
+    Peer* peer;
     int context,chunk,page_count;
     bool graph,bf_index;
     Stream queue;
@@ -81,8 +82,8 @@ struct Runner {
     Staging pinned;
     std::vector<Graph> graphs;
 
-    Runner(const Model& m,int cap,int block,int requests,bool replay,bool bf16):
-        model(m),context(cap),chunk(block),page_count((cap+page_size-1)/page_size),
+    Runner(const Model& m,int cap,int block,int requests,bool replay,bool bf16,Peer* other=nullptr):
+        model(m),peer(other),context(cap),chunk(block),page_count((cap+page_size-1)/page_size),
         graph(replay),bf_index(bf16),
         scratch(size_t(block)*((1<<20)+cap)+(4<<20)),
         cache(10*size_t(page_count)*sizeof(KVPage)+size_t(requests)*(68<<20)+(8<<20)),
@@ -156,7 +157,7 @@ struct Runner {
             }
             inject<<<rows*32,256,0,s>>>(h,g,y);
             hc(op,l,"ffn_",h,x,g,rows);
-            moe(op,l,x,out,rows);
+            moe(op,l,x,out,rows,peer);
             inject<<<rows*32,256,0,s>>>(h,g,out);
         }
         if(sample) {

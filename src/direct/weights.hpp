@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "runtime.hpp"
+#include "peer.hpp"
 namespace direct {
 inline float unpack(B x) {
     unsigned u=unsigned(x)<<16;
@@ -51,7 +51,8 @@ struct Loader {
     Arena tmp{size_t(600)<<20};
     float* lookup;
     I* cptc;
-    explicit Loader(const rcptc::Rad& rad,Arena& weights):file(rad),pool(weights) {
+    Peer* peer;
+    explicit Loader(const rcptc::Rad& rad,Arena& weights,Peer* other=nullptr):file(rad),pool(weights),peer(other) {
         float values[256];
         for(int i=0;i<256;++i) values[i]=fp8(i);
         lookup=pool.upload<float>(values,256);
@@ -145,6 +146,37 @@ struct Loader {
         }
         require(down || table,"empty MAD bank");
         auto& bank=down?layer.down:layer.gu;
+        if(peer) {
+            // Both split boundaries are multiples of the 128-row trellis
+            // period. Build the same signed weight bytes on the two devices.
+            int half=n/2;
+            std::vector<U> part(128*stride);
+            std::vector<float> gain(256*(half+k/128));
+            std::vector<I> lut(65536);
+            if(down) for(int i=0;i<65536;i++) lut[i]=rcptc::level(i);
+            else std::memcpy(lut.data(),table,lut.size());
+            auto upload=[&](int rank,Expert& shard,Arena& memory,Arena& temp) {
+                Mark reset(temp);
+                for(int e=0;e<256;e++) {
+                    std::memcpy(part.data()+e*stride/2,codes.data()+(2*e+rank)*stride/2,stride/2);
+                    auto dst=gain.data()+e*(half+k/128);
+                    auto src=scales.data()+e*(n+k/128);
+                    std::copy_n(src+rank*half,half,dst);
+                    std::copy_n(src+n,k/128,dst+half);
+                }
+                shard.cache=memory.take<I>(size_t(256)*half*k);
+                shard.scales=memory.upload<float>(gain.data(),gain.size());
+                auto words=temp.upload<unsigned>(part.data(),part.size()/4);
+                auto book=temp.upload<I>(lut.data(),lut.size());
+                materialize<<<half*k/8,256>>>(words,book,shard.cache,k);
+                check(hipGetLastError());
+                check(hipStreamSynchronize(nullptr));
+            };
+            upload(0,bank,pool,tmp);
+            OnPeer device;
+            upload(1,down?layer.down_peer:layer.gu_peer,peer->worker->weights,peer->worker->staging);
+            return;
+        }
         bank={pool.upload<unsigned>(codes.data(),codes.size()/4),
               pool.upload<float>(scales.data(),scales.size()),down?cptc:pool.upload<I>(table,65536)};
     }
