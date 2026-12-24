@@ -267,22 +267,53 @@ inline void ple(Math& op,const Layer& l,const Step* step,float* state,const B* f
     else save_history<3><<<9*32,256,0,op.s>>>(input,state,step,m,false);
     ple_residual<<<m*32,256,0,op.s>>>(h,value,out);
 }
-__global__ void scan_input(const B* z,float* rows) {
-    int i=blockIdx.x*256+threadIdx.x;
-    rows[i]=f(z[i/8192*12288+i%8192]);
-}
-__global__ void prepare_scan(const float* conv,const B* ab,const B* log_a,const B* bias,
-                             float* qk,float* v,float* decay,float* beta) {
-    int row=blockIdx.y, head=blockIdx.x, t=threadIdx.x;
-    float a=conv[row*8192+head*128+t];
-    float norm=rsqrtf(reduce(a*a)+1.e-6f);
-    qk[row*4096+head*128+t]=a*norm*(head<16?0.08838834765f:1.f);
-    v[row*4096+head*128+t]=conv[row*8192+4096+head*128+t];
-    if(!t) {
-        float d=f(ab[row*64+head])+f(bias[head]);
-        decay[row*32+head]=expf(-expf(f(log_a[head]))*(d>20?d:log1pf(expf(d))));
-        beta[row*32+head]=sigmoid(f(ab[row*64+32+head]));
+// Each lane owns one convolution channel and its three history values.
+// The short path advances the window in registers. Verification publishes
+// every possible prefix to the trial buffer, leaving the live slot intact.
+// Longer prompts split across rows and commit the tail after all reads.
+template<bool Short>
+__global__ void gdn_inputs(const Step* step,float* history,const B* z,const B* ab,
+                           const B* kernel,const B* log_a,const B* bias,int m,
+                           float* qk,float* v,float* decay,float* beta,float* versions) {
+    int head=blockIdx.x,t=threadIdx.x,c=head*128+t;
+    int start=blockIdx.y;
+    float* old=history+step->slot*conv_size+c;
+    float h[3];
+#pragma unroll
+    for(int j=0;j<3;j++) {
+        int pos=start+j-3;
+        h[j]=pos<0?old[(pos+3)*8192]:f(z[pos*12288+c]);
     }
+    const B* w=kernel+c*4;
+    for(int r=start;r<(Short?m:start+1);r++) {
+        float current=f(z[r*12288+c]),a=0;
+#pragma unroll
+        for(int j=0;j<3;j++) a+=h[j]*f(w[j]);
+        a=silu(a+current*f(w[3]));
+        if(head<32) {
+            float norm=rsqrtf(reduce(a*a)+1.e-6f);
+            qk[r*4096+c]=a*norm*(head<16?0.08838834765f:1.f);
+            if(!t) {
+                float d=f(ab[r*64+head])+f(bias[head]);
+                decay[r*32+head]=expf(-expf(f(log_a[head]))*(d>20?d:log1pf(expf(d))));
+                beta[r*32+head]=sigmoid(f(ab[r*64+32+head]));
+            }
+        } else v[r*4096+c-4096]=a;
+        if constexpr(Short) {
+            h[0]=h[1];h[1]=h[2];h[2]=current;
+            if(versions) {
+                float* dst=versions+r*30*conv_size+c;
+                for(int j=0;j<3;j++) dst[j*8192]=h[j];
+            }
+        }
+    }
+    if constexpr(Short) {
+        if(!versions) for(int j=0;j<3;j++) old[j*8192]=h[j];
+    }
+}
+__global__ void gdn_tail(const Step* step,float* history,const B* z,int m) {
+    int i=blockIdx.x*256+threadIdx.x;
+    history[step->slot*conv_size+i]=f(z[(m-3+i/8192)*12288+i%8192]);
 }
 __global__ void finish_scan(const float* o,const B* z,const B* w,B* out) {
     int i=blockIdx.x*128+threadIdx.x;
@@ -294,21 +325,21 @@ inline void recurrent(Math& op,const Layer& l,const Step* step,float* history,fl
     Mark mark(op.scratch);
     auto z=op.proj(x,l.get("ssm_inz"),m);
     auto ab=op.proj(x,l.get("ssm_ab"),m);
-    auto data=op.scratch.take<float>((m+3)*8192);
-    auto conv=op.scratch.take<float>(m*8192);
-    save_history<1><<<3*32,256,0,op.s>>>(data,history,step,m,true);
-    scan_input<<<m*32,256,0,op.s>>>(z,data+3*8192);
-    conv4<<<m*32,256,0,op.s>>>(data,l.get("ssm_conv1d").data,conv,1);
-    if(trial) trial_history<30*conv_size><<<dim3(3*32,m),256,0,op.s>>>(data,trial->conv+layer*conv_size);
-    else save_history<1><<<3*32,256,0,op.s>>>(data,history,step,m,false);
     auto q=op.scratch.take<float>(m*4096);
     auto v=op.scratch.take<float>(m*4096);
     auto d=op.scratch.take<float>(m*32);
     auto beta=op.scratch.take<float>(m*32);
     auto out=op.scratch.take<float>(m*4096);
     auto result=op.scratch.take<B>(m*4096);
-    prepare_scan<<<dim3(32,m),128,0,op.s>>>(conv,ab,l.get("ssm_a_log").data,
-        l.get("ssm_dt.bias").data,q,v,d,beta);
+    auto w=l.get("ssm_conv1d").data,log_a=l.get("ssm_a_log").data,bias=l.get("ssm_dt.bias").data;
+    if(m<=4) {
+        gdn_inputs<true><<<64,128,0,op.s>>>(step,history,z,ab,w,log_a,bias,m,q,v,d,beta,
+                                             trial?trial->conv+layer*conv_size:nullptr);
+    } else {
+        require(!trial,"GDN verification supports at most four rows");
+        gdn_inputs<false><<<dim3(64,m),128,0,op.s>>>(step,history,z,ab,w,log_a,bias,m,q,v,d,beta,nullptr);
+        gdn_tail<<<3*32,256,0,op.s>>>(step,history,z,m);
+    }
     if(trial) trial_scan<<<1024,128,0,op.s>>>(q,v,d,beta,state,out,m,trial->gdn+layer*scan_size);
     else check(rcptc_gdn(q,v,d,beta,state,out,m,op.s));
     finish_scan<<<m*32,128,0,op.s>>>(out,z,l.get("ssm_norm").data,result);

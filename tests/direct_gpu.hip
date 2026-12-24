@@ -56,6 +56,61 @@ void check_mv() {
     require(host(ref,8*N)==host(candidate,8*N),"cached GEMV differs from WMMA");
 }
 
+// Unfused reference from the original Direct sequence.
+__global__ void scan_input(const B* z,float* rows) {
+    int i=blockIdx.x*256+threadIdx.x;
+    rows[i]=f(z[i/8192*12288+i%8192]);
+}
+__global__ void prepare_scan(const float* conv,const B* ab,const B* log_a,const B* bias,
+                             float* qk,float* v,float* decay,float* beta) {
+    int row=blockIdx.y, head=blockIdx.x, t=threadIdx.x;
+    float a=conv[row*8192+head*128+t];
+    float norm=rsqrtf(reduce(a*a)+1.e-6f);
+    qk[row*4096+head*128+t]=a*norm*(head<16?0.08838834765f:1.f);
+    v[row*4096+head*128+t]=conv[row*8192+4096+head*128+t];
+    if(!t) {
+        float d=f(ab[row*64+head])+f(bias[head]);
+        decay[row*32+head]=expf(-expf(f(log_a[head]))*(d>20?d:log1pf(expf(d))));
+        beta[row*32+head]=sigmoid(f(ab[row*64+32+head]));
+    }
+}
+
+void check_gdn_inputs(int m,bool trial) {
+    Arena space(32<<20);
+    std::mt19937 rng(1999+m);
+    auto bf=[&](int n) {
+        std::vector<B> data(n);
+        for(auto& x:data) x=pack_bf((int(rng()%4001)-2000)*0.001f);
+        return space.upload<B>(data.data(),n);
+    };
+    auto z=bf(m*12288),ab=bf(m*64),w=bf(8192*4),log_a=bf(32),bias=bf(32);
+    Step meta{1,97};
+    auto step=space.upload<Step>(&meta,1);
+    auto count=trial?30*conv_size*m:0;
+    std::vector<float> history(2*conv_size+count);
+    for(auto& x:history) x=(int(rng()%4001)-2000)*0.00077f;
+    auto a=space.upload<float>(history.data(),history.size());
+    auto b=space.upload<float>(history.data(),history.size());
+    auto input=space.take<float>((m+3)*8192),conv=space.take<float>(m*8192);
+    auto ref=space.take<float>(m*8256),got=space.take<float>(m*8256);
+    save_history<1><<<96,256>>>(input,a,step,m,true);
+    scan_input<<<m*32,256>>>(z,input+conv_size);
+    conv4<<<m*32,256>>>(input,w,conv,1);
+    if(trial) trial_history<30*conv_size><<<dim3(96,m),256>>>(input,a+2*conv_size);
+    else save_history<1><<<96,256>>>(input,a,step,m,false);
+    prepare_scan<<<dim3(32,m),128>>>(conv,ab,log_a,bias,ref,ref+4096*m,ref+8192*m,ref+8224*m);
+    if(m<=4) gdn_inputs<true><<<64,128>>>(step,b,z,ab,w,log_a,bias,m,got,got+4096*m,
+                                         got+8192*m,got+8224*m,trial?b+2*conv_size:nullptr);
+    else {
+        gdn_inputs<false><<<dim3(64,m),128>>>(step,b,z,ab,w,log_a,bias,m,got,got+4096*m,
+                                             got+8192*m,got+8224*m,nullptr);
+        gdn_tail<<<96,256>>>(step,b,z,m);
+    }
+    check(hipGetLastError());
+    require(host(ref,m*8256)==host(got,m*8256),"fused GDN inputs differ");
+    require(host(a,history.size())==host(b,history.size()),"fused GDN history differs");
+}
+
 // Every possible rollback point must have the state of the corresponding
 // serial prefix. Include non-zero history to detect reads of reset buffers.
 void check_trials() {
@@ -262,6 +317,10 @@ int main() try {
     check_mv<1024,2048>();
     check_mv<2048,512>();
     check_selection();
+    for(int m:{1,2,3,4,5,17,128}) {
+        check_gdn_inputs(m,false);
+        if(m>1 && m<=4) check_gdn_inputs(m,true);
+    }
     check_trials();
     check_vocabulary();
     check_hc<1>();check_hc<2>();check_hc<3>();check_hc<4>();
