@@ -36,10 +36,16 @@ def main():
     p.add_argument('model')
     p.add_argument('tokenizer')
     p.add_argument('--port',type=int,default=8140)
+    p.add_argument('--tp', type=int, choices=(1, 2), default=1)
+    p.add_argument('--mtp', type=int, choices=range(4), default=0,
+                   help='server draft depth, compared with the same TP CLI running greedy')
     args = p.parse_args()
     tok = Tokenizer.from_file(args.tokenizer)
     prompts = [prompt(tok,n) for n in (128,8192,131072)]
-    flags = ['--graph','--bf16-index','--context','133120','--chunk','512','--max-new','192']
+    flags = ['--tp', str(args.tp), '--bf16-index', '--context', '133120',
+             '--chunk', '512', '--max-new', '192']
+    if args.tp == 1:
+        flags.append('--graph')
     data = ''.join(' '.join(map(str,ids))+'\n' for _,ids in prompts)
     binary = args.prefix/'bin'
     baseline = subprocess.run([binary/'rcptc-direct',args.model,*flags],input=data,text=True,
@@ -48,7 +54,7 @@ def main():
     assert len(cases)==len(prompts)
     addr = f'127.0.0.1:{args.port}'
     server = subprocess.Popen([binary/'rcptc-service','--model',args.model,'--tokenizer',
-                               args.tokenizer,'--listen',addr,*flags])
+                               args.tokenizer,'--listen',addr,'--mtp',str(args.mtp),*flags])
     url = 'http://'+addr+'/v1'
     results = []
     try:
@@ -90,7 +96,9 @@ def main():
                         stop = choice['finish_reason']
             assert first and done and ''.join(chunks)==oracle
             assert stop==('stop' if row['stop']=='eos' else 'length')
-            results.append(dict(input_tokens=len(ids),input_sha256=hashlib.sha256(
+            results.append(dict(tp=args.tp, server_mtp=args.mtp, cli_mtp=0,
+                text_sha256=hashlib.sha256(oracle.encode()).hexdigest(),
+                input_tokens=len(ids),input_sha256=hashlib.sha256(
                 json.dumps(ids).encode()).hexdigest(),cli_output_tokens=len(row['ids']),
                 cli_prefill_us=row['prefill_us'],cli_decode_us=row['decode_us'],
                 first_content_s=first-start,done_s=done-start,content_events=len(chunks),
