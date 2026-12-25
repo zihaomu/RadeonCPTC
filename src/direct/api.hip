@@ -84,7 +84,7 @@ static int open_model(const char* path,const rc_config* cfg,rcptc_engine** out,c
     *out=nullptr;
     if(!path || !cfg || cfg->abi!=RC_ABI || cfg->size!=sizeof(*cfg)) return fail("invalid ABI");
     auto c=*cfg;
-    if(!c.context || c.context>262144 || !c.chunk || c.chunk>1024 || !c.slots || c.slots>16 ||
+    if(!c.context || c.context>RC_DIRECT_MAX_CONTEXT || !c.chunk || c.chunk>1024 || !c.slots || c.slots>16 ||
        !c.tp || c.tp>2 || c.mtp>3 || c.graph>1 || c.bf16_index>1 || c.packed>1 ||
        (c.mtp && (c.slots!=1 || c.chunk<=c.mtp)) || (c.tp==2 && c.packed))
         return fail("unsupported Direct configuration");
@@ -225,7 +225,7 @@ extern "C" void rc_direct_close(rcptc_engine* e) {delete e;}
 // No device addresses or unused tail bytes are serialized. The ten attention
 // layers each store their ring, full pages and the two valid partial ranges.
 extern "C" uint64_t rc_direct_state_bytes(uint32_t pos) {
-    if(!pos || pos>262144) return 0;
+    if(!pos || pos>RC_DIRECT_MAX_CONTEXT) return 0;
     return (30ull*scan_size+30*3*8192+9*8192)*sizeof(float)
         +10*(uint64_t(std::min(pos,8u))*128*sizeof(B)
               +pos*sizeof(KVPage::kv[0])+(pos/4)*sizeof(KVPage::index[0]));

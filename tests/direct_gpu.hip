@@ -927,12 +927,12 @@ void check_long_tail() {
 
 void check_selection() {
     Arena space(2<<20);
-    for(int visible:{1,2048,2051,2052,2055,131071,262144}) {
-        for(bool tied:{false,true}) {
+    for(int visible:{1,2048,2051,2052,2055,131071,262144,262148,1048448,1048575,1048576}) {
+        for(int tied:{0,1,2}) {
             Mark reset(space);
             int n=visible/4;
             std::vector<float> data(n+1);
-            for(int i=0;i<n;i++) data[i]=tied?0.f:float((i*1103)%799)/17.f;
+            for(int i=0;i<n;i++) data[i]=tied==2?float(i>=n-123):tied?0.f:float((i*1103)%799)/17.f;
             std::vector<int> expected;
             if(n>512) {
                 std::vector<int> order(n);

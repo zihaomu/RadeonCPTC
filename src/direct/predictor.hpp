@@ -210,9 +210,10 @@ struct Predictor {
     int* drafts;
     Predictor(const Model& model_,const Step* step,int* table,int pages,int cap,int count,bool bf,bool split):
         model(model_),current(step),depth(count),context(cap),bf_index(bf),heads(split?16:32),
-        memory(size_t(pages)*sizeof(KVPage)+size_t(count+1)*((compact?2:replay?5:65)<<20)+(4<<20)) {
+        // DFlash2 uses a private rolling cache, never the MTP attention layer.
+        memory((count==7?0:size_t(pages)*sizeof(KVPage))+size_t(count+1)*((compact?2:replay?5:65)<<20)+(4<<20)) {
         position=memory.take<Step>(1);
-        kv={memory.take<KVPage>(pages),table,position,memory.take<B>(8*128),pages};
+        kv={count==7?nullptr:memory.take<KVPage>(pages),table,position,memory.take<B>(8*128),pages};
         carry=memory.take<B>(8192);
         work=memory.take<B>(8192);
         verified=memory.take<B>((depth+1)*8192);

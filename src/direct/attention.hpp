@@ -141,10 +141,13 @@ __global__ void select_blocks(KV cache,const float* scores,int stride,int* ids) 
         mask|=255u<<shift;
         __syncthreads();
     }
+    // At 1M there can be 262144 equal scores and at most 511 strictly
+    // greater scores. Keep the counters separate even on all-zero inputs.
+    constexpr int pack=1<<19;
     int lo=n*t/256,hi=n*(t+1)/256,count=0;
     for(int i=lo;i<hi;i++) {
         unsigned v=__float_as_uint(scores[i]);
-        count+=int(v>threshold)*65536+int(v==threshold);
+        count+=int(v>threshold)*pack+int(v==threshold);
     }
     bins[t]=count;
     __syncthreads();
@@ -154,7 +157,7 @@ __global__ void select_blocks(KV cache,const float* scores,int stride,int* ids) 
         bins[t]=sum;
         __syncthreads();
     }
-    int start=bins[t]-count,greater=start>>16,equal=start&65535;
+    int start=bins[t]-count,greater=start/pack,equal=start%pack;
     for(int i=lo;i<hi;i++) {
         unsigned v=__float_as_uint(scores[i]);
         if(v>threshold) keep[greater++]=i;

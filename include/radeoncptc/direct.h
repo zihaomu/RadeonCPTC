@@ -2,6 +2,7 @@
 #ifndef RADEONCPTC_DIRECT_H
 #define RADEONCPTC_DIRECT_H
 #include <stdint.h>
+#define RC_DIRECT_MAX_CONTEXT 1048576u
 #ifdef __cplusplus
 extern "C" {
 #endif

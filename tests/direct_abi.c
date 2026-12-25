@@ -8,6 +8,11 @@ int main(int argc, char** argv) {
     rc_config c={0,sizeof(c),512,256,2,1,0,0,1,0};
     EXPECT(rc_direct_open("missing",&c,&e)==RC_INVALID && !e);
     c.abi=RC_ABI;
+    EXPECT(rc_direct_state_bytes(RC_DIRECT_MAX_CONTEXT)>UINT32_MAX);
+    EXPECT(!rc_direct_state_bytes(RC_DIRECT_MAX_CONTEXT+1));
+    c.context=RC_DIRECT_MAX_CONTEXT+1;
+    EXPECT(rc_direct_open("missing",&c,&e)==RC_INVALID && !e);
+    c.context=512;
     c.mtp=1;
     EXPECT(rc_direct_open("missing",&c,&e)==RC_INVALID && !e);
     EXPECT(rc_direct_open_dflash2("missing",&c,NULL,&e)==RC_INVALID && !e);

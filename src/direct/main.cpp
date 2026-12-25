@@ -43,22 +43,23 @@ void report(const Prompt& req) {
 int main(int argc,char** argv) try {
     if(argc<2 || std::string_view(argv[1])=="--help") {
         std::cerr<<"rcptc-direct MODEL [--context N] [--chunk N] [--max-new N] "
-                   "[--slots N] [--tp 1|2] [--mtp 0..3 | --dflash2 PACK] [--packed-prefill] [--graph] [--bf16-index]\n"
+                   "[--slots N] [--tp 1|2] [--mtp 0..3 | --dflash2 PACK] [--packed-prefill] [--graph] [--bf16-index] [--progress]\n"
                    "One space-separated prompt of token IDs per line. Replies in input order.\n";
         return argc<2?1:0;
     }
     int limit=32,context=8192,chunk=256,slots=1,tp=1,depth=0;
     const char* draft=nullptr;
-    bool graph=false,index=false,packed=false;
+    bool graph=false,index=false,packed=false,progress=false;
     for(int i=2;i<argc;i++) {
         std::string_view key(argv[i]);
-        if(key=="--packed-prefill") packed=true;
+        if(key=="--progress") progress=true;
+        else if(key=="--packed-prefill") packed=true;
         else if(key=="--graph") graph=true;
         else if(key=="--bf16-index") index=true;
         else {
             require(i+1<argc,"missing option value");
             if(key=="--max-new") limit=number(argv[++i],1,262144);
-            else if(key=="--context") context=number(argv[++i],1,262144);
+            else if(key=="--context") context=number(argv[++i],1,RC_DIRECT_MAX_CONTEXT);
             else if(key=="--chunk") chunk=number(argv[++i],1,1024);
             else if(key=="--dflash2") draft=argv[++i];
             else if(key=="--mtp") depth=number(argv[++i],0,3);
@@ -116,6 +117,11 @@ int main(int argc,char** argv) try {
         for(auto& req:queue) if(!req.last.done) {
             rc_work w{req.handle,req.last.position,uint32_t(chunk)};
             ensure(rc_direct_step8(engine,&w,1,&req.last,1));
+            if(progress && w.position<req.input && (req.last.position/32768!=w.position/32768 ||
+                                                      req.last.position==req.input))
+                std::cerr<<"prefill_position="<<req.last.position<<" input="<<req.input
+                         <<" elapsed_ms="<<std::chrono::duration_cast<std::chrono::milliseconds>(
+                               Clock::now()-start).count()-loaded/1000<<'\n';
             req.tokens.insert(req.tokens.end(),req.last.ids,req.last.ids+req.last.count);
             if(req.last.done) {
                 ensure(rc_direct_retire(engine,req.handle));
