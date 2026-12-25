@@ -136,6 +136,18 @@ void check_mv() {
     check(hipMemset(candidate,0,8*N*sizeof(B)));
     tile_mm<N,K,true,true>(nullptr,ranges,tiles,8,bank,quant,gain,candidate,N,0,1);
     require(host(ref,8*N)==host(candidate,8*N),"owned WMMA global ID");
+    if constexpr(K==512) {
+        auto sent=space.take<unsigned long long>(1);
+        check(hipMemset(sent,0,sizeof(*sent)));
+        check(hipMemset(candidate,0xff,8*N*sizeof(B)));
+        Protected mask;
+        mask.mask[4]=1u<<5;
+        send_down<<<dim3(32,8),256>>>(bank,remote,routes,quant,gain,candidate,mask,sent);
+        check(hipGetLastError());
+        auto expected=host(ref,8*N);
+        std::fill_n(expected.data()+5*N,N,B(0xffff));
+        require(host(candidate,8*N)==expected && host(sent,1)[0]==7,"fused Down transmission");
+    }
     if constexpr(K==2048) {
         // Four tokens, each with eight unsorted routes. Distinct gains make
         // incorrect indexing by sorted row or by expert visible in the result.

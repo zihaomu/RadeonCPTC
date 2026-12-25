@@ -255,10 +255,32 @@ struct Protected {
     __device__ bool contains(int id) const {return mask[id/32]&(1u<<(id%32));}
 };
 
+// One workgroup computes a contiguous 128-byte part of a returned Down
+// row. Gather the 16-lane dot products in LDS before writing across PCIe.
+// The remote projection never materializes a second full output matrix.
+__global__ void send_down(Expert bank,const int* ids,const int* inverse,
+                          const I* activated,const float* gains,B* dst,Protected fallback,
+                          unsigned long long* sent) {
+    int route=blockIdx.y,e=ids[route];
+    if(e<128 || fallback.contains(e)) return;
+    int row=inverse[route],t=threadIdx.x,base=blockIdx.x*64;
+    __shared__ B packet[64];
+#pragma unroll
+    for(int j=0;j<4;j++) {
+        int col=j*16+t/16;
+        B value=cached_value<2048,512>(bank,activated,gains,e-128,row,base+col);
+        if(!(t%16)) packet[col]=value;
+    }
+    __syncthreads();
+    if(t<64) dst[row*2048+base+t]=packet[t];
+    if(!base && !t) atomicAdd(sent,1ull);
+}
+
 inline void owner_pipeline(hipStream_t s,Arena& scratch,int rank,Expert gu,Expert down,
                            int rows,const int* ids,const int* inverse,const int* ends,
                            const Tile* tiles,const int* tokens,const I* input,
-                           const float* scales,B* output,bool fuse) {
+                           const float* scales,B* output,bool fuse,
+                           unsigned long long* send=nullptr,Protected fallback={}) {
     Mark reset(scratch);
     auto pair=scratch.take<B>(rows*1024);
     auto activated=scratch.take<I>(rows*512);
@@ -277,6 +299,8 @@ inline void owner_pipeline(hipStream_t s,Arena& scratch,int rank,Expert gu,Exper
     }
     if(tiles)
         tile_mm<2048,512,true,true>(s,ends,tiles,rows,down,activated,gain,output,2048,0,rank);
+    else if(send)
+        send_down<<<dim3(32,rows),256,0,s>>>(down,ids,inverse,activated,gain,output,fallback,send);
     else
         cached_mv<2048,512,false,true><<<dim3(256,rows),128,0,s>>>(down,ids,inverse,activated,gain,output,2048,rank);
     check(hipGetLastError());
@@ -386,11 +410,13 @@ inline B* dispatch_owned(Math& op,Peer& peer,const Layer& l,int rows,int* ids,in
     // scratch. Suppress the usual full-buffer copy on both transports.
     size_t reply=peer.sparse?0:rows*2048*sizeof(B);
     peer.issue(op.s,{begin,worker.output,remote,bytes,reply},[&](hipStream_t s) {
+        Protected fallback;
+        for(int e:l.protected_ids) fallback.mask[e/32]|=1u<<(e%32);
+        bool direct=peer.down_send && !tiles;
         owner_pipeline(s,worker.staging,1,l.gu_peer,l.down_peer,rows,mirror(ids),mirror(inverse),
-                       mirror(ends),mirror(tiles),mirror(tokens),mirror(a),mirror(scales),worker.output,peer.fuse);
-        if(peer.sparse) {
-            Protected fallback;
-            for(int e:l.protected_ids) fallback.mask[e/32]|=1u<<(e%32);
+                       mirror(ends),mirror(tiles),mirror(tokens),mirror(a),mirror(scales),
+                       direct?remote:worker.output,peer.fuse,direct?worker.returned_rows:nullptr,fallback);
+        if(peer.sparse && !direct) {
             return_experts<<<rows,256,0,s>>>(mirror(ids),mirror(inverse),fallback,
                                              worker.output,remote,worker.returned_rows);
             check(hipGetLastError());
