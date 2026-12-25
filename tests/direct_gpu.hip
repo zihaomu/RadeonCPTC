@@ -379,6 +379,48 @@ void check_heads() {
     }
 }
 
+void check_replies() {
+    Arena space(4<<20);
+    constexpr int count=64;
+    std::vector<B> data(count*2048);
+    std::iota(data.begin(),data.end(),B(1));
+    auto src=space.upload<B>(data.data(),data.size());
+    auto dst=space.take<B>(data.size());
+    auto total=space.take<unsigned long long>(1);
+    auto ids=space.take<int>(count),index=space.take<int>(count);
+    Protected fallback;
+    fallback.mask[4]=1;
+    fallback.mask[7]=1u<<31;
+    Stream stream;
+    check(hipMemsetAsync(total,0,sizeof(*total),stream.s));
+    Capture capture;
+    DeviceGraph graph;
+    capture.begin(stream.s);
+    return_experts<<<count,256,0,stream.s>>>(ids,index,fallback,src,dst,total);
+    capture.finish(graph);
+    unsigned long long sent=0;
+    for(int pattern:{0,1,2,3}) {
+        std::vector<int> e(count),order(count);
+        std::vector<B> expected(data.size(),0xffff);
+        for(int i=0;i<count;i++) {
+            e[i]=pattern==0?127:pattern==1?129:pattern==2?(i%2?255:128):(i*73)%256;
+            order[i]=(37*i+9)%count;
+            if(e[i]>128 && e[i]<255) {
+                int at=order[i]*2048;
+                std::copy_n(data.data()+at,2048,expected.data()+at);
+                ++sent;
+            }
+        }
+        check(hipMemcpyAsync(ids,e.data(),count*sizeof(int),hipMemcpyHostToDevice,stream.s));
+        check(hipMemcpyAsync(index,order.data(),count*sizeof(int),hipMemcpyHostToDevice,stream.s));
+        check(hipMemsetAsync(dst,255,data.size()*sizeof(B),stream.s));
+        graph.launch(stream.s);
+        stream.wait();
+        require(host(total,1)[0]==sent,"sparse graph reply counter");
+        require(host(dst,expected.size())==expected,"skipped or overwritten expert reply");
+    }
+}
+
 void check_join() {
     constexpr int m=8,dim=2048;
     Arena a(12<<20);
@@ -669,6 +711,7 @@ int main() try {
         if(m>1 && m<=4) check_gdn_inputs(m,true);
     }
     check_trials();
+    check_replies();
     check_join();
     check_heads();
     check_selector();

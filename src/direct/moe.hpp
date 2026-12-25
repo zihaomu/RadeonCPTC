@@ -305,6 +305,18 @@ __global__ void combine_owned(const B* local,const B* remote,const int* ids,cons
     } else output[i]=v;
 }
 
+// The destination retains its sorted row numbers, but only live remote
+// rows cross the link. Unwritten slots are never read by combine_owned.
+// The decision is made again on every replay, including mixed protection.
+__global__ void return_experts(const int* ids,const int* inverse,Protected fallback,
+                               const B* src,B* dst,unsigned long long* sent) {
+    int route=blockIdx.x,e=ids[route];
+    if(e<128 || fallback.contains(e)) return;
+    int i=inverse[route]*256+threadIdx.x;
+    reinterpret_cast<Vec*>(dst)[i]=reinterpret_cast<const Vec*>(src)[i];
+    if(!threadIdx.x) atomicAdd(sent,1ull);
+}
+
 inline B* dispatch_owned(Math& op,Peer& peer,const Layer& l,int rows,int* ids,int* inverse,
                          int* ends,Tile* tiles,int* tokens,I* a,float* scales,B* result) {
     auto remote=op.scratch.take<B>(rows*2048);
@@ -317,9 +329,19 @@ inline B* dispatch_owned(Math& op,Peer& peer,const Layer& l,int rows,int* ids,in
         auto offset=reinterpret_cast<U*>(ptr)-begin;
         return reinterpret_cast<decltype(ptr)>(static_cast<U*>(worker.packet.ptr)+offset);
     };
-    peer.issue(op.s,{begin,worker.output,remote,bytes,rows*2048*sizeof(B)},[&](hipStream_t s) {
+    // With sparse replies the remote graph itself writes rank 0's
+    // scratch. Suppress the usual full-buffer copy on both transports.
+    size_t reply=peer.sparse?0:rows*2048*sizeof(B);
+    peer.issue(op.s,{begin,worker.output,remote,bytes,reply},[&](hipStream_t s) {
         owner_pipeline(s,worker.staging,1,l.gu_peer,l.down_peer,rows,mirror(ids),mirror(inverse),
                        mirror(ends),mirror(tiles),mirror(tokens),mirror(a),mirror(scales),worker.output,peer.fuse);
+        if(peer.sparse) {
+            Protected fallback;
+            for(int e:l.protected_ids) fallback.mask[e/32]|=1u<<(e%32);
+            return_experts<<<rows,256,0,s>>>(mirror(ids),mirror(inverse),fallback,
+                                             worker.output,remote,worker.returned_rows);
+            check(hipGetLastError());
+        }
     });
     owner_pipeline(op.s,op.scratch,0,l.gu,l.down,rows,ids,inverse,ends,tiles,tokens,a,scales,result,peer.fuse);
     return remote;

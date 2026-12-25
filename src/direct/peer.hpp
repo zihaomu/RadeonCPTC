@@ -20,8 +20,8 @@ struct Fence {
     void wait(hipStream_t s) {check(hipStreamWaitEvent(s,e,0));}
 };
 
-// Both projections retain the complete K axis. Each rank owns half the N
-// rows of every routed bank. The rank-1 stream owns both peer copies. The
+// Both projections retain the complete K axis. Each rank owns half the
+// output channels or half the experts. Rank 1 owns both peer copies. The
 // primary cannot rewind the shared packet before it has waited on done.
 // Execute both copies on the worker stream inside the captured graph.
 // Packet bases are arena-aligned. A trailing candidate can be only 8 bytes.
@@ -39,6 +39,7 @@ struct Peer {
     bool packed_down=enabled("RCPTC_TP_PACKED");
     bool fuse=enabled("RCPTC_MOE_FUSE");
     bool owned=enabled("RCPTC_TP_EXPERTS");
+    bool sparse=enabled("RCPTC_TP_SPARSE_REPLY");
     bool wide=enabled("RCPTC_WIDE_VERIFY");
     bool verify_tiles=enabled("RCPTC_TP_WMMA");
     struct Worker {
@@ -51,6 +52,7 @@ struct Peer {
         Matrix lm;
         std::unique_ptr<ExactScreen> screen;
         B* output;
+        unsigned long long* returned_rows=nullptr;
         Worker(size_t rows,bool wide,bool owned) {
             packet.allocate(rows*2304+8192);
             output=weights.take<B>(std::max(rows*(owned?2048:1024),size_t(wide?8:4)*124160));
@@ -85,7 +87,7 @@ struct Peer {
         ready.wait(remote);
         if(!packet.captured) check(hipMemcpyPeerAsync(worker->packet.ptr,1,packet.request,0,packet.send_bytes,remote));
         project(remote);
-        if(!packet.captured) check(hipMemcpyPeerAsync(packet.destination,0,packet.reply,1,packet.receive_bytes,remote));
+        if(!packet.captured && packet.receive_bytes) check(hipMemcpyPeerAsync(packet.destination,0,packet.reply,1,packet.receive_bytes,remote));
         worker->done.record(remote);
         ++calls;
         bytes+=packet.send_bytes+packet.receive_bytes;
@@ -93,6 +95,16 @@ struct Peer {
     void join(hipStream_t s) {
         if(recording) recording->join();
         else worker->done.wait(s);
+    }
+    // Capacity queries are outside graph execution. Do not move this
+    // readback into issue() or add a host decision between experts.
+    uint64_t transferred() const {
+        if(!sparse) return bytes;
+        OnPeer device;
+        unsigned long long rows=0;
+        check(hipMemcpyAsync(&rows,worker->returned_rows,sizeof(rows),hipMemcpyDeviceToHost,worker->stream.s));
+        worker->stream.wait();
+        return bytes+rows*2048*sizeof(B);
     }
     explicit Peer(size_t rows):capacity(rows*2304+8192) {
         int count=0;
@@ -107,13 +119,19 @@ struct Peer {
             require(supported,"TP2 requires bidirectional HIP peer access");
         }
         OnPeer device;
-        if(graph_copies) {
+        require(!sparse || owned,"sparse reply requires RCPTC_TP_EXPERTS");
+        if(graph_copies || sparse) {
             auto status=hipDeviceEnablePeerAccess(0,0);
             if(status==hipErrorPeerAccessAlreadyEnabled) (void)hipGetLastError();
             else check(status);
         }
         require(!owned || (!packed_down && !verify_tiles),"expert ownership requires cached banks and its own tile policy");
         worker=std::make_unique<Worker>(rows,wide,owned);
+        if(sparse) {
+            worker->returned_rows=worker->weights.take<unsigned long long>(1);
+            check(hipMemsetAsync(worker->returned_rows,0,sizeof(unsigned long long),worker->stream.s));
+            worker->stream.wait();
+        }
     }
     ~Peer() {
         if(worker) {

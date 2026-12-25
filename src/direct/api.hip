@@ -124,7 +124,7 @@ extern "C" int rc_direct_capacity(rcptc_engine* e,rc_capacity* out) {
         if(e->run->proposal) local+=e->run->proposal->storage.used;
         if(e->run->flash) local+=df::Draft::bytes+((p && !e->run->proposal)?size_t(vocab_size)*4096:0);
         *out={local,remote,e->temporary.ptr?536870912u:0u,
-              p?uint64_t(p->calls):0,p?uint64_t(p->bytes):0,
+              p?uint64_t(p->calls):0,p?p->transferred():0,
               uint32_t(e->run->slots.available()),e->cfg.slots,page_size,e->batch()};
         for(auto& v:e->live) if(v) --out->free_slots;
         return RC_OK;
