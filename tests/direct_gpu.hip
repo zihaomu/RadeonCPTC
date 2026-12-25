@@ -519,7 +519,7 @@ void check_heads() {
     Matrix lm{space.upload<B>(weights.data(),weights.size()),n,k};
     auto x=space.upload<B>(rows.data(),rows.size());
     auto ref=space.take<B>(m*n),out=space.take<B>(m*n);
-    ExactScreen screen(lm,false),tiled(lm,true);
+    ExactScreen screen(lm,false),tiled(lm,true,false),paired(lm,true,true);
     verify_mv<8><<<n/8,256>>>(x,lm,ref);
     screen.project(nullptr,x,lm,out,m);
     auto exact=host(ref,n*m),got=host(out,n*m);
@@ -546,7 +546,11 @@ void check_heads() {
         auto blocks=space.take<Candidate>(n/256*count);
         vocab_blocks<<<dim3(n/256,count),256>>>(out,blocks,123904);
         auto reference=host(blocks,n/256*count);
-        for(ExactScreen* index:{&screen,&tiled}) {
+        paired.project(nullptr,x,lm,out,count);
+        auto refined=host(out,n*count);
+        for(int i=0;i<n*count;i++)
+            require(refined[i]==exact[i] || unpack(refined[i])==-INFINITY,"residual refinement changed value");
+        for(ExactScreen* index:{&screen,&tiled,&paired}) {
             screen_blocks(nullptr,*index,x,lm,out,blocks,count,123904);
             auto compact=host(blocks,n/256*count);
             for(size_t j=0;j<reference.size();j++)
