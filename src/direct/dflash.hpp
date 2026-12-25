@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "predictor.hpp"
+#include "draft_policy.hpp"
+#include <cstdio>
 #include <fstream>
 
 namespace direct {
@@ -139,7 +141,7 @@ __global__ void rescore(const B* x,Matrix lm,const B* upper,Candidate* choices,b
 }
 __global__ void walk(const int* anchor,const Candidate* choices,const B* projection,
                       const B* pred,const B* succ,int* drafts,int count=block-1,bool confidence=false,
-                      const int* hints=nullptr) {
+                      const int* hints=nullptr,Policy policy={},Example* trace=nullptr) {
     int lane=threadIdx.x%32,j=threadIdx.x/32;
     __shared__ Candidate options[top];
     __shared__ int last;
@@ -158,7 +160,13 @@ __global__ void walk(const int* anchor,const Candidate* choices,const B* project
         bias=wave_sum(bias);
         if(!lane) {
             float bonus=following && hints[r]==c.id?1.5f:0.f;
-            options[j]={c.value+bias+bonus,c.id};
+            if(trace) trace[r*top+j]={c.id,c.value,bias};
+            float value=c.value+bias;
+            if(policy.active) {
+                auto w=policy.bands[r==0?0:r<3?1:2];
+                value=c.value*w.lm+bias*w.transition+(j==0?w.first:j==1?w.second:0.f);
+            }
+            options[j]={value+bonus,c.id};
         }
         __syncthreads();
         if(!threadIdx.x) {
@@ -171,6 +179,11 @@ __global__ void walk(const int* anchor,const Candidate* choices,const B* project
                 // never a target acceptance decision. Copy it with the IDs.
                 float mass=0;
                 for(int i=0;i<top;i++) mass+=expf(options[i].value-best.value);
+                if(policy.active && isfinite(mass) && mass>=1.f) {
+                    auto w=policy.bands[r==0?0:r<3?1:2];
+                    float odds=-logf(fmaxf(mass-1.f,1.e-6f));
+                    mass=1.f+expf(-(w.offset+w.slope*odds));
+                }
                 drafts[count+r]=isfinite(mass) && mass>=1.f?int(65535.f/mass):0;
             }
         }
@@ -243,6 +256,27 @@ struct Block {
 };
 struct Draft {
     static constexpr size_t bytes=790317568;
+    Policy policy=Policy::load(option("RCPTC_DRAFT_POLICY"));
+    std::unique_ptr<FILE,decltype(&std::fclose)> teacher{nullptr,&std::fclose};
+    Example* examples=nullptr;
+    int sequence=0;
+    // Log only verified contexts. After a mismatch the subsequent draft
+    // inputs no longer correspond to the teacher trajectory.
+    void label(const int* target,int count,int round) {
+        if(!round) ++sequence;
+        Example host[(block-1)*top];
+        check(hipMemcpy(host,examples,count*top*sizeof(Example),hipMemcpyDeviceToHost));
+        for(int r=0;r<count;r++) {
+            auto file=teacher.get();
+            std::fprintf(file,"%d %d %d %d",sequence,round,r,target[r]);
+            for(int j=0;j<top;j++) {
+                auto a=host[r*top+j];
+                std::fprintf(file," %d %.9g %.9g",a.id,double(a.lm),double(a.bias));
+            }
+            std::fputc('\n',file);
+        }
+        require(!std::ferror(teacher.get()) && !std::fflush(teacher.get()),"teacher trace write failed");
+    }
     bool path_search=enabled("RCPTC_DRAFT_PATH");
     bool lookup=enabled("RCPTC_DRAFT_LOOKUP");
     bool causal=enabled("RCPTC_DRAFT_CAUSAL");
@@ -258,6 +292,10 @@ struct Draft {
         extra_weights(!peer?0:!q4?size_t(vocab_size)*4096:rerank?size_t(vocab_size)*2048:0),
         storage(bytes+size_t(chunk)*20480+(16<<20)+extra_weights) {
         require(!path_search || !lookup,"draft path and lookup select different policies");
+        auto trace=option("RCPTC_TEACHER_TRACE");
+        require(!(path_search || lookup || rerank) || (!policy.active && trace.empty()),
+                "distillation requires the unmodified selector");
+        require(!policy.active || trace.empty(),"collect training traces with the base selector");
         std::ifstream stream(path,std::ios::binary|std::ios::ate);
         require(stream && stream.tellg()==std::streamoff(bytes+8),"wrong DFlash2 sidecar size");
         char magic[8];
@@ -283,6 +321,11 @@ struct Draft {
         norm_w=read(1,2048);proj=read(256,2048);
         pred=read(vocab_size,256);succ=read(vocab_size,256);
         taps=storage.take<B>(chunk*10240);
+        if(!trace.empty()) {
+            examples=storage.take<Example>((block-1)*top);
+            teacher.reset(std::fopen(trace.c_str(),"wx"));
+            require(bool(teacher),"teacher trace must be a new writable file");
+        }
         lm=model.lm;
         if(peer && rerank) {
             // Only the missing half is mirrored once. Do not issue a new
@@ -354,7 +397,7 @@ struct Draft {
             choose_path<<<1,256,0,s>>>(best,scores,drafts,count,confidence);
         } else {
             walk<<<1,512,0,s>>>(input,best,hp+256,pred.data,succ.data,drafts,count,confidence,
-                                lookup?input+1:nullptr);
+                                lookup?input+1:nullptr,policy,examples);
         }
         check(hipGetLastError());
     }

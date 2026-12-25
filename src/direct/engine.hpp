@@ -290,6 +290,7 @@ struct Runner {
             end=id==248044 || id==248046;
             if(end || !accepted) break;
         }
+        if(flash && flash->examples) flash->label(result,std::min(keep,n-1),req.rounds);
         req.tokens.resize(start);
         req.tokens.insert(req.tokens.end(),result,result+keep);
         req.rounds++;
