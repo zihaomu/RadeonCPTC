@@ -58,7 +58,7 @@ flowchart TB
 | [早期独立原型](../../benchmarks/results/20261223-native-engine/README.md) | 128K 恢复、会话迁移、共享前缀和分支的测试场景 | 在 Rust + Direct 上重建并复测。现有 Python / ATen 结果仅作对照 |
 | [集成版服务](../runtime.md) | 客户端行为、请求集和独立性能对照 | 保留原命令，单独发布新服务入口。禁止缺功能时静默调用集成版 |
 
-Direct 当前上下文参数上限为 256K，已有 [8K、128K 的本地 CLI 测量](../../benchmarks/results/20261224-direct-parallel/README.md)。近 1M 属于[集成版测试](../../benchmarks/results/20261223-tp1/README.md)。扩窗需要单独验证地址范围、工作区、显存和任务质量。SSD 可恢复历史总量与单请求可执行窗口分开报告。
+Direct 上下文参数上限为 1M。参考[原生 CLI 长窗口实验](verification-horizon.md)和[早期集成版数据](../../benchmarks/results/20261223-tp1/README.md)。服务端还受请求体、显存和工作区限制。SSD 可恢复历史总量与单请求可执行窗口分开报告。
 
 ## 谁做决定
 

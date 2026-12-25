@@ -57,7 +57,7 @@ HIP_VISIBLE_DEVICES=0,1 rcptc-service --model "$MODEL" --tokenizer "$TOKENIZER" 
 | 前向 | Prefill 逐请求分块，最多 4 条就绪 Decode 在一次前向中计算。稠密投影和专家执行合批，QSA、GDN 和 PLE 保持独立状态。最大合批数同时受槽位和 chunk 限制 |
 | TP2 | 两卡分片路由专家和词表，首卡持有注意力和递归状态。默认关闭图，允许 `--graph` 试验，不能搭配 `--packed-prefill`。设备错误隔离整个执行器，进程重启后重新加载 |
 | 推测 | `--mtp 0` 为默认值。深度 1–3 限单槽，chunk 需大于深度。MTP 不支持持久化。Direct 尚未接入 DFlash2、多槽 MTP 或运行中自动换量化 |
-| 上下文 | 参数上限 256K，真机长输入验证到 128K。近 1M 数据来自集成版。会话快照增加可恢复总量，不扩大单次前向支持的窗口 |
+| 上下文 | Direct 上下文参数上限 1M。[长输入验证](verification-horizon.md)使用原生 CLI。HTTP 请求体大小、可用显存和会话数单独约束服务。会话快照增加可恢复总量，不扩大单次前向支持的窗口 |
 
 ### ID 驱动
 
