@@ -871,6 +871,34 @@ void check_shared_keys() {
 }
 
 // Tie order, final partial vocabulary tile and a context-dependent walk.
+void check_path() {
+    // The more likely first token leaves 16 equiprobable choices. The
+    // second choice leads to an almost certain continuation.
+    Arena arena(1<<20);
+    std::vector<float> scores(7*16*16,-100.f);
+    std::vector<Candidate> words(7*16);
+    for(int i=0;i<7*16;i++) words[i]={0.f,15-i%16};
+    scores[0]=0.1f;
+    scores[1]=0.f;
+    for(int j=0;j<16;j++) scores[256+j]=0;
+    scores[256+16+3]=0;
+    for(int r=2;r<7;r++) scores[r*256+(r==2?3:4)*16+4]=0;
+    auto table=arena.upload<float>(scores.data(),scores.size());
+    auto choices=arena.upload<Candidate>(words.data(),words.size());
+    auto ids=arena.take<int>(14);
+    for(int n:{1,2,3,7}) {
+        df::choose_path<<<1,256>>>(choices,table,ids,n,true);
+        check(hipGetLastError());
+        auto got=host(ids,2*n);
+        require(got[0]==(n==1?15:14),"expected prefix decision");
+        require(std::abs(got[n]-int(65535/(1+std::exp(n==1?-0.1:0.1))))<=1,"path probability");
+        for(int r=1;r<n;r++) require(got[r]==(r==1?12:11) && got[n+r]==65535,"path link");
+    }
+    check(hipMemset(table,0,scores.size()*sizeof(float)));
+    df::choose_path<<<1,256>>>(choices,table,ids,7,false);
+    check(hipGetLastError());
+    require(host(ids,7)==std::vector<int>(7,0),"unstable path tie");
+}
 void check_selector() {
     Arena space(8<<20);
     std::vector<B> logits(vocab_size,pack_bf(-4.f));
@@ -901,6 +929,11 @@ void check_selector() {
     check(hipGetLastError());
     auto expected=host(drafts,7);
     require(expected==std::vector<int>{1,0,1,0,1,0,1},"selector predecessor lost");
+    auto matrix=space.take<float>(7*16*16);
+    df::transitions<<<dim3(16,7),512>>>(token,candidates,weights,before,after,matrix);
+    check(hipGetLastError());
+    auto edge_scores=host(matrix,7*16*16);
+    require(edge_scores[1]==1 && edge_scores[256+16+1]==-3 && edge_scores[512+2*16+1]==-1,"selector edge_scores");
     // The first hint wins. The second is outside the shortlist.
     // After that miss, the fourth hint must not affect the walk.
     int phrase[]={0,31,0,0};
@@ -1043,6 +1076,7 @@ int main() try {
     check_join();
     check_heads();
     check_selector();
+    check_path();
     check_rerank();
     check_long_tail();
     check_hc<8>();

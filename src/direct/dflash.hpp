@@ -176,12 +176,74 @@ __global__ void walk(const int* anchor,const Candidate* choices,const B* project
         }
     }
 }
+// The selector conditions each proposal on the preceding word. Expand its
+// shortlists once, without evaluating another transformer or target row.
+__global__ void transitions(const int* anchor,const Candidate* choices,const B* projection,
+                            const B* pred,const B* succ,float* scores) {
+    int r=blockIdx.y,i=blockIdx.x,j=threadIdx.x/32,lane=threadIdx.x%32;
+    if(!r && i) return;
+    int last=r?choices[(r-1)*top+i].id:*anchor;
+    Candidate c=choices[r*top+j];
+    float bias=0;
+    if(last>=0 && last<vocab_size && c.id>=0 && c.id<vocab_size)
+        for(int t=lane;t<256;t+=32)
+            bias+=f(pred[last*256+t])*f(projection[r*256+t])*f(succ[c.id*256+t]);
+    bias=wave_sum(bias);
+    if(!lane) scores[(r*top+i)*top+j]=c.value+bias;
+}
+
+// Maximize the expected length of the accepted prefix under the draft
+// distribution. A miss makes all subsequent proposals worthless. For each
+// predecessor i, V[r,i] = max_j P(j|i) * (1 + V[r+1,j]). The target still
+// verifies a single path. Report the chosen conditional mass, not V.
+__global__ void choose_path(const Candidate* choices,const float* scores,int* drafts,
+                            int count,bool confidence) {
+    static_assert(top==16);
+    int i=threadIdx.x/top,j=threadIdx.x%top;
+    __shared__ float suffix[2][top];
+    __shared__ int take[block-1][top],quality[block-1][top];
+    if(!j) suffix[count%2][i]=0;
+    __syncthreads();
+    for(int r=count-1;r>=0;r--) {
+        float value=scores[(r*top+(r?i:0))*top+j];
+        float peak=value;
+        for(int d=top/2;d;d/=2) peak=fmaxf(peak,__shfl_xor(peak,d,top));
+        float p=expf(value-peak),mass=p;
+        for(int d=top/2;d;d/=2) mass+=__shfl_xor(mass,d,top);
+        p/=mass;
+        float expected=p*(1+suffix[(r+1)%2][j]);
+        int id=choices[r*top+j].id,k=j;
+        for(int d=top/2;d;d/=2) {
+            float other=__shfl_xor(expected,d,top),q=__shfl_xor(p,d,top);
+            int word=__shfl_xor(id,d,top),index=__shfl_xor(k,d,top);
+            if(other>expected || (other==expected && word<id)) {
+                expected=other;p=q;id=word;k=index;
+            }
+        }
+        if(!j) {
+            suffix[r%2][i]=expected;
+            take[r][i]=isfinite(expected)?k:-1;
+            if(confidence) quality[r][i]=isfinite(p)?int(65535.f*p):0;
+        }
+        __syncthreads();
+    }
+    if(!threadIdx.x) {
+        int prev=0;
+        for(int r=0;r<count;r++) {
+            int k=take[r][prev];
+            drafts[r]=k<0?-1:choices[r*top+k].id;
+            if(confidence) drafts[count+r]=quality[r][prev];
+            prev=k<0?0:k;
+        }
+    }
+}
 struct Block {
     Matrix an,fn,ac,ab,fc,fb,q,k,v,o,qn,kn,gate,up,down;
     B* cache;
 };
 struct Draft {
     static constexpr size_t bytes=790317568;
+    bool path_search=enabled("RCPTC_DRAFT_PATH");
     bool lookup=enabled("RCPTC_DRAFT_LOOKUP");
     bool causal=enabled("RCPTC_DRAFT_CAUSAL");
     bool rerank,striped;
@@ -195,6 +257,7 @@ struct Draft {
         rerank(q4 && enabled("RCPTC_DRAFT_RERANK")),striped(peer && peer->striped),
         extra_weights(!peer?0:!q4?size_t(vocab_size)*4096:rerank?size_t(vocab_size)*2048:0),
         storage(bytes+size_t(chunk)*20480+(16<<20)+extra_weights) {
+        require(!path_search || !lookup,"draft path and lookup select different policies");
         std::ifstream stream(path,std::ios::binary|std::ios::ate);
         require(stream && stream.tellg()==std::streamoff(bytes+8),"wrong DFlash2 sidecar size");
         char magic[8];
@@ -285,7 +348,14 @@ struct Draft {
         shortlist<false><<<dim3(groups,count),256,0,s>>>(logits,parts,best);
         shortlist<true><<<dim3(1,count),256,0,s>>>(nullptr,parts,best);
         if(rerank) rescore<<<dim3(top/8,count),256,0,s>>>(x+2048,lm,upper,best,striped);
-        walk<<<1,512,0,s>>>(input,best,hp+256,pred.data,succ.data,drafts,count,confidence,lookup?input+1:nullptr);
+        if(path_search) {
+            auto scores=op.scratch.take<float>(count*top*top);
+            transitions<<<dim3(top,count),512,0,s>>>(input,best,hp+256,pred.data,succ.data,scores);
+            choose_path<<<1,256,0,s>>>(best,scores,drafts,count,confidence);
+        } else {
+            walk<<<1,512,0,s>>>(input,best,hp+256,pred.data,succ.data,drafts,count,confidence,
+                                lookup?input+1:nullptr);
+        }
         check(hipGetLastError());
     }
 };
