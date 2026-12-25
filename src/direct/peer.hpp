@@ -34,7 +34,32 @@ inline void capture_copy(hipStream_t s,void* dst,const void* src,size_t bytes) {
     if(bytes) copy_packet<<<(bytes+2047)/2048,256,0,s>>>(static_cast<uint2*>(dst),static_cast<const uint2*>(src),bytes);
 }
 
+// Alternate 32-word strips between the contiguous halves. The same
+// permutation maps from token ID to physical row and back. Never split
+// one wave's group of candidate IDs across strips.
+__host__ __device__ constexpr int vocab_address(int id,int half=124160) {
+    int j=id>=half?id-half:id;
+    if(!(j&32)) return id;
+    return id>=half?j:j+half;
+}
+__global__ void stripe_vocabulary(B* matrix,int half) {
+    int j=(blockIdx.x/32)*64+32+blockIdx.x%32;
+    if(j>=half) return;
+    auto a=reinterpret_cast<Vec*>(matrix)+size_t(j)*256+threadIdx.x;
+    auto b=a+size_t(half)*256;
+    Vec temp=*a;
+    *a=*b;
+    *b=temp;
+}
+inline void swap_strips(B* data,int half) {
+    require(half>0 && half%32==0,"bad vocabulary strip size");
+    stripe_vocabulary<<<((half+63)/64)*32,256>>>(data,half);
+    check(hipGetLastError());
+    check(hipStreamSynchronize(nullptr));
+}
+
 struct Peer {
+    bool striped=enabled("RCPTC_VOCAB_STRIPE");
     bool graph_copies=enabled("RCPTC_GRAPH_COPY");
     bool packed_down=enabled("RCPTC_TP_PACKED");
     bool fuse=enabled("RCPTC_MOE_FUSE");

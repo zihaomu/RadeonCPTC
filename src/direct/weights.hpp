@@ -326,6 +326,7 @@ struct Loader {
         model.lm=dense("output.weight",248320,2048);
         if(peer) {
             model.lm.n/=2;
+            if(peer->striped) swap_strips(model.lm.data,model.lm.n);
             size_t n=size_t(model.lm.n)*model.lm.k;
             auto& worker=*peer->worker;
             OnPeer device;

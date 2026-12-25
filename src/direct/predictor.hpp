@@ -6,6 +6,7 @@
 
 namespace direct {
 constexpr int vocab_size=248320;
+static_assert(vocab_address(32)==vocab_size/2+32);
 struct Candidate {float value;int id;};
 constexpr int vocab_groups=(vocab_size+255)/256;
 static_assert(vocab_size%512==0);
@@ -19,10 +20,10 @@ __device__ inline Candidate best_in_block(Candidate c) {
 
 // The two shards span contiguous ranges of full 256-token blocks. Preserve
 // global IDs so ties always select the smallest token across both ranks.
-__global__ void vocab_blocks(const B* logits,Candidate* blocks,int first) {
+__global__ void vocab_blocks(const B* logits,Candidate* blocks,int first,bool striped=false) {
     int i=blockIdx.x*256+threadIdx.x;
     int row=blockIdx.y*gridDim.x;
-    Candidate best=best_in_block({f(logits[row*256+i]),first+i});
+    Candidate best=best_in_block({f(logits[row*256+i]),striped?vocab_address(first+i):first+i});
     if(!threadIdx.x) blocks[row+blockIdx.x]=best;
 }
 template<int Groups>
@@ -46,15 +47,16 @@ __global__ void top_token(const Candidate* blocks,const Candidate* peer,
 // bits in increasing token order. Exact scores are rounded before the
 // max, just as if materialized into the BF16 logits matrix.
 __global__ void refine_blocks(const B* x,Matrix w,const float* threshold,const B* upper,
-                              Candidate* winners,int first) {
+                              Candidate* winners,int first,bool striped=false) {
     int lane=threadIdx.x%32,row=blockIdx.y;
     int base=blockIdx.x*256+(threadIdx.x&~31);
     unsigned mask=unsigned(__ballot(f(upper[row*w.n+base+lane])>=threshold[row]));
-    Candidate best={-INFINITY,first+base};
+    int token=striped?vocab_address(first+base):first+base;
+    Candidate best={-INFINITY,token};
     while(mask) {
         int j=base+__ffs(mask)-1;
         float value=roundb(dot(x+row*2048,w.data+j*2048,2048));
-        if(!lane && value>best.value) best={value,first+j};
+        if(!lane && value>best.value) best={value,token+(j-base)};
         mask&=mask-1;
     }
     best=best_in_block(best);
@@ -62,10 +64,10 @@ __global__ void refine_blocks(const B* x,Matrix w,const float* threshold,const B
 }
 
 inline void screen_blocks(hipStream_t s,ExactScreen& index,const B* x,Matrix w,B* logits,
-                          Candidate* blocks,int rows,int first) {
+                          Candidate* blocks,int rows,int first,bool striped=false) {
     require(w.n%256==0,"screen reduction requires complete token blocks");
     index.bounds(s,x,w,logits,rows);
-    refine_blocks<<<dim3(w.n/256,rows),256,0,s>>>(x,w,index.threshold,logits,blocks,first);
+    refine_blocks<<<dim3(w.n/256,rows),256,0,s>>>(x,w,index.threshold,logits,blocks,first,striped);
     check(hipGetLastError());
 }
 
@@ -99,18 +101,18 @@ inline void vocabulary(Peer& peer,Math& op,const B* x,Matrix lm,int* next,int m,
         Mark reset(worker.staging);
         auto local=fused?worker.staging.take<Candidate>(shard_groups*m):packet;
         auto input=static_cast<B*>(worker.packet.ptr);
-        if(fused) screen_blocks(s,*worker.screen,input,worker.lm,worker.output,local,m,lm.n);
+        if(fused) screen_blocks(s,*worker.screen,input,worker.lm,worker.output,local,m,lm.n,peer.striped);
         else {
             run(s,worker.lm,input,worker.output,screen?worker.screen.get():nullptr);
-            vocab_blocks<<<dim3(shard_groups,m),256,0,s>>>(worker.output,local,lm.n);
+            vocab_blocks<<<dim3(shard_groups,m),256,0,s>>>(worker.output,local,lm.n,peer.striped);
         }
         top_token<shard_groups><<<m,256,0,s>>>(local,nullptr,winner,nullptr);
         check(hipGetLastError());
     });
-    if(fused) screen_blocks(op.s,*screen,x,lm,logits,blocks,m,0);
+    if(fused) screen_blocks(op.s,*screen,x,lm,logits,blocks,m,0,peer.striped);
     else {
         run(op.s,lm,x,logits,screen);
-        vocab_blocks<<<dim3(shard_groups,m),256,0,op.s>>>(logits,blocks,0);
+        vocab_blocks<<<dim3(shard_groups,m),256,0,op.s>>>(logits,blocks,0,peer.striped);
     }
     peer.join(op.s);
     top_token<shard_groups><<<m,256,0,op.s>>>(blocks,remote,nullptr,next);

@@ -433,7 +433,7 @@ void check_vocabulary() {
     Arena space(12<<20);
     constexpr int m=4,n=vocab_size/2;
     std::vector<B> all(m*vocab_size,pack_bf(-3.f));
-    all[5]=all[n+1]=pack_bf(1.f);
+    all[5]=all[n+1]=all[63]=pack_bf(1.f);
     all[2*vocab_size-1]=pack_bf(9.f);
     all[2*vocab_size+n]=pack_bf(4.f);
     all[3*vocab_size+n+9]=pack_bf(INFINITY);
@@ -445,17 +445,30 @@ void check_vocabulary() {
     top_token<vocab_groups><<<m,256>>>(blocks,nullptr,nullptr,output);
     const std::vector<int> expected{5,vocab_size-1,n,-1};
     require(host(output,m)==expected,"full vocabulary winner");
-    for(int rank:{1,0}) {
-        std::vector<B> shard(m*n);
-        for(int i=0;i<m;i++)
-            std::copy_n(all.data()+i*vocab_size+rank*n,n,shard.data()+i*n);
-        auto values=space.upload<B>(shard.data(),shard.size());
-        vocab_blocks<<<dim3(shard_groups,m),256>>>(values,blocks,rank*n);
-        if(rank) top_token<shard_groups><<<m,256>>>(blocks,nullptr,winners,nullptr);
-        else top_token<shard_groups><<<m,256>>>(blocks,winners,nullptr,output);
+    for(bool striped:{false,true}) {
+        for(int rank:{1,0}) {
+            std::vector<B> shard(m*n);
+            for(int i=0;i<m;i++) for(int j=0;j<n;j++) {
+                int logical=striped?vocab_address(rank*n+j):rank*n+j;
+                if(striped) require(vocab_address(logical)==rank*n+j,"non-invertible vocabulary");
+                shard[i*n+j]=all[i*vocab_size+logical];
+            }
+            auto values=space.upload<B>(shard.data(),shard.size());
+            vocab_blocks<<<dim3(shard_groups,m),256>>>(values,blocks,rank*n,striped);
+            if(rank) top_token<shard_groups><<<m,256>>>(blocks,nullptr,winners,nullptr);
+            else top_token<shard_groups><<<m,256>>>(blocks,winners,nullptr,output);
+        }
+        check(hipGetLastError());
+        require(host(output,m)==expected,"sharded vocabulary winner");
     }
-    check(hipGetLastError());
-    require(host(output,m)==expected,"sharded vocabulary winner");
+    std::vector<B> table(2*96*2048);
+    for(int i=0;i<192;i++) std::fill_n(table.data()+i*2048,2048,B(i));
+    auto matrix=space.upload<B>(table.data(),table.size());
+    swap_strips(matrix,96);
+    auto split=host(matrix,table.size());
+    for(int i=0;i<192;i++) require(split[i*2048]==vocab_address(i,96),"stripe moved wrong row");
+    swap_strips(matrix,96);
+    require(host(matrix,table.size())==table,"stripe round trip");
 }
 
 // A winning logit and every BF16 tie must survive pruning. Check each

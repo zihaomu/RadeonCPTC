@@ -23,7 +23,7 @@ __global__ void pack_proposal(const B* source,unsigned short* packed,float* scal
 }
 template<int Rows>
 __global__ void proposal_logits(const I* x,const float* xs,const unsigned short* weights,
-                                const float* scales,B* logits,int n) {
+                                const float* scales,B* logits,int n,bool striped=false) {
     int col=blockIdx.x*8+threadIdx.x/32,lane=threadIdx.x%32;
     float sums[Rows]{};
     for(int g=0;g<16;g++) {
@@ -40,7 +40,7 @@ __global__ void proposal_logits(const I* x,const float* xs,const unsigned short*
     }
     for(int r=0;r<Rows;r++) {
         float y=wave_sum(sums[r])*xs[r];
-        if(!lane) logits[r*n+col]=b(y);
+        if(!lane) logits[r*n+(striped?vocab_address(col):col)]=b(y);
     }
 }
 
@@ -49,8 +49,9 @@ struct ProposalHead {
     unsigned short* weights;
     float* scales;
     int n;
+    bool striped;
     ProposalHead(Matrix lm,Peer* peer):
-        storage(size_t(lm.n)*(peer?2:1)*1088+512),n(lm.n*(peer?2:1)) {
+        storage(size_t(lm.n)*(peer?2:1)*1088+512),n(lm.n*(peer?2:1)),striped(peer && peer->striped) {
         require(lm.k==2048 && lm.n%8==0,"bad draft vocabulary");
         weights=storage.take<unsigned short>(size_t(n)*512);
         scales=storage.take<float>(n*16);
@@ -77,9 +78,9 @@ struct ProposalHead {
         auto values=op.scratch.take<I>(rows*2048);
         auto gain=op.scratch.take<float>(rows);
         quantize_rows<<<rows,256,0,op.s>>>(x,values,gain,2048);
-        if(rows==1) proposal_logits<1><<<n/8,256,0,op.s>>>(values,gain,weights,scales,out,n);
-        else if(rows==3) proposal_logits<3><<<n/8,256,0,op.s>>>(values,gain,weights,scales,out,n);
-        else proposal_logits<7><<<n/8,256,0,op.s>>>(values,gain,weights,scales,out,n);
+        if(rows==1) proposal_logits<1><<<n/8,256,0,op.s>>>(values,gain,weights,scales,out,n,striped);
+        else if(rows==3) proposal_logits<3><<<n/8,256,0,op.s>>>(values,gain,weights,scales,out,n,striped);
+        else proposal_logits<7><<<n/8,256,0,op.s>>>(values,gain,weights,scales,out,n,striped);
         check(hipGetLastError());
         return out;
     }

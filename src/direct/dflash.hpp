@@ -123,10 +123,11 @@ __global__ void shortlist(const B* logits,Candidate* parts,Candidate* winners) {
 // INT4 proposes the candidate set. Re-evaluate only those words using
 // the frozen BF16 LM head and the draft hidden rows, before applying
 // predecessor bias. No target state or unverified token is committed.
-__global__ void rescore(const B* x,Matrix lm,const B* upper,Candidate* choices) {
+__global__ void rescore(const B* x,Matrix lm,const B* upper,Candidate* choices,bool striped=false) {
     int r=blockIdx.y,i=r*top+blockIdx.x*8+threadIdx.x/32;
     int id=choices[i].id;
     if(id<0 || id>=vocab_size) return;
+    if(striped) id=vocab_address(id);
     const B* w=id<lm.n?lm.data+id*2048:upper+(id-lm.n)*2048;
     float value=roundb(dot(x+r*2048,w,2048));
     if(threadIdx.x%32==0) choices[i].value=value;
@@ -167,7 +168,7 @@ struct Block {
 };
 struct Draft {
     static constexpr size_t bytes=790317568;
-    bool rerank;
+    bool rerank,striped;
     size_t extra_weights;
     Arena storage;
     B* upper=nullptr;
@@ -175,7 +176,7 @@ struct Draft {
     Matrix fc,hidden,norm_w,proj,pred,succ,lm;
     Block layers[5];
     Draft(const char* path,int chunk,const Model& model,Peer* peer,bool q4):
-        rerank(q4 && enabled("RCPTC_DRAFT_RERANK")),
+        rerank(q4 && enabled("RCPTC_DRAFT_RERANK")),striped(peer && peer->striped),
         extra_weights(!peer?0:!q4?size_t(vocab_size)*4096:rerank?size_t(vocab_size)*2048:0),
         storage(bytes+size_t(chunk)*20480+(16<<20)+extra_weights) {
         std::ifstream stream(path,std::ios::binary|std::ios::ate);
@@ -215,6 +216,7 @@ struct Draft {
             lm={storage.take<B>(half*2),vocab_size,2048};
             check(hipMemcpy(lm.data,model.lm.data,half*2,hipMemcpyDeviceToDevice));
             check(hipMemcpyPeer(lm.data+half,0,peer->worker->lm.data,1,half*2));
+            if(striped) swap_strips(lm.data,vocab_size/2);
         }
     }
     void seed(Math& op,const Step* step,int rows) {
@@ -266,7 +268,7 @@ struct Draft {
         auto best=op.scratch.take<Candidate>((block-1)*top);
         shortlist<false><<<dim3(groups,count),256,0,s>>>(logits,parts,best);
         shortlist<true><<<dim3(1,count),256,0,s>>>(nullptr,parts,best);
-        if(rerank) rescore<<<dim3(top/8,count),256,0,s>>>(x+2048,lm,upper,best);
+        if(rerank) rescore<<<dim3(top/8,count),256,0,s>>>(x+2048,lm,upper,best,striped);
         walk<<<1,512,0,s>>>(input,best,hp+256,pred.data,succ.data,drafts,count,confidence);
         check(hipGetLastError());
     }
