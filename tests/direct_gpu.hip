@@ -199,9 +199,9 @@ void check_mv() {
         require(host(candidate,8*N)==expected && host(sent,1)[0]==14,"tiled Down transmission");
     }
     if constexpr(K==2048) {
-        // Four tokens, each with eight unsorted routes. Distinct gains make
+        // Eight tokens, each with eight unsorted routes. Distinct gains make
         // incorrect indexing by sorted row or by expert visible in the result.
-        constexpr int rows=32;
+        constexpr int rows=64;
         std::vector<int> routes(rows),inverse(rows);
         std::vector<I> expanded(rows*K);
         std::vector<float> gains(rows*(K/128));
@@ -236,7 +236,11 @@ void check_mv() {
         join_gate<<<rows*4,128>>>(full,other_up,alt_x,alt_s);
         verify();
         check(hipMemset(alt_x,0,rows*512));
-        window_gate<<<dim3(4,rows),128>>>(full,chosen,order,alt_x,alt_s,0);
+        check(hipMemset(small,0xff,rows*N*sizeof(B)));
+        window_pair<<<dim3(64,rows),128>>>(bank,chosen,order,quant,gain,small,0);
+        check(hipGetLastError());
+        require(host(small,rows*N)==gu,"Gate/Up pair projection drift");
+        window_gate<<<dim3(4,rows),128>>>(small,chosen,order,alt_x,alt_s,0);
         verify();
         check(hipMemset(alt_x,0,rows*512));
         owned_gate<<<dim3(4,rows),256>>>(bank,chosen,order,quant,gain,alt_x,alt_s,0);

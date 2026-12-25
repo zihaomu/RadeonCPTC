@@ -386,10 +386,43 @@ __global__ void tiled_down(Expert bank,const int* ids,const int* inverse,
     if(sent && !blockIdx.x && !t) atomicAdd(sent,1ull);
 }
 
+// Each 16-lane group owns a matching Gate/Up pair. Two accumulators
+// share all 16 activation fragments and scale products. Compared with
+// owned_gate the 64-route window has 16 times as many workgroups. Stage
+// the BF16 pair only for live rows, then apply the exact grouped FWHT.
+__global__ void window_pair(Expert bank,const int* ids,const int* inverse,const I* x,
+                            const float* xs,B* pair,int rank) {
+    int r=blockIdx.y,e=ids[r];
+    if(e/128!=rank) return;
+    e%=128;
+    int lane=threadIdx.x%16,col=blockIdx.x*8+threadIdx.x/16;
+    using rcptc_device::i2v;
+    auto w=reinterpret_cast<const i2v*>(bank.cache+(e*1024+col)*2048);
+    auto a=reinterpret_cast<const i2v*>(x+(r/8)*2048);
+    auto scales=bank.scales+e*(1024+16);
+    float sums[2]{};
+#pragma unroll 4
+    for(int g=0;g<16;g++) {
+        int i=g*16+lane;
+        auto input=a[i];
+        float scale=xs[(r/8)*16+g]*scales[1024+g];
+#pragma unroll
+        for(int j=0;j<2;j++) {
+            auto q=w[j*512*256+i];
+            int dot=__builtin_amdgcn_sudot4(true,q[0],true,input[0],0,false);
+            dot=__builtin_amdgcn_sudot4(true,q[1],true,input[1],dot,false);
+            dot=row_add<8>(row_add<4>(row_add<2>(row_add<1>(dot))));
+            sums[j]+=dot*scale;
+        }
+    }
+    if(!lane) for(int j=0;j<2;j++)
+        pair[inverse[r]*1024+col+j*512]=b(sums[j]*scales[col+j*512]);
+}
+
 inline void owner_pipeline(hipStream_t s,Arena& scratch,int rank,Expert gu,Expert down,
                            int rows,const int* ids,const int* inverse,const int* ends,
                            const Tile* tiles,const int* tokens,const I* input,
-                           const float* scales,B* output,bool fuse,bool tiled,
+                           const float* scales,B* output,bool fuse,bool tiled,bool paired,
                            unsigned long long* send=nullptr,Protected fallback={}) {
     Mark reset(scratch);
     auto pair=scratch.take<B>(rows*1024);
@@ -397,6 +430,9 @@ inline void owner_pipeline(hipStream_t s,Arena& scratch,int rank,Expert gu,Exper
     auto gain=scratch.take<float>(rows*4);
     if(tiles && rows==64) {
         tile_mm<1024,2048,true,true>(s,ends,tiles,rows,gu,input,scales,pair,1024,0,rank,tokens);
+        window_gate<<<dim3(4,rows),128,0,s>>>(pair,ids,inverse,activated,gain,rank);
+    } else if(paired && rows==64 && !tiles) {
+        window_pair<<<dim3(64,rows),128,0,s>>>(gu,ids,inverse,input,scales,pair,rank);
         window_gate<<<dim3(4,rows),128,0,s>>>(pair,ids,inverse,activated,gain,rank);
     } else if(tiled && !tiles) {
         tiled_gate<<<dim3(4,rows),256,0,s>>>(gu,ids,inverse,input,scales,activated,gain,rank);
@@ -532,14 +568,16 @@ inline B* dispatch_owned(Math& op,Peer& peer,const Layer& l,int rows,int* ids,in
         bool direct=peer.down_send && !tiles;
         owner_pipeline(s,worker.staging,1,l.gu_peer,l.down_peer,rows,mirror(ids),mirror(inverse),
                        mirror(ends),mirror(tiles),mirror(tokens),mirror(a),mirror(scales),
-                       direct?remote:worker.output,peer.fuse,peer.expert_tile,direct?worker.returned_rows:nullptr,fallback);
+                       direct?remote:worker.output,peer.fuse,peer.expert_tile,peer.pair8 && op.strict,
+                       direct?worker.returned_rows:nullptr,fallback);
         if(peer.sparse && !direct) {
             return_experts<<<rows,256,0,s>>>(mirror(ids),mirror(inverse),fallback,
                                              worker.output,remote,worker.returned_rows);
             check(hipGetLastError());
         }
     });
-    owner_pipeline(op.s,op.scratch,0,l.gu,l.down,rows,ids,inverse,ends,tiles,tokens,a,scales,result,peer.fuse,peer.expert_tile);
+    owner_pipeline(op.s,op.scratch,0,l.gu,l.down,rows,ids,inverse,ends,tiles,tokens,a,scales,result,peer.fuse,
+                   peer.expert_tile,peer.pair8 && op.strict);
     return remote;
 }
 

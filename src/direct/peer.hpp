@@ -64,6 +64,7 @@ struct Peer {
     bool packed_down=enabled("RCPTC_TP_PACKED");
     bool fuse=enabled("RCPTC_MOE_FUSE");
     bool owned=enabled("RCPTC_TP_EXPERTS");
+    bool pair8=enabled("RCPTC_GATE_PAIR8");
     bool reuse8=enabled("RCPTC_EXPERT_WMMA8");
     bool late_join=enabled("RCPTC_LATE_JOIN");
     bool local_first=enabled("RCPTC_LOCAL_FIRST");
