@@ -5,7 +5,7 @@
 namespace direct {
 // Stable top-8. Unlike a host-side expert list, all routing decisions are data
 // and can change at each graph replay without altering the launch sequence.
-__global__ void route(const B* logits,int* ids,float* gates,int* identity=nullptr) {
+__global__ void route(const B* logits,int* ids,float* gates,int* identity=nullptr,bool stripe=false) {
     int t=threadIdx.x,r=blockIdx.x;
     float x=f(logits[r*256+t]);
     float peak=0,sum=0,weight[8];
@@ -15,7 +15,7 @@ __global__ void route(const B* logits,int* ids,float* gates,int* identity=nullpt
         if(j==0) peak=winner;
         weight[j]=expf(winner-peak);
         sum+=weight[j];
-        if(t==0) ids[r*8+j]=id;
+        if(t==0) ids[r*8+j]=stripe?stripe_expert(id):id;
         if(t==id) x=-INFINITY;
     }
     if(t<8) {
@@ -616,8 +616,43 @@ __global__ void return_experts(const int* ids,const int* inverse,Protected fallb
     if(!threadIdx.x) atomicAdd(sent,1ull);
 }
 
+// Publish real fields, not arena padding. The producer event is recorded
+// after this kernel; rank 1 may consume its packet immediately after wait.
+__global__ void publish_inputs(const B* src,I* local,float* scales,const int* ids,
+                               const int* inverse,const int* ends,int rows,U* packet) {
+    int group=blockIdx.x,t=threadIdx.x,i=group*128+t;
+    auto begin=reinterpret_cast<const U*>(ids);
+    auto other=reinterpret_cast<I*>(packet+(reinterpret_cast<const U*>(local)-begin));
+    auto gains=reinterpret_cast<float*>(packet+(reinterpret_cast<const U*>(scales)-begin));
+    if(i<rows) {
+        reinterpret_cast<int*>(packet)[i]=ids[i];
+        reinterpret_cast<int*>(packet+(reinterpret_cast<const U*>(inverse)-begin))[i]=inverse[i];
+    }
+    if(ends && i<256)
+        reinterpret_cast<int*>(packet+(reinterpret_cast<const U*>(ends)-begin))[i]=ends[i];
+    __shared__ float temp[128];
+    float a=fwht<128>(f(src[i]),temp);
+    float scale=reduce<true>(fabsf(a))/127.f;
+    I byte=scale>0?I(fminf(127.f,fmaxf(-127.f,nearbyintf(a/scale)))):0;
+    if(!t) gains[group]=scales[group]=scale;
+    other[i]=local[i]=byte;
+}
+
+// Diagnostic run only. Count actual active routes on each device per
+// eight-row dispatch. Plain overrides are always computed on rank 0.
+__global__ void route_load(const int* ids,Protected fallback,unsigned long long* totals) {
+    int t=threadIdx.x,e=ids[t];
+    bool remote=e>=128 && !fallback.contains(e);
+    unsigned n=unsigned(reduce(remote?1.f:0.f));
+    if(!t) {
+        atomicAdd(totals,1ull);
+        atomicAdd(totals+1,static_cast<unsigned long long>(n));
+        atomicAdd(totals+2,static_cast<unsigned long long>(abs(64-int(n)*2)));
+    }
+}
+
 inline B* dispatch_owned(Math& op,Peer& peer,const Layer& l,int rows,int* ids,int* inverse,
-                         int* ends,Tile* tiles,int* tokens,I* a,float* scales,B* result) {
+                         int* ends,Tile* tiles,int* tokens,I* a,float* scales,B* result,const B* publish) {
     auto remote=op.scratch.take<B>(rows*2048);
     auto begin=reinterpret_cast<U*>(ids);
     size_t bytes=reinterpret_cast<U*>(a+(rows/8)*2048)-begin;
@@ -631,7 +666,16 @@ inline B* dispatch_owned(Math& op,Peer& peer,const Layer& l,int rows,int* ids,in
     // With sparse replies the remote graph itself writes rank 0's
     // scratch. Suppress the usual full-buffer copy on both transports.
     size_t reply=peer.sparse?0:rows*2048*sizeof(B);
-    peer.issue(op.s,{begin,worker.output,remote,bytes,reply},[&](hipStream_t s) {
+    if(publish) {
+        publish_inputs<<<rows*2,128,0,op.s>>>(publish,a,scales,ids,inverse,ends,rows,static_cast<U*>(worker.packet.ptr));
+        bytes=rows*(2*sizeof(int)+2*sizeof(float)+256)+(ends?256*sizeof(int):0);
+    }
+    if(rows==64 && op.strict && peer.balance.ptr) {
+        Protected mask;
+        for(int e:l.protected_ids) mask.mask[e/32]|=1u<<(e%32);
+        route_load<<<1,64,0,op.s>>>(ids,mask,static_cast<unsigned long long*>(peer.balance.ptr));
+    }
+    peer.issue(op.s,{begin,worker.output,remote,bytes,reply,false,publish!=nullptr},[&](hipStream_t s) {
         Protected fallback;
         for(int e:l.protected_ids) fallback.mask[e/32]|=1u<<(e%32);
         bool direct=peer.down_send && !tiles;
@@ -679,7 +723,7 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
     if(compact) ends=buf.take<int>(256);
     auto gates=buf.take<float>(rows);
     auto logits=op.proj(x,l.get("ffn_gate_inp"),m);
-    route<<<m,256,0,s>>>(logits,ids,gates,direct?inverse:nullptr);
+    route<<<m,256,0,s>>>(logits,ids,gates,direct?inverse:nullptr,owned && peer->stripe_experts);
     if(group) window_tiles<<<1,256,0,s>>>(ids,ends,inverse,tiles,tokens);
     else {
         if(!direct) bin_routes<<<1,256,0,s>>>(ids,ends,inverse,rows);
@@ -695,10 +739,11 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
     bool overlap=owned && peer->late_join && !l.protected_ids.empty();
     if(!overlap && ((!compact && !owned) || !l.protected_ids.empty()))
         distribute<<<rows,256,0,s>>>(x,inverse,src);
-    check(rcptc_transform((compact || owned)?x:src,a,scales,(compact || owned)?m:rows,2048,false,s));
+    bool publish=owned && peer->push_inputs && !tiles && m<=8;
+    if(!publish) check(rcptc_transform((compact || owned)?x:src,a,scales,(compact || owned)?m:rows,2048,false,s));
     B* second=nullptr;
     if(owned) {
-        second=dispatch_owned(op,*peer,l,rows,ids,inverse,ends,tiles,tokens,a,scales,result);
+        second=dispatch_owned(op,*peer,l,rows,ids,inverse,ends,tiles,tokens,a,scales,result,publish?x:nullptr);
     } else if(peer) {
         Mark packet(buf);
         auto second=parallel_experts<512,2048>(op,*peer,l.gu,l.gu_peer,rows,ids,inverse,ends,tiles,a,scales,gu);

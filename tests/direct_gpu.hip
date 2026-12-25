@@ -548,13 +548,26 @@ void check_heads() {
         auto reference=host(blocks,n/256*count);
         paired.project(nullptr,x,lm,out,count);
         auto refined=host(out,n*count);
-        for(int i=0;i<n*count;i++)
-            require(refined[i]==exact[i] || unpack(refined[i])==-INFINITY,"residual refinement changed value");
+        for(int r=0;r<count;r++) {
+            auto first=exact.begin()+r*n;
+            auto best=*std::max_element(first,first+n,[](B a,B b){return unpack(a)<unpack(b);});
+            for(int c=0;c<n;c++) {
+                int i=r*n+c;
+                require(refined[i]==exact[i] ||
+                        (unpack(refined[i])==-INFINITY && unpack(exact[i])<unpack(best)),
+                        "residual refinement changed a logit or pruned a winner");
+            }
+        }
+        // Tighter bounds can change losing blocks. Compare each reduction to
+        // its own materialized logits after checking all global ties above.
+        vocab_blocks<<<dim3(n/256,count),256>>>(out,blocks,123904);
+        auto precise=host(blocks,n/256*count);
         for(ExactScreen* index:{&screen,&tiled,&paired}) {
+            const auto& expected=index==&paired ? precise : reference;
             screen_blocks(nullptr,*index,x,lm,out,blocks,count,123904);
             auto compact=host(blocks,n/256*count);
-            for(size_t j=0;j<reference.size();j++)
-                require(compact[j].value==reference[j].value && compact[j].id==reference[j].id,
+            for(size_t j=0;j<expected.size();j++)
+                require(compact[j].value==expected[j].value && compact[j].id==expected[j].id,
                         "fused target screen changed winner or tie");
         }
     }
@@ -616,6 +629,45 @@ void check_shared_branch() {
     }
 }
 
+void check_publication() {
+    Arena pool(1<<20);
+    for(int m:{1,2,4,8}) for(bool sorted:{true,false}) {
+        Mark reset(pool);
+        int n=m*8;
+        std::vector<B> a(m*2048),logits(m*256);
+        for(int i=0;i<m*2048;i++) a[i]=pack_bf(float((i*37)%113-56)*.014f);
+        for(int i=0;i<m*256;i++) logits[i]=pack_bf((i*31%67)*.1f);
+        auto x=pool.upload<B>(a.data(),a.size());
+        auto z=pool.upload<B>(logits.data(),logits.size());
+        auto ids=pool.take<int>(n),order=pool.take<int>(n);
+        auto ends=sorted?pool.take<int>(256):nullptr;
+        auto scales=pool.take<float>(m*16);
+        auto buf=pool.take<I>(m*2048);
+        auto output=pool.take<U>(32768);
+        auto gate=pool.take<float>(n);
+        auto ref=pool.take<I>(m*2048);
+        auto gain=pool.take<float>(m*16);
+        check(rcptc_transform(x,ref,gain,m,2048,false,nullptr));
+        route<<<m,256>>>(z,ids,gate,order);
+        auto base=host(ids,n);
+        auto weights=host(gate,n);
+        route<<<m,256>>>(z,ids,gate,order,true);
+        if(sorted) bin_routes<<<1,256>>>(ids,ends,order,n);
+        publish_inputs<<<m*16,128>>>(x,buf,scales,ids,order,ends,n,output);
+        check(hipGetLastError());
+        for(int& e:base) e=stripe_expert(e);
+        require(host(ids,n)==base && host(gate,n)==weights,"expert permutation");
+        auto check_field=[&](auto src,int length) {
+            auto off=reinterpret_cast<U*>(src)-reinterpret_cast<U*>(ids);
+            require(host(src,length)==host(reinterpret_cast<decltype(src)>(output+off),length),
+                    "incomplete expert packet");
+        };
+        check_field(ids,n);check_field(order,n);check_field(buf,m*2048);check_field(scales,m*16);
+        if(ends) check_field(ends,256);
+        require(host(buf,m*2048)==host(ref,m*2048) && host(scales,m*16)==host(gain,m*16),
+                "pushed FWHT drift");
+    }
+}
 void check_replies() {
     Arena space(4<<20);
     constexpr int count=64;
@@ -1085,6 +1137,7 @@ int main() try {
     check_commit<16>();check_commit<32>();
     check_shared_branch<1>();check_shared_branch<2>();check_shared_branch<3>();
     check_shared_branch<4>();check_shared_branch<8>();
+    check_publication();
     check_replies();
     check_join();
     check_heads();

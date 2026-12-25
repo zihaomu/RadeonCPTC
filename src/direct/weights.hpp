@@ -193,13 +193,14 @@ struct Loader {
         std::vector<float> scales(256*(n+k/128));
         const U* table=nullptr;
         for(int e=0;e<256;e++) {
-            auto id=std::to_string(e);
-            auto name=prefix+(down?"ffn_down_exps.":"ffn_gate_up_exps.")+id+".weight";
+            int index=peer && peer->stripe_experts && !layer.local_experts?stripe_expert(e):e;
+            auto id=std::to_string(index);
+            auto name=prefix+(down?"ffn_down_exps.":"ffn_gate_up_exps.")+std::to_string(e)+".weight";
             auto& r=file.get(name);
             require(r.shape==std::vector<uint64_t>{unsigned(n),unsigned(k)},"bad expert shape");
             if(down) require(layer.w.count("p"+id)==(r.scheme=="plain"),"mixed protection");
             if(r.scheme=="plain") {
-                if(!down) layer.protected_ids.push_back(e);
+                if(!down) layer.protected_ids.push_back(index);
                 layer.w.emplace((down?"d":"p")+id,dense(name,n,k));
                 continue;
             }
@@ -212,8 +213,8 @@ struct Loader {
                 if(!table) table=p[2].data;
                 else require(!std::memcmp(table,p[2].data,65536),"inconsistent MAD table");
             }
-            std::memcpy(codes.data()+e*stride,p[0].data,stride);
-            auto s=scales.data()+e*(n+k/128);
+            std::memcpy(codes.data()+index*stride,p[0].data,stride);
+            auto s=scales.data()+index*(n+k/128);
             std::memcpy(s,p[1].data,n*4);
             std::memcpy(s+n,p[4].data,k/128*4);
         }

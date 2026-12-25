@@ -12,6 +12,7 @@ struct Dispatch {
     void* destination;
     size_t send_bytes,receive_bytes;
     bool captured=false;
+    bool published=false;
 };
 
 class DeviceGraph {

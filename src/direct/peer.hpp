@@ -58,7 +58,12 @@ inline void swap_strips(B* data,int half) {
     check(hipStreamSynchronize(nullptr));
 }
 
+__host__ __device__ inline int stripe_expert(int e) {return (e&1)*128+(e>>1);}
+
 struct Peer {
+    bool push_inputs=enabled("RCPTC_ROUTE_PUSH");
+    bool stripe_experts=enabled("RCPTC_EXPERT_STRIPE");
+    Allocation balance;
     bool striped=enabled("RCPTC_VOCAB_STRIPE");
     bool graph_copies=enabled("RCPTC_GRAPH_COPY");
     bool packed_down=enabled("RCPTC_TP_PACKED");
@@ -109,7 +114,7 @@ struct Peer {
                 OnPeer guard;
                 Capture capture;
                 capture.begin(worker->stream.s);
-                if(packet.captured) capture_copy(worker->stream.s,worker->packet.ptr,packet.request,packet.send_bytes);
+                if(packet.captured && !packet.published) capture_copy(worker->stream.s,worker->packet.ptr,packet.request,packet.send_bytes);
                 project(worker->stream.s);
                 if(packet.captured) capture_copy(worker->stream.s,packet.destination,packet.reply,packet.receive_bytes);
                 check(hipGetLastError());
@@ -124,7 +129,7 @@ struct Peer {
         OnPeer guard;
         auto remote=worker->stream.s;
         ready.wait(remote);
-        if(!packet.captured) check(hipMemcpyPeerAsync(worker->packet.ptr,1,packet.request,0,packet.send_bytes,remote));
+        if(!packet.captured && !packet.published) check(hipMemcpyPeerAsync(worker->packet.ptr,1,packet.request,0,packet.send_bytes,remote));
         project(remote);
         if(!packet.captured && packet.receive_bytes) check(hipMemcpyPeerAsync(packet.destination,0,packet.reply,1,packet.receive_bytes,remote));
         worker->done.record(remote);
@@ -161,6 +166,17 @@ struct Peer {
             check(hipDeviceCanAccessPeer(&supported,rank,1-rank));
             require(supported,"TP2 requires bidirectional HIP peer access");
         }
+        require(owned || !(push_inputs || stripe_experts),"expert striping and publication require TP2 ownership");
+        if(push_inputs) {
+            auto status=hipDeviceEnablePeerAccess(1,0);
+            if(status==hipErrorPeerAccessAlreadyEnabled) (void)hipGetLastError();
+            else check(status);
+        }
+        if(enabled("RCPTC_TRACE_BALANCE")) {
+            require(owned,"balance tracing requires owned experts");
+            balance.allocate(3*sizeof(unsigned long long));
+            check(hipMemset(balance.ptr,0,3*sizeof(unsigned long long)));
+        }
         OnPeer device;
         require(!expert_tile || (owned && fuse),"expert tiles require fused expert ownership");
         require(!down_send || sparse,"direct Down send requires RCPTC_TP_SPARSE_REPLY");
@@ -179,6 +195,11 @@ struct Peer {
         }
     }
     ~Peer() {
+        if(balance.ptr) {
+            unsigned long long t[3];
+            if(hipMemcpy(t,balance.ptr,sizeof(t),hipMemcpyDeviceToHost)==hipSuccess)
+                std::cerr<<"balance_windows="<<t[0]<<" remote_routes="<<t[1]<<" abs_gap="<<t[2]<<'\n';
+        }
         if(worker) {
             (void)hipSetDevice(1);
             worker.reset();
