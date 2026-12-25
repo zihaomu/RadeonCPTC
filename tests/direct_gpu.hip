@@ -868,6 +868,29 @@ void check_selector() {
         }
     }
 }
+void check_rerank() {
+    Arena space(2<<20);
+    std::vector<B> rows(7*2048),weights(32*2048);
+    std::mt19937 rng(187);
+    for(auto& b:rows) b=pack_bf((int(rng()%193)-96)*0.012f);
+    for(auto& b:weights) b=pack_bf((int(rng()%211)-105)*0.009f);
+    auto input=space.upload<B>(rows.data(),rows.size());
+    auto bank=space.upload<B>(weights.data(),weights.size());
+    auto full=space.take<B>(7*32);
+    Matrix lm{bank,32,2048};
+    for(int r=0;r<7;r++) gemv<<<4,256>>>(input+r*2048,lm,full+r*32);
+    auto gold=host(full,7*32);
+    std::vector<Candidate> choices(7*16);
+    for(int i=0;i<112;i++) choices[i]={-1000.f,(31-i%32)};
+    for(int n:{16,32}) {
+        auto ptr=space.upload<Candidate>(choices.data(),choices.size());
+        df::rescore<<<dim3(2,7),256>>>(input,Matrix{bank,n,2048},n==16?bank+16*2048:nullptr,ptr);
+        check(hipGetLastError());
+        auto got=host(ptr,112);
+        for(int i=0;i<112;i++) require(got[i].id==choices[i].id &&
+            got[i].value==unpack(gold[i/16*32+got[i].id]),"draft shortlist BF16 rescore");
+    }
+}
 void check_long_tail() {
     Arena space(1<<20);
     std::vector<B> keys(8*640);
@@ -934,6 +957,7 @@ int main() try {
     check_join();
     check_heads();
     check_selector();
+    check_rerank();
     check_long_tail();
     check_hc<8>();
     check_vocabulary();

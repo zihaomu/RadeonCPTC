@@ -120,6 +120,17 @@ __global__ void shortlist(const B* logits,Candidate* parts,Candidate* winners) {
         if(local[a].id==best.id) local[a]={-INFINITY,vocab_size};
     }
 }
+// INT4 proposes the candidate set. Re-evaluate only those words using
+// the frozen BF16 LM head and the draft hidden rows, before applying
+// predecessor bias. No target state or unverified token is committed.
+__global__ void rescore(const B* x,Matrix lm,const B* upper,Candidate* choices) {
+    int r=blockIdx.y,i=r*top+blockIdx.x*8+threadIdx.x/32;
+    int id=choices[i].id;
+    if(id<0 || id>=vocab_size) return;
+    const B* w=id<lm.n?lm.data+id*2048:upper+(id-lm.n)*2048;
+    float value=roundb(dot(x+r*2048,w,2048));
+    if(threadIdx.x%32==0) choices[i].value=value;
+}
 __global__ void walk(const int* anchor,const Candidate* choices,const B* projection,
                       const B* pred,const B* succ,int* drafts,int count=block-1,bool confidence=false) {
     int lane=threadIdx.x%32,j=threadIdx.x/32;
@@ -156,12 +167,17 @@ struct Block {
 };
 struct Draft {
     static constexpr size_t bytes=790317568;
+    bool rerank;
+    size_t extra_weights;
     Arena storage;
+    B* upper=nullptr;
     B* taps;
     Matrix fc,hidden,norm_w,proj,pred,succ,lm;
     Block layers[5];
     Draft(const char* path,int chunk,const Model& model,Peer* peer,bool q4):
-        storage(bytes+size_t(chunk)*20480+(16<<20)+((peer && !q4)?size_t(vocab_size)*4096:0)) {
+        rerank(q4 && enabled("RCPTC_DRAFT_RERANK")),
+        extra_weights(!peer?0:!q4?size_t(vocab_size)*4096:rerank?size_t(vocab_size)*2048:0),
+        storage(bytes+size_t(chunk)*20480+(16<<20)+extra_weights) {
         std::ifstream stream(path,std::ios::binary|std::ios::ate);
         require(stream && stream.tellg()==std::streamoff(bytes+8),"wrong DFlash2 sidecar size");
         char magic[8];
@@ -188,7 +204,12 @@ struct Draft {
         pred=read(vocab_size,256);succ=read(vocab_size,256);
         taps=storage.take<B>(chunk*10240);
         lm=model.lm;
-        if(peer && !q4) {
+        if(peer && rerank) {
+            // Only the missing half is mirrored once. Do not issue a new
+            // cross-device exchange on every draft position.
+            upper=storage.take<B>(extra_weights/sizeof(B));
+            check(hipMemcpyPeer(upper,0,peer->worker->lm.data,1,extra_weights));
+        } else if(peer && !q4) {
             // The selector needs a global top-16, not the two target argmaxes.
             size_t half=size_t(vocab_size/2)*2048;
             lm={storage.take<B>(half*2),vocab_size,2048};
@@ -245,6 +266,7 @@ struct Draft {
         auto best=op.scratch.take<Candidate>((block-1)*top);
         shortlist<false><<<dim3(groups,count),256,0,s>>>(logits,parts,best);
         shortlist<true><<<dim3(1,count),256,0,s>>>(nullptr,parts,best);
+        if(rerank) rescore<<<dim3(top/8,count),256,0,s>>>(x+2048,lm,upper,best);
         walk<<<1,512,0,s>>>(input,best,hp+256,pred.data,succ.data,drafts,count,confidence);
         check(hipGetLastError());
     }

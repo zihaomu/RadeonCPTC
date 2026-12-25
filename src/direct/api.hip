@@ -122,7 +122,7 @@ extern "C" int rc_direct_capacity(rcptc_engine* e,rc_capacity* out) {
         if(e->run->screen) local+=e->run->screen->weight_bytes;
         if(p && p->worker->screen) remote+=p->worker->screen->weight_bytes;
         if(e->run->proposal) local+=e->run->proposal->storage.used;
-        if(e->run->flash) local+=df::Draft::bytes+((p && !e->run->proposal)?size_t(vocab_size)*4096:0);
+        if(e->run->flash) local+=df::Draft::bytes+e->run->flash->extra_weights;
         *out={local,remote,e->temporary.ptr?536870912u:0u,
               p?uint64_t(p->calls):0,p?p->transferred():0,
               uint32_t(e->run->slots.available()),e->cfg.slots,page_size,e->batch()};
