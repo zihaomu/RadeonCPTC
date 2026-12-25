@@ -35,6 +35,7 @@ struct Runner {
     bool graph,bf_index;
     Stream queue;
     Arena scratch,cache;
+    Allocation audit;
     Math op;
     Pool slots;
     Step* step;
@@ -87,6 +88,10 @@ struct Runner {
         }
         if(depth && enabled("RCPTC_DRAFT_Q4"))
             proposal=std::make_unique<ProposalHead>(model.lm,peer);
+        if(enabled("RCPTC_AUDIT_GREEDY")) {
+            require(depth==7 && requests==1 && !heads,"greedy audit requires single-slot DFlash2 without split heads");
+            audit.allocate((30*scan_size+30*conv_size+ple_size)*sizeof(float)+10*16*128*sizeof(B));
+        }
         if(depth) predictor=std::make_unique<Predictor>(model,step,table,page_count,cap,depth,bf16,bool(heads));
         const int tail=depth==7?16:8;
         for(auto& group:kv)
@@ -310,6 +315,45 @@ struct Runner {
         }
     }
 
+    // Only the prompt suffix changes after prefill. Each decode writes new
+    // KV positions, never the prefix. Save recurrent state and the raw key
+    // rings needed to finish partially filled index groups. One slot only.
+    void audit_state(bool save) {
+        size_t offset=0;
+        auto transfer=[&](void* device,size_t bytes) {
+            auto copy=static_cast<U*>(audit.ptr)+offset;
+            check(hipMemcpyAsync(save?copy:device,save?device:copy,bytes,hipMemcpyDeviceToDevice,queue.s));
+            offset+=bytes;
+        };
+        transfer(gdn,30*scan_size*sizeof(float));
+        transfer(conv,30*conv_size*sizeof(float));
+        transfer(ple_history,ple_size*sizeof(float));
+        for(auto& group:kv) transfer(group.tail,group.tail_size*128*sizeof(B));
+        queue.wait();
+    }
+    void check_suffix(const Prompt& req) {
+        auto start=Clock::now();
+        audit_state(false);
+        Prompt oracle{};
+        oracle.id=req.id;
+        oracle.pos=oracle.input=req.input;
+        oracle.tokens.assign(req.tokens.begin(),req.tokens.begin()+req.input+1);
+        auto id=static_cast<int*>(pinned.host);
+        while(oracle.tokens.size()<req.tokens.size()) {
+            require(!oracle.eos(),"early greedy EOS");
+            stage(oracle,1);
+            forward(oracle.id,1,oracle.pos+1,true);
+            check(hipMemcpyAsync(id,next,sizeof(int),hipMemcpyDeviceToHost,queue.s));
+            queue.wait();
+            if(*id!=req.tokens[oracle.tokens.size()])
+                throw std::runtime_error("greedy mismatch at generated ID "+
+                    std::to_string(oracle.tokens.size()-req.input+1));
+            oracle.tokens.push_back(*id);
+            ++oracle.pos;
+        }
+        std::cerr<<"greedy_suffix_ids="<<oracle.pos-oracle.input
+                 <<" audit_us="<<elapsed(start,Clock::now())<<'\n';
+    }
     void advance(Prompt& req,int limit,int budget) {
         bool decode=req.pos>=req.input;
         int rows=decode?1:std::min(budget,req.input-req.pos);
@@ -319,6 +363,10 @@ struct Runner {
         size_t before=req.tokens.size();
         auto captured=req.capture_us;
         auto observe=[&](int width) {
+            if(audit.ptr) {
+                if(!decode && sample && !req.done) audit_state(true);
+                if(decode && req.done) check_suffix(req);
+            }
             if(!track) return;
             auto us=elapsed(begin,req.last)-(req.capture_us-captured);
             req.policy.observe(width,int(req.tokens.size()-before),us);

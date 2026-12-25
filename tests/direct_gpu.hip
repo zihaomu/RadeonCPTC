@@ -926,7 +926,7 @@ void check_long_tail() {
 }
 
 void check_draft_mask() {
-    Arena memory(3<<20);
+    Arena memory(4<<20);
     for(int pos:{0,2046,2048,2057,1048568}) {
         Mark reset(memory);
         Step step{0,pos};
