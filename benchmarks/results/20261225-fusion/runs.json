@@ -1,0 +1,1575 @@
+{
+  "draft": "1654118e4e5db7efe3e9236dd749094cb26b587b4dc1a4f6f21b1f1a9441e2d9",
+  "reference": "c170edab38cdd67d21dd15b69ebae1d4029272ceebe5fbddb3e1dee8beba14a4",
+  "prompts": "f659c559fb36e0ab67dabf4d11ff971daef23e96d1402e5751d0f2289707f11b",
+  "inputs": [128, 128, 2112, 128, 2112, 128, 8192, 8192],
+  "columns": [
+    "prefill_us",
+    "decode_us",
+    "proposed",
+    "accepted",
+    "rounds",
+    "replays"
+  ],
+  "binaries": {
+    "base": {
+      "source": "56d27e9",
+      "library": "4e0f752c7ed69c8a8f8f56c03eb0a69a8be303085078f3134b8b95056db291c3"
+    },
+    "sparse": {
+      "source": "628874d",
+      "library": "86abb80a65c8841e905c41fa344497c4bda9d25b8322f648bd9d525984c71c3e"
+    },
+    "tiled": {
+      "source": "bc75eff",
+      "library": "5f02d59f654ce4645f654601cc5555c3da4a3af2ca50cc5b1e9046acbd3a3889"
+    },
+    "direct": {
+      "source": "db94603",
+      "library": "8e0e45ccf04f4700ad7ce834a34e5837ebdf950e2fed6043dbe433b24f098bdc"
+    },
+    "joined": {
+      "source": "78afc3a",
+      "library": "a3826c64eacd79bd900ee579d1b585466ea2f830fbfeee44db04b557cdac02d7"
+    },
+    "local": {
+      "source": "44bb26b",
+      "library": "df5f3d0b99e13a539c3077ab3db36b225d8b8c8df905d24b17ffb28c830b198b"
+    },
+    "columns": {
+      "source": "328a52c",
+      "library": "f069001796d831f2deb36e592da0416f8bc7bef30c5ad2fed65a3d1b959d4c27"
+    }
+  },
+  "runs": {
+    "a1": {
+      "binary": "base",
+      "tp": 2,
+      "flags": [
+        "ADAPTIVE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "MOE_FUSE",
+        "TP_EXPERTS",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "61c86977e94650c207e25289de7ff3ad08bde4e6760650b96ab8d881fa39e10d",
+      "log": "6b9bcb517a4ff345252478bb4e9bb3da05bf35f8f64e62797657423d0d364d69",
+      "emitted": 768,
+      "differences": [],
+      "faults": 6275,
+      "load_us": 63104838,
+      "trace": {
+        "1": {
+          "calls": 137,
+          "tokens": 137,
+          "us": 2502405
+        },
+        "4": {
+          "calls": 143,
+          "tokens": 422,
+          "us": 3841988
+        },
+        "8": {
+          "calls": 52,
+          "tokens": 201,
+          "us": 2012335
+        }
+      },
+      "rows": [
+        [993035, 1550183, 63, 36, 17, 76],
+        [57136, 810744, 78, 47, 14, 62],
+        [554706, 1633329, 94, 41, 22, 76],
+        [57142, 705125, 95, 63, 29, 61],
+        [547947, 1024083, 133, 53, 31, 73],
+        [57159, 643971, 95, 63, 29, 61],
+        [2244603, 1310638, 119, 59, 29, 65],
+        [2258773, 738484, 116, 66, 24, 53]
+      ],
+      "peer": {
+        "projections": 15460,
+        "bytes": 31152456552
+      }
+    },
+    "a2": {
+      "binary": "base",
+      "tp": 2,
+      "flags": [
+        "ADAPTIVE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "MOE_FUSE",
+        "TP_EXPERTS",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "90bdb3bbf76191f47d1717f48855df4379a332153b85e1cd01e04e372eb99e71",
+      "log": "0374ea972c7e5f7a62117250ca4187b5f8470ed69c965f7abff47729ed64c2fc",
+      "emitted": 768,
+      "differences": [],
+      "faults": 180,
+      "load_us": 17593923,
+      "trace": {
+        "1": {
+          "calls": 28,
+          "tokens": 28,
+          "us": 399586
+        },
+        "4": {
+          "calls": 174,
+          "tokens": 515,
+          "us": 3708841
+        },
+        "8": {
+          "calls": 60,
+          "tokens": 217,
+          "us": 1745574
+        }
+      },
+      "rows": [
+        [648993, 731666, 95, 63, 29, 61],
+        [57260, 645100, 95, 63, 29, 61],
+        [560233, 922684, 153, 57, 35, 73],
+        [57177, 644851, 95, 63, 29, 61],
+        [748443, 936718, 153, 57, 35, 73],
+        [57068, 644599, 95, 63, 29, 61],
+        [2364803, 700766, 128, 66, 24, 53],
+        [2258119, 691708, 128, 66, 24, 53]
+      ],
+      "peer": {
+        "projections": 12590,
+        "bytes": 31257863648
+      }
+    },
+    "single-a": {
+      "binary": "base",
+      "tp": 1,
+      "flags": [
+        "ADAPTIVE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "d5012413f071994b1a90308325606291364075d7a3b4d4db2a33f11444070b6e",
+      "log": "03f8070462a74b9a3d27b0291ab5463d1e69e25681b25f1eca0ed79b62715a92",
+      "emitted": 768,
+      "differences": [],
+      "faults": 47,
+      "load_us": 13300952,
+      "trace": {
+        "1": {
+          "calls": 252,
+          "tokens": 252,
+          "us": 5384095
+        },
+        "4": {
+          "calls": 101,
+          "tokens": 288,
+          "us": 4302429
+        },
+        "8": {
+          "calls": 56,
+          "tokens": 220,
+          "us": 3348705
+        }
+      },
+      "rows": [
+        [743780, 1618478, 63, 36, 17, 76],
+        [213463, 1618480, 63, 38, 17, 74],
+        [1363629, 1850976, 114, 41, 26, 80],
+        [214410, 1610610, 63, 36, 17, 76],
+        [1360521, 1893351, 81, 32, 15, 78],
+        [215579, 1601019, 63, 36, 17, 76],
+        [4512814, 1364604, 124, 66, 24, 53],
+        [4726523, 1489765, 124, 66, 24, 53]
+      ]
+    },
+    "sparse": {
+      "binary": "sparse",
+      "tp": 2,
+      "flags": [
+        "ADAPTIVE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "MOE_FUSE",
+        "TP_EXPERTS",
+        "TP_SPARSE_REPLY",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "8b47e88a92e3ddbafb4f81c1bedadc9c8543138edb25d4f2efd60e625ac7fdf8",
+      "log": "a69e8470c05d2f29b3304b255d3c50657c63b9b7fe8c86e7a75171dd7f178142",
+      "emitted": 768,
+      "differences": [],
+      "faults": 79,
+      "load_us": 18814327,
+      "trace": {
+        "1": {
+          "calls": 29,
+          "tokens": 29,
+          "us": 597148
+        },
+        "4": {
+          "calls": 168,
+          "tokens": 498,
+          "us": 3583382
+        },
+        "8": {
+          "calls": 65,
+          "tokens": 233,
+          "us": 1855346
+        }
+      },
+      "rows": [
+        [603013, 730203, 95, 63, 29, 61],
+        [55971, 639802, 95, 63, 29, 61],
+        [535785, 1139362, 166, 57, 34, 72],
+        [56249, 656541, 95, 63, 29, 61],
+        [526468, 889643, 157, 57, 35, 73],
+        [55862, 673088, 95, 63, 29, 61],
+        [2271289, 695493, 128, 66, 24, 53],
+        [2251727, 673811, 128, 66, 24, 53]
+      ],
+      "peer": {
+        "projections": 12590,
+        "bytes": 16658976360
+      }
+    },
+    "single-tiled": {
+      "binary": "tiled",
+      "tp": 1,
+      "flags": [
+        "ADAPTIVE",
+        "DENSE_PAIR",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HC_WAVE",
+        "HEAD_SCREEN",
+        "QSA_PROJECT",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "f6df05284814cfcfad1453f3e38cb5235854b9d007e519d017c1b859f261a7db",
+      "log": "7e3f572aaef7ede51116f8cdb50d93724c7599c13c53663072fb0b03b92243e0",
+      "emitted": 768,
+      "differences": [],
+      "faults": 74,
+      "load_us": 12256952,
+      "trace": {
+        "1": {
+          "calls": 218,
+          "tokens": 218,
+          "us": 4661833
+        },
+        "4": {
+          "calls": 111,
+          "tokens": 312,
+          "us": 4702843
+        },
+        "8": {
+          "calls": 58,
+          "tokens": 230,
+          "us": 3464448
+        }
+      },
+      "rows": [
+        [737199, 1573925, 78, 44, 22, 73],
+        [216107, 1656709, 66, 36, 18, 77],
+        [1393154, 1705106, 126, 55, 26, 66],
+        [216966, 1619039, 63, 38, 17, 74],
+        [1364777, 1787244, 103, 41, 25, 79],
+        [217327, 1574729, 63, 36, 17, 76],
+        [4579600, 1483575, 125, 61, 23, 57],
+        [4581178, 1442455, 115, 62, 21, 54]
+      ]
+    },
+    "a3": {
+      "binary": "base",
+      "tp": 2,
+      "flags": [
+        "ADAPTIVE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "MOE_FUSE",
+        "TP_EXPERTS",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "52b0efc23e4eecf8c935a976d63bdb97648c234aea1e906d1996f2bb00b1920a",
+      "log": "ac7fd3dd04d664b4c7dc63cc67ee32fec80c5fdc0b22d5cdf6f2154ce6a3356d",
+      "emitted": 768,
+      "differences": [],
+      "faults": 0,
+      "load_us": 18137197,
+      "trace": {
+        "1": {
+          "calls": 28,
+          "tokens": 28,
+          "us": 383400
+        },
+        "4": {
+          "calls": 173,
+          "tokens": 514,
+          "us": 3695512
+        },
+        "8": {
+          "calls": 61,
+          "tokens": 218,
+          "us": 1756407
+        }
+      },
+      "rows": [
+        [586046, 750991, 95, 63, 29, 61],
+        [57006, 636873, 95, 63, 29, 61],
+        [548112, 929286, 153, 57, 35, 73],
+        [56894, 636071, 95, 63, 29, 61],
+        [564720, 882602, 157, 57, 35, 73],
+        [56756, 646109, 95, 63, 29, 61],
+        [2258214, 734481, 128, 66, 24, 53],
+        [2316708, 677545, 128, 66, 24, 53]
+      ],
+      "peer": {
+        "projections": 12590,
+        "bytes": 31263460864
+      }
+    },
+    "tiled": {
+      "binary": "tiled",
+      "tp": 2,
+      "flags": [
+        "ADAPTIVE",
+        "DENSE_PAIR",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HC_WAVE",
+        "HEAD_SCREEN",
+        "MOE_FUSE",
+        "QSA_PROJECT",
+        "TP_EXPERTS",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "b28788231f000da6cfffdf81cb6d3e8a3566ee13a20eeca6d52cdb800c1cc89d",
+      "log": "417bc23cd622151314cc24c16f201ea07847b3a1896d413aed8d71002c26907f",
+      "emitted": 768,
+      "differences": [],
+      "faults": 167,
+      "load_us": 16977334,
+      "trace": {
+        "1": {
+          "calls": 38,
+          "tokens": 38,
+          "us": 534792
+        },
+        "4": {
+          "calls": 166,
+          "tokens": 485,
+          "us": 3757990
+        },
+        "8": {
+          "calls": 64,
+          "tokens": 237,
+          "us": 1852821
+        }
+      },
+      "rows": [
+        [596920, 748783, 95, 63, 29, 61],
+        [57182, 630790, 95, 63, 29, 61],
+        [549922, 1170414, 151, 53, 29, 71],
+        [57178, 630802, 95, 63, 29, 61],
+        [561584, 901187, 157, 57, 35, 73],
+        [56936, 629885, 95, 63, 29, 61],
+        [2341547, 825385, 130, 64, 26, 57],
+        [2304038, 671510, 128, 66, 24, 53]
+      ],
+      "peer": {
+        "projections": 12836,
+        "bytes": 31272302128
+      }
+    },
+    "single-join": {
+      "binary": "direct",
+      "tp": 1,
+      "flags": [
+        "ADAPTIVE",
+        "COMMIT_FUSE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "SHARED_FUSE",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "00e9bc33a6d3c42ad1ae911ebc266fbf35d3005e0a519ae41a315999583f945f",
+      "log": "fe83d967e3b4ec5d8c8ec8344892ad0f3167eb011e46bf69110fa1c18261300e",
+      "emitted": 768,
+      "differences": [],
+      "faults": 22,
+      "load_us": 13611160,
+      "trace": {
+        "1": {
+          "calls": 216,
+          "tokens": 216,
+          "us": 4407602
+        },
+        "4": {
+          "calls": 113,
+          "tokens": 319,
+          "us": 4678863
+        },
+        "8": {
+          "calls": 56,
+          "tokens": 225,
+          "us": 3437484
+        }
+      },
+      "rows": [
+        [759852, 1558303, 69, 41, 19, 73],
+        [215650, 1637606, 63, 36, 17, 76],
+        [1372632, 1637536, 122, 53, 26, 68],
+        [216220, 1571262, 63, 36, 17, 76],
+        [1372060, 1773805, 103, 41, 25, 79],
+        [217571, 1624720, 63, 36, 17, 76],
+        [4555329, 1383916, 124, 66, 24, 53],
+        [4603302, 1350240, 124, 66, 24, 53]
+      ]
+    },
+    "join": {
+      "binary": "joined",
+      "tp": 2,
+      "flags": [
+        "ADAPTIVE",
+        "COMMIT_FUSE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "MOE_FUSE",
+        "SHARED_FUSE",
+        "TP_EXPERTS",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "de4fe1d34c59e0dd55f9333aacafa15f863a51683aefc24362579affa0127eb4",
+      "log": "5439124d21141bf6c1b025ee037f13d4b284724d9be26fc8cefc99eaef99ae0f",
+      "emitted": 768,
+      "differences": [],
+      "faults": 0,
+      "load_us": 17321845,
+      "trace": {
+        "1": {
+          "calls": 50,
+          "tokens": 50,
+          "us": 681216
+        },
+        "4": {
+          "calls": 161,
+          "tokens": 466,
+          "us": 3577748
+        },
+        "8": {
+          "calls": 64,
+          "tokens": 244,
+          "us": 1797033
+        }
+      },
+      "rows": [
+        [586964, 721942, 95, 63, 29, 61],
+        [57043, 989829, 84, 50, 20, 65],
+        [608769, 892911, 153, 57, 35, 73],
+        [56958, 634113, 95, 63, 29, 61],
+        [733060, 884566, 153, 57, 35, 73],
+        [56885, 633598, 95, 63, 29, 61],
+        [2409190, 693219, 128, 66, 24, 53],
+        [2290566, 679275, 128, 66, 24, 53]
+      ],
+      "peer": {
+        "projections": 13123,
+        "bytes": 31261629936
+      }
+    },
+    "single-full": {
+      "binary": "direct",
+      "tp": 1,
+      "flags": [
+        "ADAPTIVE",
+        "COMMIT_FUSE",
+        "DENSE_PAIR",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HC_WAVE",
+        "HEAD_SCREEN",
+        "QSA_PROJECT",
+        "SHARED_FUSE",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "ccc44cc999c90e7202081564fd8c2df4c3e99ad6d18d91fb43eb6f57b820c1e8",
+      "log": "c903a00413d57946a666be8992c1e79b98711d6d31d34e8bd5282a3032617ec4",
+      "emitted": 768,
+      "differences": [],
+      "faults": 36,
+      "load_us": 13548572,
+      "trace": {
+        "1": {
+          "calls": 218,
+          "tokens": 218,
+          "us": 4432367
+        },
+        "4": {
+          "calls": 110,
+          "tokens": 321,
+          "us": 4545672
+        },
+        "8": {
+          "calls": 55,
+          "tokens": 221,
+          "us": 3270049
+        }
+      },
+      "rows": [
+        [751375, 1558351, 63, 38, 17, 74],
+        [216785, 1500374, 69, 42, 19, 72],
+        [1380834, 1744950, 100, 41, 24, 78],
+        [218052, 1518541, 63, 38, 17, 74],
+        [1390710, 1621699, 109, 50, 23, 68],
+        [218363, 1564686, 63, 36, 17, 76],
+        [4611110, 1341347, 124, 66, 24, 53],
+        [4611694, 1408954, 124, 66, 24, 53]
+      ]
+    },
+    "routing": {
+      "binary": "joined",
+      "tp": 2,
+      "flags": [
+        "ADAPTIVE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "MOE_FUSE",
+        "ROUTE_FUSE",
+        "TP_EXPERTS",
+        "TP_SPARSE_REPLY",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "fa01dc760cb4c70666e6b7716cff2e14b717bc433c97be09c00ae8e77e0bd2b9",
+      "log": "0f5d7878e37e1be7956327cca2581f9838bb3f4eb7837f40d5bc4942d7c72f67",
+      "emitted": 768,
+      "differences": [],
+      "faults": 0,
+      "load_us": 16757886,
+      "trace": {
+        "1": {
+          "calls": 28,
+          "tokens": 28,
+          "us": 386438
+        },
+        "4": {
+          "calls": 170,
+          "tokens": 507,
+          "us": 3590365
+        },
+        "8": {
+          "calls": 64,
+          "tokens": 225,
+          "us": 1813308
+        }
+      },
+      "rows": [
+        [570126, 710743, 95, 63, 29, 61],
+        [55886, 648511, 95, 63, 29, 61],
+        [567091, 902684, 153, 57, 35, 73],
+        [55894, 647735, 95, 63, 29, 61],
+        [526188, 919261, 169, 57, 35, 73],
+        [55816, 637779, 95, 63, 29, 61],
+        [2240282, 701896, 128, 66, 24, 53],
+        [2225344, 681091, 128, 66, 24, 53]
+      ],
+      "peer": {
+        "projections": 12590,
+        "bytes": 16649051744
+      }
+    },
+    "single-b": {
+      "binary": "base",
+      "tp": 1,
+      "flags": [
+        "ADAPTIVE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "e5aeda5f3b3a97f44725ce0fef3dd4963221c995ea1050c74572e3779c34ae7a",
+      "log": "5c3a5bc17863adfaed4ba969c2991213906c98994ca429f22288b6730959e54d",
+      "emitted": 768,
+      "differences": [],
+      "faults": 36,
+      "load_us": 12728326,
+      "trace": {
+        "1": {
+          "calls": 218,
+          "tokens": 218,
+          "us": 4619919
+        },
+        "4": {
+          "calls": 105,
+          "tokens": 303,
+          "us": 4442885
+        },
+        "8": {
+          "calls": 57,
+          "tokens": 239,
+          "us": 3397898
+        }
+      },
+      "rows": [
+        [746200, 1633899, 63, 36, 17, 76],
+        [217122, 1421439, 89, 57, 27, 65],
+        [1372330, 1787656, 75, 32, 13, 76],
+        [219497, 1621811, 63, 36, 17, 76],
+        [1376059, 1669279, 113, 49, 23, 69],
+        [219792, 1595396, 63, 38, 17, 74],
+        [4602155, 1383147, 124, 66, 24, 53],
+        [4706773, 1363827, 124, 66, 24, 53]
+      ]
+    },
+    "combined": {
+      "binary": "joined",
+      "tp": 2,
+      "flags": [
+        "ADAPTIVE",
+        "COMMIT_FUSE",
+        "DENSE_PAIR",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HC_WAVE",
+        "HEAD_SCREEN",
+        "MOE_FUSE",
+        "QSA_PROJECT",
+        "ROUTE_FUSE",
+        "SHARED_FUSE",
+        "TP_EXPERTS",
+        "TP_SPARSE_REPLY",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "8fd5a2a6dc8e92fe9fdaf91506c98464c3ae8de514f9e4f0d2bd03005418c2ca",
+      "log": "566d3e4a472fcbb064c6774b2ef636db8272866ac5802ded567f6ed8c9d56749",
+      "emitted": 768,
+      "differences": [],
+      "faults": 4,
+      "load_us": 16860201,
+      "trace": {
+        "1": {
+          "calls": 60,
+          "tokens": 60,
+          "us": 770672
+        },
+        "4": {
+          "calls": 160,
+          "tokens": 469,
+          "us": 3343502
+        },
+        "8": {
+          "calls": 60,
+          "tokens": 231,
+          "us": 1685118
+        }
+      },
+      "rows": [
+        [569321, 690690, 95, 63, 29, 61],
+        [56015, 617350, 95, 63, 29, 61],
+        [535824, 879140, 141, 57, 35, 73],
+        [55888, 774277, 75, 47, 13, 61],
+        [641805, 861866, 153, 57, 35, 73],
+        [55833, 616132, 95, 63, 29, 61],
+        [2266467, 689427, 128, 66, 24, 53],
+        [2178898, 733244, 118, 64, 26, 57]
+      ],
+      "peer": {
+        "projections": 13328,
+        "bytes": 16619803936
+      }
+    },
+    "down": {
+      "binary": "direct",
+      "tp": 2,
+      "flags": [
+        "ADAPTIVE",
+        "DOWN_SEND",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "MOE_FUSE",
+        "ROUTE_FUSE",
+        "TP_EXPERTS",
+        "TP_SPARSE_REPLY",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "ca22884c71d3ff263c9ae97136de86f00dbd42b7852e5ffca76863365f345325",
+      "log": "b206e0e6fb3da86f0de9614efb782444449a034d17ad47fd85bcfcf8d080be44",
+      "emitted": 768,
+      "differences": [],
+      "faults": 0,
+      "load_us": 18672041,
+      "trace": {
+        "1": {
+          "calls": 28,
+          "tokens": 28,
+          "us": 381747
+        },
+        "4": {
+          "calls": 176,
+          "tokens": 519,
+          "us": 3689326
+        },
+        "8": {
+          "calls": 58,
+          "tokens": 213,
+          "us": 1641927
+        }
+      },
+      "rows": [
+        [606876, 704284, 95, 63, 29, 61],
+        [55716, 629679, 95, 63, 29, 61],
+        [536222, 908652, 149, 57, 35, 73],
+        [55795, 660112, 95, 63, 29, 61],
+        [525606, 862972, 149, 57, 35, 73],
+        [57324, 630508, 95, 63, 29, 61],
+        [2182872, 697196, 128, 66, 24, 53],
+        [2232262, 678934, 128, 66, 24, 53]
+      ],
+      "peer": {
+        "projections": 12590,
+        "bytes": 16631360928
+      }
+    },
+    "heads-hc": {
+      "binary": "direct",
+      "tp": 2,
+      "flags": [
+        "ADAPTIVE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HC_WAVE",
+        "HEAD_SCREEN",
+        "MOE_FUSE",
+        "QSA_PROJECT",
+        "TP_EXPERTS",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "815851525af55844a8b80b3d45fd1e88195bd972d0e0065ba8cbf916fa735930",
+      "log": "e32d8b41ef17442fa57eb037fe3b594264d4174cef76d883bdaeda4f8074bb3d",
+      "emitted": 768,
+      "differences": [],
+      "faults": 0,
+      "load_us": 17508089,
+      "trace": {
+        "1": {
+          "calls": 59,
+          "tokens": 59,
+          "us": 784819
+        },
+        "4": {
+          "calls": 150,
+          "tokens": 434,
+          "us": 3199019
+        },
+        "8": {
+          "calls": 69,
+          "tokens": 267,
+          "us": 1906508
+        }
+      },
+      "rows": [
+        [600728, 864351, 78, 47, 14, 62],
+        [57005, 643681, 95, 63, 29, 61],
+        [550443, 891563, 157, 57, 35, 73],
+        [56884, 680213, 95, 63, 29, 61],
+        [591924, 886740, 157, 57, 35, 73],
+        [56937, 630649, 95, 63, 29, 61],
+        [2374145, 684371, 128, 66, 24, 53],
+        [2431459, 671561, 128, 66, 24, 53]
+      ],
+      "peer": {
+        "projections": 13246,
+        "bytes": 31268879896
+      }
+    },
+    "single-local": {
+      "binary": "local",
+      "tp": 1,
+      "flags": [
+        "ADAPTIVE",
+        "COMMIT_FUSE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "LOCAL_NORM",
+        "QSA_PROJECT",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "76ea4b3223998841a6b1a77ed24f92d94f4f34a1c31d68b3d590602a1ccf85f0",
+      "log": "c394c77f1d24ce05d9de54340643d20e7ef1edc5dfc1939d6c82cfe80cb5b0b4",
+      "emitted": 768,
+      "differences": [],
+      "faults": 1,
+      "load_us": 12367194,
+      "trace": {
+        "1": {
+          "calls": 216,
+          "tokens": 216,
+          "us": 4515630
+        },
+        "4": {
+          "calls": 127,
+          "tokens": 372,
+          "us": 5386360
+        },
+        "8": {
+          "calls": 49,
+          "tokens": 172,
+          "us": 3121166
+        }
+      },
+      "rows": [
+        [731277, 1619750, 63, 36, 17, 76],
+        [267365, 1586035, 63, 36, 17, 76],
+        [1385115, 1845579, 114, 41, 26, 80],
+        [217181, 1426398, 89, 57, 27, 65],
+        [1362930, 2005432, 98, 32, 22, 85],
+        [217287, 1635825, 63, 36, 17, 76],
+        [4554757, 1508317, 114, 64, 26, 57],
+        [4681252, 1411309, 120, 66, 24, 53]
+      ]
+    },
+    "paired": {
+      "binary": "direct",
+      "tp": 2,
+      "flags": [
+        "ADAPTIVE",
+        "DENSE_PAIR",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "MOE_FUSE",
+        "TP_EXPERTS",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "c5aa1a13aa876449f3d3260c3c062d8d60e1ac746abe23239e357ab1792ad230",
+      "log": "06e2ce8807bb647668de59851829652c35888d2a78bddf2202340bb163ba9ff5",
+      "emitted": 768,
+      "differences": [],
+      "faults": 50,
+      "load_us": 18140614,
+      "trace": {
+        "1": {
+          "calls": 28,
+          "tokens": 28,
+          "us": 382372
+        },
+        "4": {
+          "calls": 181,
+          "tokens": 532,
+          "us": 3821074
+        },
+        "8": {
+          "calls": 55,
+          "tokens": 200,
+          "us": 1768633
+        }
+      },
+      "rows": [
+        [608173, 720005, 95, 63, 29, 61],
+        [56910, 633756, 95, 63, 29, 61],
+        [549947, 956634, 153, 57, 35, 73],
+        [57068, 669937, 95, 63, 29, 61],
+        [549588, 880864, 149, 57, 35, 73],
+        [57260, 633618, 95, 63, 29, 61],
+        [2271523, 692218, 128, 66, 24, 53],
+        [2352747, 856129, 118, 64, 26, 57]
+      ],
+      "peer": {
+        "projections": 12672,
+        "bytes": 31241194880
+      }
+    },
+    "columns": {
+      "binary": "columns",
+      "tp": 2,
+      "flags": [
+        "ADAPTIVE",
+        "DOWN_SEND",
+        "DRAFT_Q4",
+        "EXPERT_TILE",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "MOE_FUSE",
+        "ROUTE_FUSE",
+        "TP_EXPERTS",
+        "TP_SPARSE_REPLY",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "1f5866b5e8a542953c670a1c5665a863aa8c65936f04b2a9ebbdebf85aafc36f",
+      "log": "02d14787bedae1e3afcb2d28f81af3bd36d888213004d1b1f64000a1afd1acbc",
+      "emitted": 768,
+      "differences": [],
+      "faults": 5,
+      "load_us": 18554653,
+      "trace": {
+        "1": {
+          "calls": 39,
+          "tokens": 39,
+          "us": 562274
+        },
+        "4": {
+          "calls": 164,
+          "tokens": 477,
+          "us": 3512677
+        },
+        "8": {
+          "calls": 64,
+          "tokens": 244,
+          "us": 1961147
+        }
+      },
+      "rows": [
+        [638974, 733023, 95, 63, 29, 61],
+        [55830, 657680, 95, 63, 29, 61],
+        [534345, 1023810, 155, 52, 29, 72],
+        [55833, 673249, 95, 63, 29, 61],
+        [525879, 907462, 153, 57, 35, 73],
+        [55736, 670276, 95, 63, 29, 61],
+        [2179041, 714744, 128, 66, 24, 53],
+        [2277111, 715894, 124, 66, 24, 53]
+      ],
+      "peer": {
+        "projections": 12795,
+        "bytes": 16639781368
+      }
+    },
+    "local": {
+      "binary": "local",
+      "tp": 2,
+      "flags": [
+        "ADAPTIVE",
+        "COMMIT_FUSE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "LOCAL_NORM",
+        "MOE_FUSE",
+        "QSA_PROJECT",
+        "ROUTE_FUSE",
+        "TP_EXPERTS",
+        "TP_SPARSE_REPLY",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "c81bfb6e52cd6943d0dbfeb544713a158d27ab736ba6c951e19b21052ada3cbe",
+      "log": "d192d4cc1e9b3c024150394252b7a53ae289c75134bd78352b8fc8958963465f",
+      "emitted": 768,
+      "differences": [],
+      "faults": 0,
+      "load_us": 18462072,
+      "trace": {
+        "1": {
+          "calls": 54,
+          "tokens": 54,
+          "us": 729268
+        },
+        "4": {
+          "calls": 173,
+          "tokens": 506,
+          "us": 3609247
+        },
+        "8": {
+          "calls": 51,
+          "tokens": 200,
+          "us": 1479415
+        }
+      },
+      "rows": [
+        [605658, 699586, 95, 63, 29, 61],
+        [55875, 625837, 95, 63, 29, 61],
+        [530735, 1059116, 87, 41, 25, 79],
+        [55939, 639678, 95, 63, 29, 61],
+        [522302, 881532, 153, 57, 35, 73],
+        [55852, 625446, 95, 63, 29, 61],
+        [2159610, 680141, 128, 66, 24, 53],
+        [2265621, 665818, 128, 66, 24, 53]
+      ],
+      "peer": {
+        "projections": 13246,
+        "bytes": 16601199696
+      }
+    },
+    "fixed-base": {
+      "binary": "local",
+      "tp": 2,
+      "flags": [
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "MOE_FUSE",
+        "TP_EXPERTS",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "4a0c22fef9717da2e1d219a51707ea994b96073016519a9a9612fe40d55767bd",
+      "log": "9247599d9d84a3330a56458fa6294c9ce51087ff917eacbf684357ff99b54f0a",
+      "emitted": 768,
+      "differences": [],
+      "faults": 324,
+      "load_us": 18731096,
+      "trace": {
+        "1": {
+          "calls": 44,
+          "tokens": 44,
+          "us": 638718
+        },
+        "8": {
+          "calls": 206,
+          "tokens": 716,
+          "us": 5831715
+        }
+      },
+      "rows": [
+        [607337, 799626, 161, 67, 23, 51],
+        [57162, 653931, 161, 67, 23, 51],
+        [548377, 1110003, 231, 57, 33, 71],
+        [57107, 700363, 161, 67, 23, 51],
+        [560440, 1001744, 231, 57, 33, 71],
+        [100769, 656064, 161, 67, 23, 51],
+        [2325092, 785342, 168, 64, 24, 55],
+        [2299098, 802329, 168, 64, 24, 55]
+      ],
+      "peer": {
+        "projections": 12098,
+        "bytes": 31940109600
+      }
+    },
+    "fixed-new": {
+      "binary": "local",
+      "tp": 2,
+      "flags": [
+        "COMMIT_FUSE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "LOCAL_NORM",
+        "MOE_FUSE",
+        "QSA_PROJECT",
+        "ROUTE_FUSE",
+        "TP_EXPERTS",
+        "TP_SPARSE_REPLY",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "d51c9706f4bd164acf45eaf73c1ec58a8f21f6d2d8e48fe9b65eaa306538c2de",
+      "log": "e78a488e884ecb1fc4aff02c9b8bb0697e5f9f2d4f392642fd40c3bbba83a342",
+      "emitted": 768,
+      "differences": [],
+      "faults": 3,
+      "load_us": 18846880,
+      "trace": {
+        "1": {
+          "calls": 44,
+          "tokens": 44,
+          "us": 631188
+        },
+        "8": {
+          "calls": 206,
+          "tokens": 716,
+          "us": 5555290
+        }
+      },
+      "rows": [
+        [597468, 702705, 161, 67, 23, 51],
+        [55954, 644871, 161, 67, 23, 51],
+        [671490, 1021470, 231, 57, 33, 71],
+        [56004, 644033, 161, 67, 23, 51],
+        [653596, 1025620, 231, 57, 33, 71],
+        [56288, 647697, 161, 67, 23, 51],
+        [2209930, 778182, 168, 64, 24, 55],
+        [2330586, 762659, 168, 64, 24, 55]
+      ],
+      "peer": {
+        "projections": 12098,
+        "bytes": 16998903072
+      }
+    },
+    "tune": {
+      "binary": "local",
+      "tp": 2,
+      "flags": [
+        "ADAPTIVE",
+        "COMMIT_FUSE",
+        "DOWN_SEND",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HC_WAVE",
+        "HEAD_SCREEN",
+        "MOE_FUSE",
+        "QSA_PROJECT",
+        "ROUTE_FUSE",
+        "TP_EXPERTS",
+        "TP_SPARSE_REPLY",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "5acbac5908aa78b6b147451edaeb1d19497f1e0d8898119a60083dd6989c6ad2",
+      "log": "8cef37de5ec8a48d95fabd7e083d7d2f110b1ea502ba1c1db2ff6176f856dc9d",
+      "emitted": 768,
+      "differences": [],
+      "faults": 0,
+      "load_us": 17510956,
+      "trace": {
+        "1": {
+          "calls": 39,
+          "tokens": 39,
+          "us": 520932
+        },
+        "4": {
+          "calls": 162,
+          "tokens": 475,
+          "us": 3446310
+        },
+        "8": {
+          "calls": 66,
+          "tokens": 246,
+          "us": 1812426
+        }
+      },
+      "rows": [
+        [584070, 736050, 95, 63, 29, 61],
+        [82071, 653247, 95, 63, 29, 61],
+        [551793, 932661, 155, 52, 29, 72],
+        [56189, 662297, 95, 63, 29, 61],
+        [526819, 897142, 157, 57, 35, 73],
+        [56140, 623687, 95, 63, 29, 61],
+        [2217745, 674900, 128, 66, 24, 53],
+        [2208396, 663397, 128, 66, 24, 53]
+      ],
+      "peer": {
+        "projections": 12795,
+        "bytes": 16645491256
+      }
+    },
+    "tune-repeat": {
+      "binary": "local",
+      "tp": 2,
+      "flags": [
+        "ADAPTIVE",
+        "COMMIT_FUSE",
+        "DOWN_SEND",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HC_WAVE",
+        "HEAD_SCREEN",
+        "MOE_FUSE",
+        "QSA_PROJECT",
+        "ROUTE_FUSE",
+        "TP_EXPERTS",
+        "TP_SPARSE_REPLY",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "7335153a4a99f71c21d15d3c85dcdb6dc8d92082e28169c7a0bc4bf932530bd9",
+      "log": "7cfb62135df4e256a69642396646872fd0532d88073368beab1bc91d1c9d1aef",
+      "emitted": 768,
+      "differences": [],
+      "faults": 0,
+      "load_us": 18377836,
+      "trace": {
+        "1": {
+          "calls": 32,
+          "tokens": 32,
+          "us": 475636
+        },
+        "4": {
+          "calls": 172,
+          "tokens": 509,
+          "us": 3549650
+        },
+        "8": {
+          "calls": 61,
+          "tokens": 219,
+          "us": 1680155
+        }
+      },
+      "rows": [
+        [620529, 691551, 95, 63, 29, 61],
+        [55889, 618285, 95, 63, 29, 61],
+        [533444, 891347, 153, 57, 35, 73],
+        [56004, 634523, 95, 63, 29, 61],
+        [524692, 886248, 157, 57, 35, 73],
+        [55811, 644785, 95, 63, 29, 61],
+        [2250883, 668914, 128, 66, 24, 53],
+        [2215249, 728861, 125, 63, 23, 55]
+      ],
+      "peer": {
+        "projections": 12713,
+        "bytes": 16640043520
+      }
+    },
+    "final-control": {
+      "binary": "local",
+      "tp": 2,
+      "flags": [
+        "ADAPTIVE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "MOE_FUSE",
+        "TP_EXPERTS",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "fde6fef07bb8b56782ec94dc8a95754a99a09973f122c58e7b56188a5df25fef",
+      "log": "4253e8d9a99dbe20f4c04d3d7aacc020e697e0af266bf828e708ae1fc27e6a3a",
+      "emitted": 768,
+      "differences": [],
+      "faults": 33,
+      "load_us": 17476506,
+      "trace": {
+        "1": {
+          "calls": 57,
+          "tokens": 57,
+          "us": 781986
+        },
+        "4": {
+          "calls": 152,
+          "tokens": 440,
+          "us": 3320123
+        },
+        "8": {
+          "calls": 68,
+          "tokens": 263,
+          "us": 1910656
+        }
+      },
+      "rows": [
+        [587616, 755584, 95, 63, 29, 61],
+        [57271, 644396, 95, 63, 29, 61],
+        [548836, 902849, 157, 57, 35, 73],
+        [57066, 852765, 77, 48, 15, 62],
+        [589404, 887407, 157, 57, 35, 73],
+        [77909, 643964, 95, 63, 29, 61],
+        [2257291, 703242, 128, 66, 24, 53],
+        [2263137, 682522, 128, 66, 24, 53]
+      ],
+      "peer": {
+        "projections": 13205,
+        "bytes": 31266004488
+      }
+    },
+    "fixed-tune": {
+      "binary": "local",
+      "tp": 2,
+      "flags": [
+        "COMMIT_FUSE",
+        "DOWN_SEND",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HC_WAVE",
+        "HEAD_SCREEN",
+        "MOE_FUSE",
+        "QSA_PROJECT",
+        "ROUTE_FUSE",
+        "TP_EXPERTS",
+        "TP_SPARSE_REPLY",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "286504de381b30e57c190b27b40fb5c5d80c41abf3fe6c9d41b42631e3036c53",
+      "log": "6a2b17a0ea689bce608fb40efd08d6f7e6b78ce01733b23b37b60a523722b7a2",
+      "emitted": 768,
+      "differences": [],
+      "faults": 11,
+      "load_us": 17289740,
+      "trace": {
+        "1": {
+          "calls": 44,
+          "tokens": 44,
+          "us": 576889
+        },
+        "8": {
+          "calls": 206,
+          "tokens": 716,
+          "us": 6047778
+        }
+      },
+      "rows": [
+        [581485, 689338, 161, 67, 23, 51],
+        [56007, 929761, 161, 67, 23, 51],
+        [535843, 1026756, 231, 57, 33, 71],
+        [55926, 634768, 161, 67, 23, 51],
+        [525386, 1076980, 231, 57, 33, 71],
+        [56120, 633088, 161, 67, 23, 51],
+        [2200353, 850293, 168, 64, 24, 55],
+        [2291876, 825194, 168, 64, 24, 55]
+      ],
+      "peer": {
+        "projections": 12098,
+        "bytes": 16998903072
+      }
+    },
+    "fixed-tune-r": {
+      "binary": "local",
+      "tp": 2,
+      "flags": [
+        "COMMIT_FUSE",
+        "DOWN_SEND",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HC_WAVE",
+        "HEAD_SCREEN",
+        "MOE_FUSE",
+        "QSA_PROJECT",
+        "ROUTE_FUSE",
+        "TP_EXPERTS",
+        "TP_SPARSE_REPLY",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "520ddfe06e8e239f32520c52559a1d87cc5170d0778d8366705993b66dea14f3",
+      "log": "1d2c8540c83389e65049fb575e6e5e7aeba4a2fe7ea9c758a288d822a5714d0a",
+      "emitted": 768,
+      "differences": [],
+      "faults": 17,
+      "load_us": 18168648,
+      "trace": {
+        "1": {
+          "calls": 44,
+          "tokens": 44,
+          "us": 576891
+        },
+        "8": {
+          "calls": 206,
+          "tokens": 716,
+          "us": 5836473
+        }
+      },
+      "rows": [
+        [602988, 690543, 161, 67, 23, 51],
+        [56013, 634042, 161, 67, 23, 51],
+        [533248, 1035632, 231, 57, 33, 71],
+        [56141, 671890, 161, 67, 23, 51],
+        [525520, 961881, 231, 57, 33, 71],
+        [56131, 753232, 161, 67, 23, 51],
+        [2166335, 794836, 168, 64, 24, 55],
+        [2269284, 913145, 168, 64, 24, 55]
+      ],
+      "peer": {
+        "projections": 12098,
+        "bytes": 16998903072
+      }
+    },
+    "fixed-new-r": {
+      "binary": "local",
+      "tp": 2,
+      "flags": [
+        "COMMIT_FUSE",
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "LOCAL_NORM",
+        "MOE_FUSE",
+        "QSA_PROJECT",
+        "ROUTE_FUSE",
+        "TP_EXPERTS",
+        "TP_SPARSE_REPLY",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "aef18709321f6859fc17c7b88f92094b2e1457dde907490f978bf54fb7ddf08d",
+      "log": "f6b71d5092c67ef35b583d4879aa59230ddf4eb4e581f140f2f2b0026a8e1f47",
+      "emitted": 768,
+      "differences": [],
+      "faults": 0,
+      "load_us": 18918440,
+      "trace": {
+        "1": {
+          "calls": 44,
+          "tokens": 44,
+          "us": 580361
+        },
+        "8": {
+          "calls": 206,
+          "tokens": 716,
+          "us": 5680828
+        }
+      },
+      "rows": [
+        [607467, 715531, 161, 67, 23, 51],
+        [56078, 644482, 161, 67, 23, 51],
+        [531976, 1047733, 231, 57, 33, 71],
+        [56014, 644042, 161, 67, 23, 51],
+        [523050, 1028186, 231, 57, 33, 71],
+        [55924, 643230, 161, 67, 23, 51],
+        [2161834, 782813, 168, 64, 24, 55],
+        [2211953, 794343, 168, 64, 24, 55]
+      ],
+      "peer": {
+        "projections": 12098,
+        "bytes": 16998903072
+      }
+    },
+    "fixed-base-r": {
+      "binary": "local",
+      "tp": 2,
+      "flags": [
+        "DRAFT_Q4",
+        "GDN_REPLAY",
+        "GRAPH_COPY",
+        "HC_JOIN",
+        "HEAD_SCREEN",
+        "MOE_FUSE",
+        "TP_EXPERTS",
+        "TRACE_WIDTHS",
+        "WIDE_VERIFY"
+      ],
+      "sha256": "046281a62a1ccdfcf383a5bd1ac33de1184c6a5eea69be3bd90ccbc5691e1fd8",
+      "log": "8ecb1fa6130e9acd4982892e6a3dfe5f6a17600f537bc4713ebc9802d4695b19",
+      "emitted": 768,
+      "differences": [],
+      "faults": 0,
+      "load_us": 19269965,
+      "trace": {
+        "1": {
+          "calls": 44,
+          "tokens": 44,
+          "us": 616871
+        },
+        "8": {
+          "calls": 206,
+          "tokens": 716,
+          "us": 5863862
+        }
+      },
+      "rows": [
+        [591953, 722253, 161, 67, 23, 51],
+        [57067, 698374, 161, 67, 23, 51],
+        [571101, 1033945, 231, 57, 33, 71],
+        [57118, 653956, 161, 67, 23, 51],
+        [547764, 987468, 231, 57, 33, 71],
+        [56767, 662105, 161, 67, 23, 51],
+        [2548921, 890795, 168, 64, 24, 55],
+        [2371703, 871528, 168, 64, 24, 55]
+      ],
+      "peer": {
+        "projections": 12098,
+        "bytes": 31940109600
+      }
+    }
+  },
+  "short": {
+    "short-mtp": {
+      "reference": "032d03a2195e6b3c31bbc61772f0c3248c97250f888c7c41d5e0db361b59e583",
+      "sha256": "e552c5eea67aab3d199b4cc6f8db7ff4982e5dad56bc5c95ff743dfe8eb1ebf4",
+      "emitted": 238,
+      "differences": []
+    },
+    "short-split": {
+      "reference": "032d03a2195e6b3c31bbc61772f0c3248c97250f888c7c41d5e0db361b59e583",
+      "sha256": "8d4f680fde4ba30a6594aa2a0c8f543801b017f943d82eceffb8243b1f5f1ec8",
+      "emitted": 238,
+      "differences": []
+    }
+  },
+  "groups": {
+    "TP2 baseline": [
+      "a2",
+      "a3"
+    ],
+    "TP2 candidate": [
+      "tune",
+      "tune-repeat"
+    ],
+    "TP1 baseline": [
+      "single-a",
+      "single-b"
+    ],
+    "fixed-base": [
+      "fixed-base",
+      "fixed-base-r"
+    ],
+    "fixed-new": [
+      "fixed-new",
+      "fixed-new-r"
+    ],
+    "fixed-tune": [
+      "fixed-tune",
+      "fixed-tune-r"
+    ]
+  }
+}

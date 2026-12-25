@@ -10,6 +10,8 @@
 
 Rust + Tokio 负责请求调度、会话和存储策略，通过批次级 C ABI 驱动 C++ Direct 与 HIP。独立服务支持文本流式生成、连续批处理、取消、跨进程恢复和 Agent 分支。使用匹配的 CPTC4 Down 权重与分词器，按实际部署设置 `MODEL` 和 `TOKENIZER`。
 
+[双卡专家回传和内核融合实测](benchmarks/results/20261225-fusion/README.md) · 双 R9700 使用 [Direct 实验配置](docs/native-engine/native-fusion.md)，每次启动的平均跨卡载荷从 31.26 GB 降至 16.64 GB，减少 **46.76%**，含预热和 Prefill。Batch 1，DFlash2，输入 128 到 8K，每组独立启动两次。Decode 从 **128.76** 变为 **130.64 tok/s**，1.46% 的差距尚不足以确认稳定提速。
+
 [验证内核与专家分卡实测](benchmarks/results/20261224-windows/README.md) · 在 R9700 上启用[实验开关](docs/native-engine/verification-windows.md)，Direct CLI 的 DFlash2 混合输入 Decode 为单卡 **62.16**、双卡 **128.54 tok/s**（两次启动合计）。Batch 1，每次启动 7 条热请求，128 到 8K 输入，每条生成 96 枚。默认配置保持不变。
 
 [GDN 与 TP2 进展](benchmarks/results/20261224-gdn/README.md) · 单张 R9700 关闭推测解码，14 对热请求的 Decode 配对中位数提升 **3.0%**。8K 从 44.44 提升到 45.87 tok/s。双卡分段图为实验选项，默认关闭。

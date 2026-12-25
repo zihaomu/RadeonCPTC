@@ -1,6 +1,6 @@
 # Direct 验证宽度与状态提交
 
-2026-12-24 · [单卡与双卡实测](../../benchmarks/results/20261224-windows/README.md) · [上阶段性能对照](engine-comparison.md) · [原生执行器跟踪](direct-optimization.md)
+2026-12-24 · [后续双卡回传和状态融合](native-fusion.md) · [单卡与双卡实测](../../benchmarks/results/20261224-windows/README.md) · [上阶段性能对照](engine-comparison.md) · [原生执行器跟踪](direct-optimization.md)
 
 这轮改动限于 C++ Direct 和 HIP 执行路径。Rust/Tokio 继续负责请求、排队、取消和 HTTP，沿用原 C ABI。沿用 Qwen4-35B-A3B 的 MAD Gate/Up、CPTC4 Down 混合权重和 i4r KV，无需重转模型。TP2 的常用执行缓存仍在加载时将专家码字通过查找表展开为 INT8。以下开关默认关闭，按进程设置为 1，逐项测试。Rust 服务加载同一动态库时也会读取这些变量。
 

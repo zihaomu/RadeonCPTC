@@ -10,6 +10,8 @@
 
 The independent Rust and Tokio service runs Qwen4 through a C ABI, C++ Direct and HIP. It provides streaming chat, continuous batching, cancellation, immutable session snapshots and shared agent branches. The service uses a text-only OpenAI-compatible subset and greedy decoding. Set `MODEL` to a local CPTC4 Down RAD file and `TOKENIZER` to its matching tokenizer.json.
 
+[TP2 expert returns and kernel fusion](benchmarks/results/20261225-fusion/README.md) · On two R9700s, the [opt-in Direct configuration](docs/native-engine/native-fusion.md) cut mean cross-GPU payload **46.76%**, from 31.26 to 16.64 GB per run including prefill and warmup. Batch 1 DFlash2 decode measured **130.64 tok/s** versus **128.76 tok/s** for the control across two starts per configuration with 128 to 8K inputs. The 1.46% difference is too small to establish a sustained decode gain.
+
 [Verification and expert routing](benchmarks/results/20261224-windows/README.md) · With [experimental options](docs/native-engine/verification-windows.md), Direct CLI with DFlash2 decoded **62.16 tok/s on one R9700** and **128.54 tok/s on two** (pooled across two starts). These rates cover seven warm requests per start at batch 1, with 128 to 8K input tokens and 96 generated tokens each. Defaults are unchanged.
 
 [GDN and TP2 update](benchmarks/results/20261224-gdn/README.md) · On one R9700, the median paired decode gain was **3.0%** across 14 warm requests with speculation off. At 8K, decode rose from 44.44 to 45.87 tok/s. Segmented TP2 graphs are experimental and disabled by default.

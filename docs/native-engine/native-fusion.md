@@ -61,14 +61,21 @@ export RCPTC_GRAPH_COPY=1 RCPTC_GDN_REPLAY=1 RCPTC_HC_JOIN=1 RCPTC_WIDE_VERIFY=1
 export RCPTC_TP_EXPERTS=1 RCPTC_MOE_FUSE=1 RCPTC_DRAFT_Q4=1 RCPTC_HEAD_SCREEN=1
 export RCPTC_TRACE_WIDTHS=1
 run_case fixed-base --tp 2 --dflash2 "$RUN/draft.bin"
+RCPTC_ADAPTIVE=1 run_case final-control --tp 2 --dflash2 "$RUN/draft.bin"
 export RCPTC_TP_SPARSE_REPLY=1 RCPTC_ROUTE_FUSE=1
 RCPTC_LOCAL_NORM=1 RCPTC_QSA_PROJECT=1 RCPTC_COMMIT_FUSE=1 \
     run_case fixed-new --tp 2 --dflash2 "$RUN/draft.bin"
+RCPTC_DOWN_SEND=1 RCPTC_HC_WAVE=1 RCPTC_QSA_PROJECT=1 RCPTC_COMMIT_FUSE=1 \
+    run_case fixed-tune --tp 2 --dflash2 "$RUN/draft.bin"
 export RCPTC_ADAPTIVE=1
 run_case routing --tp 2 --dflash2 "$RUN/draft.bin"
 RCPTC_DOWN_SEND=1 run_case down --tp 2 --dflash2 "$RUN/draft.bin"
+RCPTC_DOWN_SEND=1 RCPTC_HC_WAVE=1 RCPTC_QSA_PROJECT=1 RCPTC_COMMIT_FUSE=1 \
+    run_case tune --tp 2 --dflash2 "$RUN/draft.bin"
 python3 benchmarks/direct_windows.py "$RUN/oracle.jsonl" \
-    "$RUN"/{fixed-base,fixed-new,routing,down}.jsonl >"$RUN/report.json"
+    "$RUN"/{fixed-base,fixed-new,fixed-tune,final-control,routing,down,tune}.jsonl >"$RUN/report.json"
 ```
+
+为复测固定宽度，保持 `RCPTC_ADAPTIVE` 未设置，逆序运行 fixed-tune、fixed-new、fixed-base，每次写入新的输出文件。运行 fixed-base 时还需取消 `RCPTC_TP_SPARSE_REPLY` 和 `RCPTC_ROUTE_FUSE`。自适应组 tune 再独立启动一次。记录中 a2 和 a3 使用旧版 `56d27e9`，final-control 使用新版关闭本轮开关。
 
 在 [GPU 测试](../../tests/direct_gpu.hip)中覆盖全本地、全远端、全保护、混合和跨重放变化的路由，检查 1、2、3、4、8 行投影、16/32 头、所有 1–8 行前缀、QSA 的 2,048–2,051 个有效位置以及归约前后的舍入。用真机逐 ID 回归检查模型层面的组合行为。
