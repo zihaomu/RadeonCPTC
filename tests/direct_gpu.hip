@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "../src/direct/dflash.hpp"
 #include "../src/direct/weights.hpp"
+#include "../benchmarks/direct_verify8.hpp"
 #include <numeric>
 #include <random>
 
@@ -1049,6 +1050,7 @@ int main() try {
     check_hc<1>();check_hc<2>();check_hc<3>();check_hc<4>();
     check_shared_keys();
     check_index_scores();
+    if(direct::enabled("RCPTC_BENCH_VERIFY8")) direct::bench::verify8();
     return 0;
 } catch(const std::exception& ex) {
     std::cerr<<ex.what()<<'\n';
