@@ -1,0 +1,47 @@
+[
+  {
+    "band": 0,
+    "fit": 1376,
+    "calibration": 399,
+    "holdout": 368,
+    "reachable": 346,
+    "original": {
+      "correct": 247,
+      "brier": 0.14789659827013255
+    },
+    "distilled": {
+      "correct": 250,
+      "brier": 0.14956108882121483
+    }
+  },
+  {
+    "band": 1,
+    "fit": 1333,
+    "calibration": 380,
+    "holdout": 389,
+    "reachable": 346,
+    "original": {
+      "correct": 246,
+      "brier": 0.14756420092413575
+    },
+    "distilled": {
+      "correct": 250,
+      "brier": 0.1353948914782796
+    }
+  },
+  {
+    "band": 2,
+    "fit": 798,
+    "calibration": 208,
+    "holdout": 226,
+    "reachable": 202,
+    "original": {
+      "correct": 152,
+      "brier": 0.1549078092752551
+    },
+    "distilled": {
+      "correct": 151,
+      "brier": 0.13769837781239533
+    }
+  }
+]

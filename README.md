@@ -10,6 +10,8 @@
 
 The independent Rust and Tokio service runs Qwen4 through a C ABI, C++ Direct and HIP. It provides streaming chat, continuous batching, cancellation, immutable session snapshots and shared agent branches. The service uses a text-only OpenAI-compatible subset and greedy decoding. Set `MODEL` to a local CPTC4 Down RAD file and `TOKENIZER` to its matching tokenizer.json.
 
+[Direct on one R9700](benchmarks/results/20261225-calibrate/README.md) · Qwen4-35B-A3B reached **1.19K prefill and 47.83 decode tok/s** on a near-1M prompt with scratch reuse and parallel QSA selection. The 128 output IDs matched the reference. On 12 separate mixed prompts, a distilled DFlash2 selector raised tokens per target call from 2.741 to 2.835 at fixed draft budget. [Experiment settings](docs/native-engine/calibration.md).
+
 [Direct long-context and verification results](benchmarks/results/20261225-horizon/README.md) · On two R9700s, a near-1M input with 128 generated tokens reached 1.71K prefill and 90.48 decode tok/s in the native CLI. The 128 output IDs matched TP1. This is a single retrieval and code prompt with truncated output. [Reproduce the test](docs/native-engine/verification-horizon.md).
 
 [TP2 verification and DFlash2 prefix selection](benchmarks/results/20261225-verify/README.md) · On two R9700s the [opt-in Direct CLI settings](docs/native-engine/verification-prefix.md) reached **142.82 tok/s** versus **126.78 tok/s** with the prior adaptive policy in the same build. At batch 1, committed tokens per target call rose from 2.79 to 3.29. Each configuration used two starts, three repeated prompts (128 to 8K input tokens) and 96 output tokens per request. These are offline results. Defaults are unchanged.

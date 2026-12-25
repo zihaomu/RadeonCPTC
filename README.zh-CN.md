@@ -10,6 +10,8 @@
 
 Rust + Tokio 负责请求调度、会话和存储策略，通过批次级 C ABI 驱动 C++ Direct 与 HIP。独立服务支持文本流式生成、连续批处理、取消、跨进程恢复和 Agent 分支。使用匹配的 CPTC4 Down 权重与分词器，按实际部署设置 `MODEL` 和 `TOKENIZER`。
 
+[Direct 单卡长窗和草稿蒸馏](benchmarks/results/20261225-calibrate/README.md) · 单张 R9700 运行 Qwen4-35B-A3B，复用显存并启用并行 QSA 筛选，近 1M 输入达到 **1.19K Prefill、47.83 Decode tok/s**，128 枚输出与参考一致。另测 12 道混合题，在固定草稿预算下，蒸馏使每次目标调用提交量从 2.741 增至 2.835 枚。[实验配置](docs/native-engine/calibration.md)。
+
 [Direct 长窗口与八行验证实测](benchmarks/results/20261225-horizon/README.md) · 双 R9700、TP2、Batch 1，原生 CLI 近 1M 输入达到 1.71K Prefill、90.48 Decode tok/s。128 枚输出与 TP1 一致。本次仅测一道检索加代码题，代码在输出上限处截断。[复现方法](docs/native-engine/verification-horizon.md)。
 
 [双卡验证与 DFlash2 草稿前缀实测](benchmarks/results/20261225-verify/README.md) · 双 R9700、Batch 1 的 [Direct CLI 实验配置](docs/native-engine/verification-prefix.md)将 Decode 从同版本自适应对照的 **126.78** 提至 **142.82 tok/s**。每次目标调用平均提交 2.79 → 3.29 枚。每组独立启动两次，重复使用三条 128 至 8K 的提示，每条生成 96 枚。这是离线结果，默认配置不变。
