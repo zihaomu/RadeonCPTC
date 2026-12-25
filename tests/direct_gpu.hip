@@ -184,6 +184,16 @@ void check_mv() {
     check(hipMemset(candidate,0,8*N*sizeof(B)));
     tile_mm<N,K,true,true>(nullptr,ranges,tiles,8,bank,quant,gain,candidate,N,0,1);
     require(host(ref,8*N)==host(candidate,8*N),"owned WMMA global ID");
+    check(hipMemset(candidate,0,8*N*sizeof(B)));
+    panel8<N,K><<<dim3(N/64,8),128>>>(ranges,tiles,bank,quant,gain,candidate,1,nullptr);
+    require(host(ref,8*N)==host(candidate,8*N),"panel WMMA global ID");
+    // All eight tokens use the same expert, in permuted activation order.
+    std::fill(ends.begin(),ends.end(),8);
+    auto grouped=load(ends);
+    pack_tiles<<<1,256>>>(grouped,tiles);
+    tile_mm<N,K,true,true>(nullptr,grouped,tiles,8,bank,quant,gain,got,N,0,0,routes);
+    panel8<N,K><<<dim3(N/64,8),128>>>(grouped,tiles,bank,quant,gain,candidate,0,routes);
+    require(host(got,8*N)==host(candidate,8*N),"panel WMMA token permutation");
     if constexpr(K==512) {
         check(hipMemset(candidate,0,8*N*sizeof(B)));
         vector_down8<<<dim3(64,8),256>>>(bank,remote,routes,quant,gain,candidate,1,Protected{},nullptr);

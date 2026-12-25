@@ -486,7 +486,7 @@ __global__ void vector_down8(Expert bank,const int* ids,const int* inverse,
 inline void owner_pipeline(hipStream_t s,Arena& scratch,int rank,Expert gu,Expert down,
                            int rows,const int* ids,const int* inverse,const int* ends,
                            const Tile* tiles,const int* tokens,const I* input,
-                           const float* scales,B* output,bool fuse,bool tiled,bool paired,bool vector8,bool down8,
+                           const float* scales,B* output,bool fuse,bool tiled,bool paired,bool vector8,bool down8,bool panel,
                            unsigned long long* send=nullptr,Protected fallback={}) {
     Mark reset(scratch);
     auto pair=scratch.take<B>(rows*1024);
@@ -496,7 +496,10 @@ inline void owner_pipeline(hipStream_t s,Arena& scratch,int rank,Expert gu,Exper
     if(vectorized) {
         vector_gate8<<<dim3(4,rows),512,0,s>>>(gu,ids,inverse,input,scales,activated,gain,rank);
     } else if(tiles && rows==64) {
-        tile_mm<1024,2048,true,true>(s,ends,tiles,rows,gu,input,scales,pair,1024,0,rank,tokens);
+        if(panel)
+            panel8<1024,2048><<<dim3(16,rows),128,0,s>>>(ends,tiles,gu,input,scales,pair,rank,tokens);
+        else
+            tile_mm<1024,2048,true,true>(s,ends,tiles,rows,gu,input,scales,pair,1024,0,rank,tokens);
         window_gate<<<dim3(4,rows),128,0,s>>>(pair,ids,inverse,activated,gain,rank);
     } else if(paired && rows==64 && !tiles) {
         window_pair<<<dim3(64,rows),128,0,s>>>(gu,ids,inverse,input,scales,pair,rank);
@@ -517,6 +520,8 @@ inline void owner_pipeline(hipStream_t s,Arena& scratch,int rank,Expert gu,Exper
     }
     if(down8 && !tiles && rows==64)
         vector_down8<<<dim3(64,rows),256,0,s>>>(down,ids,inverse,activated,gain,output,rank,fallback,send);
+    else if(tiles && rows==64 && panel)
+        panel8<2048,512><<<dim3(32,rows),128,0,s>>>(ends,tiles,down,activated,gain,output,rank,nullptr);
     else if(tiles)
         tile_mm<2048,512,true,true>(s,ends,tiles,rows,down,activated,gain,output,2048,0,rank);
     else if(tiled)
@@ -681,7 +686,7 @@ inline B* dispatch_owned(Math& op,Peer& peer,const Layer& l,int rows,int* ids,in
         bool direct=peer.down_send && !tiles;
         owner_pipeline(s,worker.staging,1,l.gu_peer,l.down_peer,rows,mirror(ids),mirror(inverse),
                        mirror(ends),mirror(tiles),mirror(tokens),mirror(a),mirror(scales),
-                       direct?remote:worker.output,peer.fuse,peer.expert_tile,peer.pair8 && op.strict,peer.vector8 && op.strict,peer.down8 && op.strict,
+                       direct?remote:worker.output,peer.fuse,peer.expert_tile,peer.pair8 && op.strict,peer.vector8 && op.strict,peer.down8 && op.strict,peer.panel && op.strict,
                        direct?worker.returned_rows:nullptr,fallback);
         if(peer.sparse && !direct) {
             return_experts<<<rows,256,0,s>>>(mirror(ids),mirror(inverse),fallback,
@@ -690,7 +695,7 @@ inline B* dispatch_owned(Math& op,Peer& peer,const Layer& l,int rows,int* ids,in
         }
     });
     owner_pipeline(op.s,op.scratch,0,l.gu,l.down,rows,ids,inverse,ends,tiles,tokens,a,scales,result,peer.fuse,
-                   peer.expert_tile,peer.pair8 && op.strict,peer.vector8 && op.strict,peer.down8 && op.strict);
+                   peer.expert_tile,peer.pair8 && op.strict,peer.vector8 && op.strict,peer.down8 && op.strict,peer.panel && op.strict);
     return remote;
 }
 
@@ -711,7 +716,7 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
                  (m==1 || !peer->verify_tiles);
     // Small owner GEMVs use the original route order and need no bins.
     // Protected layers still need sorted ranges for the BF16 overrides.
-    bool group=owned && peer->reuse8 && m==8 && op.strict;
+    bool group=owned && (peer->reuse8 || peer->panel) && m==8 && op.strict;
     bool direct=owned && !group && peer->route_fuse && m<=8 && l.protected_ids.empty();
     int* ends=(compact || direct)?nullptr:buf.take<int>(256);
     Tile* tiles=(compact || (owned && !group && m<=8))?nullptr:buf.take<Tile>(1+tile_capacity(rows));
