@@ -836,7 +836,7 @@ void check_selector() {
     pred[256]=pack_bf(-2);
     succ[256]=pack_bf(1);
     int anchor=0;
-    auto drafts=space.take<int>(7);
+    auto drafts=space.take<int>(14);
     auto token=space.upload<int>(&anchor,1);
     auto candidates=space.upload<Candidate>(choices.data(),choices.size());
     auto before=space.upload<B>(pred.data(),pred.size());
@@ -844,7 +844,19 @@ void check_selector() {
     auto weights=space.upload<B>(hp.data(),hp.size());
     df::walk<<<1,512>>>(token,candidates,weights,before,after,drafts);
     check(hipGetLastError());
-    require(host(drafts,7)==std::vector<int>{1,0,1,0,1,0,1},"selector predecessor lost");
+    auto expected=host(drafts,7);
+    require(expected==std::vector<int>{1,0,1,0,1,0,1},"selector predecessor lost");
+    for(int count:{1,3,7}) {
+        df::walk<<<1,512>>>(token,candidates,weights,before,after,drafts,count,true);
+        check(hipGetLastError());
+        auto values=host(drafts,2*count);
+        require(std::equal(values.begin(),values.begin()+count,expected.begin()),"confidence changed drafts");
+        for(int i=0;i<count;i++) {
+            double mass=0;
+            for(int j=0;j<16;j++) mass+=std::exp(-j+(j==1?(i%2?-2:2):0)-(i%2?0:1));
+            require(std::abs(values[i+count]-65535/mass)<2,"shortlist mass");
+        }
+    }
 }
 void check_long_tail() {
     Arena space(1<<20);

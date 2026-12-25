@@ -13,6 +13,21 @@ int main() {
         }
         require(policy.stats[1].calls>100,"reject expensive drafts");
     }
+    direct::PrefixPolicy prefix;
+    WidthPolicy fresh;
+    for(int r=1;r<=32;r++) {
+        int n=prefix.budget(r);
+        require(n<=r && (n==8 || n==4 || n==2 || n==1),"unsafe prefix tail");
+    }
+    int high[7]={65000,65000,65000,65000,65000,65000,65000};
+    int weak[7]={5000,65000,65000,32000,25000,4000,8000};
+    require(prefix.select(fresh,high)==8 && prefix.select(fresh,weak)==4,"untrained prefix width");
+    for(int n=0;n<40;n++) prefix.learn(0,high[0],false);
+    require(prefix.select(fresh,high)==4,"learn early mismatch");
+    require(!prefix.reliability[1][3].seen,"unverified suffix must not be scored");
+    require(direct::PrefixPolicy{}.select(fresh,high)==8,"cross-request prefix leak");
+    for(int n=0;n<80;n++) prefix.learn(0,high[0],true);
+    require(prefix.select(fresh,high)==8,"recover from rejections");
     WidthPolicy policy;
     for(int i=0;i<96;i++) {
         int w=policy.choose(8,64);

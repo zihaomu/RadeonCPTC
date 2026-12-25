@@ -14,6 +14,9 @@ struct Prompt {
     int64_t capture_us=0,replays=0;
     int rounds=0,proposed=0,accepted=0;
     WidthPolicy policy;
+    PrefixPolicy prefix;
+    std::array<int,9> kept{};
+    int64_t draft_us=0,verify_us=0,commit_us=0;
     bool eos() const {return tokens.back()==248044 || tokens.back()==248046;}
 };
 struct Staging {
@@ -47,6 +50,8 @@ struct Runner {
     std::unique_ptr<df::Draft> flash;
     std::unique_ptr<JoinTrace> join_trace;
     bool adaptive=enabled("RCPTC_ADAPTIVE");
+    bool confidence=false;
+    bool phases=enabled("RCPTC_TRACE_PHASES");
     bool trace_width=enabled("RCPTC_TRACE_WIDTHS");
     // Width is part of a captured graph's launch shapes and copy lengths.
     std::array<Graph,9> proposer,verifier;
@@ -59,6 +64,8 @@ struct Runner {
         cache(10*size_t(page_count)*sizeof(KVPage)+size_t(requests)*(68<<20)+(8<<20)),
         op(queue.s,scratch),slots(requests,cap),pinned(size_t(block)*4100+4*sizeof(Step)),graphs(requests) {
         if(peer && graph && enabled("RCPTC_TRACE_JOINS")) join_trace=std::make_unique<JoinTrace>();
+        confidence=depth==7 && enabled("RCPTC_PREFIX_WIDTH");
+        if(confidence) adaptive=true;
         step=cache.take<Step>(4);
         table=cache.take<int>(page_count*requests);
         input=cache.take<int>(block);
@@ -218,18 +225,32 @@ struct Runner {
         ++req.replays;
     }
 
-    void speculate(Prompt& req,int limit,int n) {
+    int speculate(Prompt& req,int limit,int n) {
+        auto t0=phases?Clock::now():Clock::time_point{};
+        auto initial_capture=req.capture_us;
         auto& d=*predictor;
         require(n>1 && n<=d.depth+1,"bad speculative width");
         auto s=queue.s;
         stage(req,1);
         execute(proposer[n],req,[&]{
-            if(flash) flash->propose(op,step,input,model,d.drafts,proposal.get(),n-1);
+            if(flash) flash->propose(op,step,input,model,d.drafts,proposal.get(),n-1,confidence);
             else d.propose(op,input,peer,proposal.get(),n-1);
         });
         auto result=static_cast<int*>(pinned.host);
-        check(hipMemcpyAsync(result,d.drafts,(n-1)*sizeof(int),hipMemcpyDeviceToHost,s));
+        int proposed=n-1;
+        check(hipMemcpyAsync(result,d.drafts,proposed*(confidence?2:1)*sizeof(int),hipMemcpyDeviceToHost,s));
         queue.wait();
+        auto t1=phases?Clock::now():Clock::time_point{};
+        auto draft_capture=req.capture_us;
+        std::array<int,7> scores{};
+        req.prefix.head_rows+=proposed;
+        if(confidence) {
+            std::copy_n(result+proposed,proposed,scores.begin());
+            if(n==8) {
+                n=req.prefix.select(req.policy,scores.data());
+                if(n==4) ++req.prefix.shortened;
+            }
+        }
         auto start=req.tokens.size();
         for(int i=0;i<n-1;i++) {
             require(result[i]>=0 && result[i]<vocab_size,"non-finite draft logits");
@@ -239,6 +260,7 @@ struct Runner {
         execute(verifier[n],req,[&]{forward(req.id,n,context,true,false,true);});
         check(hipMemcpyAsync(result,next,n*sizeof(int),hipMemcpyDeviceToHost,s));
         queue.wait();
+        auto t2=phases?Clock::now():Clock::time_point{};
         if(join_trace) join_trace->report(n);
         int keep=0;
         bool end=false;
@@ -247,6 +269,7 @@ struct Runner {
             require(id>=0 && id<vocab_size,"non-finite target logits");
             ++keep;
             bool accepted=i<n-1 && id==req.tokens[start+i];
+            if(confidence && i<n-1) req.prefix.learn(i,scores[i],accepted);
             req.accepted+=accepted;
             end=id==248044 || id==248046;
             if(end || !accepted) break;
@@ -262,9 +285,15 @@ struct Runner {
         check(hipGetLastError());
         queue.wait();
         req.last=Clock::now();
+        if(phases) {
+            req.draft_us+=elapsed(t0,t1)-(draft_capture-initial_capture);
+            req.verify_us+=elapsed(t1,t2)-(req.capture_us-draft_capture);
+            req.commit_us+=elapsed(t2,req.last);
+        }
         if(end || int(req.tokens.size())-req.input>=limit) {
             req.done=true;
         }
+        return n;
     }
     void decode_batch(Prompt* const* prompts,int n) {
         stage(*prompts[0],n,prompts);
@@ -285,7 +314,7 @@ struct Runner {
         bool decode=req.pos>=req.input;
         int rows=decode?1:std::min(budget,req.input-req.pos);
         bool sample=req.pos+rows>=req.input;
-        bool track=decode && predictor && (adaptive || trace_width);
+        bool track=decode && predictor && (adaptive || trace_width || phases);
         auto begin=track?Clock::now():Clock::time_point{};
         size_t before=req.tokens.size();
         auto captured=req.capture_us;
@@ -293,6 +322,14 @@ struct Runner {
             if(!track) return;
             auto us=elapsed(begin,req.last)-(req.capture_us-captured);
             req.policy.observe(width,int(req.tokens.size()-before),us);
+            if(trace_width || phases) ++req.kept[req.tokens.size()-before];
+            if(req.done && (trace_width || phases)) {
+                std::cerr<<"draft_rows="<<req.prefix.head_rows<<" shortened="<<req.prefix.shortened<<" counts=";
+                for(int k=1;k<=8;k++) std::cerr<<(k==1?"":",")<<req.kept[k];
+                if(phases) std::cerr<<" draft_us="<<req.draft_us<<" verify_us="<<req.verify_us
+                                    <<" commit_us="<<req.commit_us;
+                std::cerr<<'\n';
+            }
             if(req.done && trace_width) {
                 for(int w=1;w<=8;w++) {
                     auto& t=req.policy.stats[w];
@@ -304,10 +341,11 @@ struct Runner {
         if(decode && predictor) {
             int remaining=limit-(int(before)-req.input);
             int cap=predictor->depth+1;
-            int width=adaptive?req.policy.choose(cap,remaining):(remaining>=cap?cap:1);
+            int width=confidence?PrefixPolicy::budget(remaining):
+                adaptive?req.policy.choose(cap,remaining):(remaining>=cap?cap:1);
             if(width>1) {
-                speculate(req,limit,width);
-                observe(width);
+                int verified=speculate(req,limit,width);
+                observe(verified);
                 return;
             }
         }

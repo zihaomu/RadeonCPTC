@@ -173,7 +173,8 @@ struct Predictor {
         carry=memory.take<B>(8192);
         work=memory.take<B>(8192);
         verified=memory.take<B>((depth+1)*8192);
-        drafts=memory.take<int>(depth);
+        // Optional DFlash confidence follows the IDs in the same D2H transfer.
+        drafts=memory.take<int>(depth==7?2*depth:depth);
         versions={memory.take<float>((depth+1)*30*(replay?update_size:scan_size)),
                   compact?nullptr:memory.take<float>((depth+1)*30*conv_size),
                   memory.take<float>((depth+1)*(compact?8192:ple_size)),replay,
