@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "../hip/cptc_register.cuh"
 #include "runtime.hpp"
 
 namespace direct {
@@ -46,7 +47,27 @@ __global__ void materialize(const unsigned* codes,const I* book,I* cache,int k,c
     int col=idx/(k/8),offset=idx%(k/8);
     reinterpret_cast<rcptc_device::i2v*>(cache)[idx]=expand_word(codes,book,col,k,offset);
 }
-template<int N,int K,bool Cached,bool Owned=false>
+// Direct stores eight column nibbles per word, unlike the offline
+// pre-transposed projection format. Pair states i and i+4 before bit
+// reversal so both halves enter the existing vector CPTC index function.
+__device__ inline rcptc_device::i2v register_down(const unsigned* codes,int col,int offset) {
+    unsigned w[4];
+#pragma unroll
+    for(int j=0;j<4;j++) w[j]=codes[((col&~127)|((col-j)&127))*64+offset];
+    unsigned lo=0,hi=0;
+#pragma unroll
+    for(int i=0;i<4;i++) {
+        unsigned pair=0;
+#pragma unroll
+        for(int j=0;j<4;j++) pair|=((w[j]>>(i*4))&0x000f000fu)<<(4*j);
+        auto index=rcptc_device::indices(__builtin_bitreverse32(pair));
+        lo|=unsigned(index[1])<<(i*8);
+        hi|=unsigned(index[0])<<(i*8);
+    }
+    return {int(rcptc_device::reg4(lo)),int(rcptc_device::reg4(hi))};
+}
+
+template<int N,int K,bool Cached,bool Owned=false,bool Registers=false>
 __global__ void expert_tiles(const int* ends,const Tile* tiles,Expert bank,
                               const I* x,const float* xs,B* y,int pitch,int offset,int rank,const int* tokens) {
     using namespace rcptc_device;
@@ -58,8 +79,8 @@ __global__ void expert_tiles(const int* ends,const Tile* tiles,Expert bank,
     if constexpr(Owned) {
         if(e/128!=rank) return;
         e%=128;
-        if(tokens) input=tokens[input];
     }
+    if(tokens) input=tokens[input];
     auto scales=bank.scales+e*(N+K/128);
     f8v acc{};
     for(int g=0;g<K/128;g++) {
@@ -68,7 +89,10 @@ __global__ void expert_tiles(const int* ends,const Tile* tiles,Expert bank,
         for(int i=0;i<8;i++) {
             int word=g*16+i*2+lane/16;
             i2v weights;
-            if constexpr(Cached) {
+            if constexpr(Registers) {
+                static_assert(K==512 && !Cached && !Owned);
+                weights=register_down(bank.codes+size_t(e)*N*K/8,col+frag_c(lane),word);
+            } else if constexpr(Cached) {
                 weights=reinterpret_cast<const i2v*>(bank.cache)[((e*N+col+frag_c(lane))*(K/8))+word];
             } else {
                 weights=expand_word(bank.codes+size_t(e)*N*K/8,bank.book,col+frag_c(lane),K,word);

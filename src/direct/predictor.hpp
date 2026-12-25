@@ -76,7 +76,7 @@ inline void screen_blocks(hipStream_t s,ExactScreen& index,const B* x,Matrix w,B
 inline void vocabulary(Peer& peer,Math& op,const B* x,Matrix lm,int* next,int m,ExactScreen* screen) {
     auto& worker=*peer.worker;
     size_t bytes=m*2048*sizeof(B), reply=m*sizeof(Candidate);
-    require(((m>=1 && m<=4) || (m==8 && peer.wide && !lm.packed)) && lm.n==vocab_size/2 && bytes<=peer.capacity &&
+    require(((m>=1 && m<=4) || ((m==6 || m==8) && peer.wide && !lm.packed)) && lm.n==vocab_size/2 && bytes<=peer.capacity &&
             reply*(shard_groups+1)<=peer.capacity,"invalid TP2 vocabulary packet");
     auto logits=op.scratch.take<B>(m*lm.n);
     auto blocks=op.scratch.take<Candidate>(m*shard_groups);
@@ -89,6 +89,7 @@ inline void vocabulary(Peer& peer,Math& op,const B* x,Matrix lm,int* next,int m,
         if(m==2) verify_mv<2><<<grid,256,0,stream>>>(a,w,y);
         if(m==3) verify_mv<3><<<grid,256,0,stream>>>(a,w,y);
         if(m==4) verify_mv<4><<<grid,256,0,stream>>>(a,w,y);
+        if(m==6) verify_mv<6><<<grid,256,0,stream>>>(a,w,y);
         if(m==8) verify_mv<8><<<grid,256,0,stream>>>(a,w,y);
         check(hipGetLastError());
     };
@@ -121,7 +122,7 @@ inline void sample_rows(Math& op,const Layer& head,Matrix lm,const B* h,int* nex
                         ExactScreen* screen=nullptr,const ProposalHead* proposal=nullptr) {
     // Project all eight positions in a single traversal of each BF16
     // vocabulary shard. The W8A8 workspace still holds four rows.
-    if(m>4 && !(m==8 && op.wide && !lm.packed)) {
+    if(m>4 && !((m==6 || m==8) && op.wide && !lm.packed)) {
         sample_rows(op,head,lm,h,next,4,peer,screen);
         sample_rows(op,head,lm,h+4*8192,next+4,m-4,peer,screen);
         return;

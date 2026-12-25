@@ -94,10 +94,16 @@ static int open_model(const char* path,const rc_config* cfg,rcptc_engine** out,c
     *out=nullptr;
     if(!path || !cfg || cfg->abi!=RC_ABI || cfg->size!=sizeof(*cfg)) return fail("invalid ABI");
     auto c=*cfg;
-    if(!c.context || c.context>RC_DIRECT_MAX_CONTEXT || !c.chunk || c.chunk>1024 || !c.slots || c.slots>16 ||
+    if(!c.context || c.context>RC_DIRECT_MAX_CONTEXT || !c.chunk || c.chunk>4096 || !c.slots || c.slots>16 ||
        !c.tp || c.tp>2 || c.mtp>3 || c.graph>1 || c.bf16_index>1 || c.packed>1 ||
        (c.mtp && (c.slots!=1 || c.chunk<=c.mtp)) || (c.tp==2 && c.packed))
         return fail("unsupported Direct configuration");
+    KernelRegistry registry;
+    try {registry=KernelRegistry::environment();}
+    catch(const std::exception& ex) {return fail(ex.what());}
+    if(c.chunk>1024 && !registry.trunk && !registry.automatic)
+        return fail("large MoE chunks require RCPTC_TRUNK_ROWS or RCPTC_REGISTRY=auto");
+    if(registry.fixed_width && !draft) return fail("fixed verification width requires DFlash2");
     if(draft) {
         if(!*draft || c.mtp || c.slots!=1 || c.chunk<8) return fail("DFlash2 requires one slot, no MTP and chunk >= 8");
         c.mtp=7;

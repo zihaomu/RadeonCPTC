@@ -60,7 +60,7 @@ int main(int argc,char** argv) try {
             require(i+1<argc,"missing option value");
             if(key=="--max-new") limit=number(argv[++i],1,262144);
             else if(key=="--context") context=number(argv[++i],1,RC_DIRECT_MAX_CONTEXT);
-            else if(key=="--chunk") chunk=number(argv[++i],1,1024);
+            else if(key=="--chunk") chunk=number(argv[++i],1,4096);
             else if(key=="--dflash2") draft=argv[++i];
             else if(key=="--mtp") depth=number(argv[++i],0,3);
             else if(key=="--tp") tp=number(argv[++i],1,2);

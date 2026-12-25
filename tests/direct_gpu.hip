@@ -163,6 +163,54 @@ void check_mv() {
     materialize<<<dim3(N*K/8/256,8),256>>>(bank.codes,bank.book,cache,K,offsets);
     bank.cache=cache;
     auto candidate=space.take<B>(8*N);
+    if constexpr(K==512) {
+        expert_tiles<N,K,false,false,true><<<dim3(N/64,8),128>>>(
+            offsets,tiles,bank,quant,gain,candidate,N,0,0,nullptr);
+        require(host(ref,8*N)==host(candidate,8*N),"register CPTC4 WMMA drift");
+        // All eight verifier positions may route to the same expert.
+        std::vector<int> uniform(256,8);
+        auto same=load(uniform);
+        pack_tiles<<<1,256>>>(same,tiles);
+        tile_mm<N,K,false>(nullptr,same,tiles,8,bank,quant,gain,got);
+        expert_tiles<N,K,false,false,true><<<dim3(N/64,8),128>>>(
+            same,tiles,bank,quant,gain,candidate,N,0,0,nullptr);
+        require(host(got,8*N)==host(candidate,8*N),"eight active register rows drift");
+        pack_tiles<<<1,256>>>(offsets,tiles);
+    } else {
+        std::vector<int> mapping{3,1,3,1,0,2,2,0};
+        for(bool single:{false,true}) {
+            if(single) std::fill(mapping.begin(),mapping.end(),0);
+            std::vector<I> repeated(8*K);
+            std::vector<float> gains(8*K/128);
+            for(int i=0;i<8;i++) {
+                std::copy_n(a.data()+mapping[i]*K,K,repeated.data()+i*K);
+                std::copy_n(xs.data()+mapping[i]*K/128,K/128,gains.data()+i*K/128);
+            }
+            tile_mm<N,K,false>(nullptr,offsets,tiles,8,bank,load(repeated),load(gains),got);
+            auto map=load(mapping);
+            // Protected experts still consume BF16, even when their route
+            // shares the same token as several quantized experts.
+            std::vector<B> original(4*K),distributed(8*K);
+            for(auto& v:original) v=pack_bf(float(int(rng()%11)-5));
+            for(int i=0;i<8;i++) std::copy_n(original.data()+mapping[i]*K,K,distributed.data()+i*K);
+            Matrix protect{load(original),4,K};
+            std::vector<int> uniform(256,8);
+            auto range=load(uniform);
+            auto dup=load(distributed);
+            auto ref_test=space.take<B>(64);
+            protected_mv<<<dim3(1,8),256>>>(dup,Matrix{dup,8,K},candidate,range,0);
+            protected_mv<<<dim3(1,8),256>>>(protect.data,Matrix{dup,8,K},ref_test,range,0,map);
+            require(host(candidate,64)==host(ref_test,64),"protected BF16 token remap");
+            tile_mm<N,K,false>(nullptr,offsets,tiles,8,bank,quant,gain,candidate,N,0,0,map);
+            require(host(got,8*N)==host(candidate,8*N),"routed GU drift");
+            tile_mm<N,K,true>(nullptr,offsets,tiles,8,bank,quant,gain,candidate,N,0,0,map);
+            require(host(got,8*N)==host(candidate,8*N),"cached GU drift");
+            if(single) {
+                expert_mv<N,K><<<dim3(N/8,8),128>>>(bank,routes,routes,quant,gain,candidate,true);
+                require(host(got,8*N)==host(candidate,8*N),"single token GU drift");
+            }
+        }
+    }
     tile_mm<N,K,true>(nullptr,offsets,tiles,8,bank,quant,gain,candidate);
     require(host(ref,8*N)==host(candidate,8*N),"cached tiles differ from WMMA");
     tile_mm<N,K,false>(nullptr,offsets,tiles,8,bank,quant,gain,got);
@@ -547,7 +595,7 @@ void check_heads() {
     }
     require(skipped>0,"head screen skipped no logits");
     require(tiled.tiled && !screen.tiled && tiled.weight_bytes==screen.weight_bytes,"screen storage");
-    for(int count:{1,2,3,4,8}) {
+    for(int count:{1,2,3,4,6,8}) {
         screen.project(nullptr,x,lm,out,count);
         auto narrow=host(out,n*count);
         require(std::equal(narrow.begin(),narrow.end(),got.begin()),"screen width changes candidates");
@@ -590,12 +638,31 @@ void check_heads() {
     check(hipMemcpy(x,rows.data(),rows.size()*sizeof(B),hipMemcpyHostToDevice));
     ProposalHead head(lm,nullptr);
     Math op(nullptr,space);
-    for(int count:{1,3,7}) {
+    for(int count:{1,3,5,7}) {
         auto values=host(head.project(op,x,count),count*n);
         for(int c=0;c<n;c++) {
             int sum=0;
             for(int i=0;i<k;i++) sum+=int(unpack(weights[c*k+i]));
             for(int r=0;r<count;r++) require(values[r*n+c]==pack_bf(float(sum)),"Q4 proposal dot differs");
+        }
+    }
+    // All four 2-bit levels in non-symmetric order with different group
+    // gains. Leave the first column zero to test the degenerate codebook.
+    for(int j=0;j<n*k;j++) {
+        int q=2*int(rng()%4)-3;
+        weights[j]=pack_bf(j<k?0.f:float(q*(1+j/128%3)));
+    }
+    for(int j=0;j<m*k;j++) rows[j]=pack_bf((j*7+j/k)%3?-1.f:1.f);
+    check(hipMemcpy(lm.data,weights.data(),weights.size()*sizeof(B),hipMemcpyHostToDevice));
+    check(hipMemcpy(x,rows.data(),rows.size()*sizeof(B),hipMemcpyHostToDevice));
+    ProposalHead two(lm,nullptr,true);
+    require(two.storage.used<head.storage.used,"W2 allocation");
+    for(int count:{1,3,5,7}) {
+        auto values=host(two.project(op,x,count),count*n);
+        for(int r=0;r<count;r++) for(int c=0;c<n;c++) {
+            int sum=0;
+            for(int i=0;i<k;i++) sum+=int(unpack(weights[c*k+i])*unpack(rows[r*k+i]));
+            require(values[r*n+c]==pack_bf(float(sum)),"W2 proposal dot differs");
         }
     }
 }
@@ -802,6 +869,8 @@ void check_join() {
     auto v=data(m*dim);
     auto x=data(m*8192),y=data(m*8192);
     auto z=a.take<float>(m*8192),u=a.take<float>(m*8192);
+    auto original=data(m*8192);
+    check(hipMemcpy(original,h,m*8192*sizeof(B),hipMemcpyDeviceToDevice));
     inject<<<m*32,256>>>(h,g,v);
     norm_hc<<<m*4,256>>>(h,w,x,z);
     auto cached=data(m*8192);
@@ -813,6 +882,19 @@ void check_join() {
     require(host(h,m*8192)==host(cached,m*8192),"HC cached residual");
     require(host(h,m*8192)==host(fused,m*8192) && host(x,m*8192)==host(y,m*8192)
             && host(z,m*8192)==host(u,m*8192),"HC cached norm drift");
+    auto q=a.take<I>(m*8192),expected=a.take<I>(m*8192);
+    auto gain=a.take<float>(m),target=a.take<float>(m);
+    quantize_rows<<<m,256>>>(x,expected,target,8192);
+    hc_norm_pack<<<m,256>>>(original,w,y,u,q,gain,original,g,v);
+    require(host(h,m*8192)==host(original,m*8192) && host(x,m*8192)==host(y,m*8192) &&
+            host(z,m*8192)==host(u,m*8192) && host(q,m*8192)==host(expected,m*8192) &&
+            host(gain,m)==host(target,m),"HC packed norm drift");
+    Matrix down{data(256*8192),256,8192};
+    auto quant=quantize_dense({&down});
+    auto scalar=a.take<B>(m*256),tiled=a.take<B>(m*256);
+    dense_i8<m><<<32,256>>>(down,scalar,q,gain);
+    hc_packed_mm<<<dim3(4,1),128>>>(down,q,gain,tiled,m);
+    require(host(scalar,m*256)==host(tiled,m*256),"HC int8 WMMA drift");
     std::vector<int> ids(m*8),inverse(m*8);
     std::vector<float> gates(m*8);
     for(int i=0;i<m*8;i++) {
@@ -1006,6 +1088,33 @@ void check_shared_keys() {
     check(hipGetLastError());
     a=host(ref,n);b=host(val,n);
     require(!std::memcmp(a.data(),b.data(),n*sizeof(float)),"grouped value mismatch");
+    auto matches=space.take<int>(m*match_stride);
+    auto gates=space.take<B>(m*8192),lhs=space.take<B>(m*4096),rhs=space.take<B>(m*4096);
+    check(hipMemset(gates,0,m*8192*sizeof(B)));
+    for(int pos:{1,62,2046,2047,2050,2180}) for(int rows:{3,4}) {
+        step.pos=pos;
+        check(hipMemcpy(const_cast<Step*>(cache.step),&step,sizeof(step),hipMemcpyHostToDevice));
+        for(int r=0;r<rows;r++) {
+            int visible=pos+r+1,groups=std::min(512,visible/4);
+            for(int j=0;j<groups;j++) {
+                int id=r==1?(j+7)%groups:j;
+                if(r==1 && j==0 && visible>=2052) id=512;
+                for(int d=0;d<4;d++) index[r*window+j*4+d]=id*4+d;
+            }
+            for(int k=0;k<visible%4;k++) index[r*window+groups*4+k]=visible/4*4+k;
+        }
+        check(hipMemcpy(ids,index.data(),index.size()*sizeof(int),hipMemcpyHostToDevice));
+        for(auto p:{reference,shared}) check(hipMemset(p,0xff,size*sizeof(float)));
+        for(auto p:{ref,val}) check(hipMemset(p,0xff,n*sizeof(float)));
+        reduce_attention(nullptr,cache,ids,query,gates,reference,ref,lhs,window,rows,0,16,false);
+        reduce_attention(nullptr,cache,ids,query,gates,shared,val,rhs,window,rows,0,16,false,matches);
+        check(hipGetLastError());
+        auto la=host(reference,size),lb=host(shared,size);
+        auto va=host(ref,n),vb=host(val,n);
+        require(!std::memcmp(la.data(),lb.data(),size*sizeof(float)) &&
+                !std::memcmp(va.data(),vb.data(),n*sizeof(float)) &&
+                host(lhs,rows*4096)==host(rhs,rows*4096),"paired QSA drift");
+    }
 }
 
 // Tie order, final partial vocabulary tile and a context-dependent walk.
@@ -1219,7 +1328,7 @@ int main() try {
     check_window_tiles();
     check_i8();
     check_gdn_projection<1>();check_gdn_projection<2>();
-    check_gdn_projection<3>();check_gdn_projection<4>();check_gdn_projection<8>();
+    check_gdn_projection<3>();check_gdn_projection<4>();check_gdn_projection<6>();check_gdn_projection<8>();
     check_mv<1024,2048>();
     check_mv<2048,512>();
     check_selection();
@@ -1231,7 +1340,7 @@ int main() try {
     check_trials();
     check_commit<16>();check_commit<32>();
     check_shared_branch<1>();check_shared_branch<2>();check_shared_branch<3>();
-    check_shared_branch<4>();check_shared_branch<8>();
+    check_shared_branch<4>();check_shared_branch<6>();check_shared_branch<8>();
     check_ownership();
     check_publication();
     check_published_graph();
@@ -1242,7 +1351,7 @@ int main() try {
     check_path();
     check_rerank();
     check_long_tail();
-    check_hc<8>();
+    check_hc<6>();check_hc<8>();
     check_vocabulary();
     check_hc<1>();check_hc<2>();check_hc<3>();check_hc<4>();
     check_shared_keys();

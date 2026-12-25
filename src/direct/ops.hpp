@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "runtime.hpp"
+#include "kernel_registry.hpp"
 #include <type_traits>
 namespace direct {
 using Vec = B __attribute__((ext_vector_type(8)));
@@ -97,6 +98,7 @@ template<class F> inline void short_rows(int rows,F launch) {
         case 2: launch(std::integral_constant<int,2>{});break;
         case 3: launch(std::integral_constant<int,3>{});break;
         case 4: launch(std::integral_constant<int,4>{});break;
+        case 6: launch(std::integral_constant<int,6>{});break;
         case 8: launch(std::integral_constant<int,8>{});break;
         default: throw std::runtime_error("invalid short projection width");
     }
@@ -171,7 +173,11 @@ __global__ void quantize_rows(const B* x,I* out,float* scales,int k) {
         out[i]=I(fminf(127.f,fmaxf(-127.f,nearbyintf(f(x[i])*inv))));
 }
 template<int Rows>
-__global__ void dense_i8(Matrix w,B* y) {
+__global__ void dense_i8(Matrix w,B* y,const I* values=nullptr,const float* scales=nullptr) {
+    if(!values) {
+        values=w.workspace->values;
+        scales=w.workspace->scale;
+    }
     int j=blockIdx.x*8+threadIdx.x/32,lane=threadIdx.x%32;
     if(j>=w.n) return;
     int acc[Rows]{};
@@ -179,14 +185,14 @@ __global__ void dense_i8(Matrix w,B* y) {
         int a=*reinterpret_cast<const int*>(w.packed+size_t(j)*w.k+i);
 #pragma unroll
         for(int r=0;r<Rows;r++) {
-            int v=*reinterpret_cast<const int*>(w.workspace->values+r*w.k+i);
+            int v=*reinterpret_cast<const int*>(values+r*w.k+i);
             acc[r]=__builtin_amdgcn_sudot4(true,a,true,v,acc[r],false);
         }
     }
 #pragma unroll
     for(int r=0;r<Rows;r++) {
         for(int d=16;d;d/=2) acc[r]+=__shfl_xor(acc[r],d,32);
-        if(!lane) y[r*w.n+j]=b(float(acc[r])*w.scale[j]*w.workspace->scale[r]);
+        if(!lane) y[r*w.n+j]=b(float(acc[r])*w.scale[j]*scales[r]);
     }
 }
 inline void linear_i8(hipStream_t stream,const B* x,Matrix w,B* y,int m) {
@@ -202,6 +208,7 @@ inline void linear_i8(hipStream_t stream,const B* x,Matrix w,B* y,int m) {
 }
 
 struct Math {
+    KernelRegistry registry=KernelRegistry::environment();
     bool strict=false;
     bool local_norm=enabled("RCPTC_LOCAL_NORM");
     bool shared_fuse=enabled("RCPTC_SHARED_FUSE");
@@ -211,8 +218,9 @@ struct Math {
     bool wave_select=enabled("RCPTC_QSA_WAVES");
     bool qsa_project=enabled("RCPTC_QSA_PROJECT");
     bool hc_wave=enabled("RCPTC_HC_WAVE");
+    bool hc_prefill_i8=enabled("RCPTC_HC_PREFILL_I8");
     bool short_projection(int rows) const {
-        return rows==1 || (strict && (rows<=4 || rows==8));
+        return rows==1 || (strict && (rows<=4 || rows==6 || rows==8));
     }
     bool fuse_hc=enabled("RCPTC_HC_JOIN");
     bool wide=enabled("RCPTC_WIDE_VERIFY");
@@ -230,6 +238,8 @@ struct Math {
             if(quad8 && !(w.n%16) && !(w.k%256))
                 quad_mv8<<<w.n/16,128,0,s>>>(x,w,y);
             else verify_mv<8><<<(w.n+7)/8,256,0,s>>>(x,w,y);
+        } else if(strict && rows==6 && !w.packed) {
+            verify_mv<6><<<(w.n+7)/8,256,0,s>>>(x,w,y);
         } else if(strict && rows>4) {
             linear(x,w,y,4);
             linear(x+4*w.k,w,y+4*w.n,rows-4);
@@ -296,6 +306,68 @@ __global__ void norm_hc(const B* h,const B* w,B* flat,float* z,
         float v=input*inv*(1+f(w[(base+i)%8192]));
         z[base+i]=v;
         flat[base+i]=b(v);
+    }
+}
+// A token needs four independent RMS reductions but only one activation
+// scale. Keep all rounded inputs in registers until that scale is known.
+__global__ void hc_norm_pack(const B* h,const B* w,B* flat,float* z,I* packed,float* scales,
+                             B* updated,const B* gates,const B* value) {
+    int r=blockIdx.x,t=threadIdx.x;
+    B rounded[32];
+    float peak=0;
+#pragma unroll
+    for(int stream=0;stream<4;stream++) {
+        int base=r*8192+stream*2048;
+        float a[8],sum=0;
+        float weight=updated?2*sigmoid(roundb(f(gates[r*4+stream])/4)):0.f;
+#pragma unroll
+        for(int j=0;j<8;j++) {
+            int i=t+j*256;
+            B v=h[base+i];
+            if(updated) {
+                v=b(f(v)+weight*f(value[r*2048+i]));
+                updated[base+i]=v;
+            }
+            a[j]=f(v);
+            sum+=a[j]*a[j];
+        }
+        float inv=rsqrtf(reduce(sum)/2048+1.e-6f);
+#pragma unroll
+        for(int j=0;j<8;j++) {
+            int i=t+j*256;
+            float v=a[j]*inv*(1+f(w[stream*2048+i]));
+            z[base+i]=v;
+            B q=b(v);
+            if(flat) flat[base+i]=q;
+            rounded[stream*8+j]=q;
+            peak=fmaxf(peak,fabsf(f(q)));
+        }
+    }
+    float scale=reduce<true>(peak)/127.f;
+    if(!t) scales[r]=scale;
+    float inv=scale>0?1.f/scale:0.f;
+#pragma unroll
+    for(int i=0;i<32;i++)
+        packed[r*8192+t+i*256]=I(fminf(127.f,fmaxf(-127.f,nearbyintf(f(rounded[i])*inv))));
+}
+// HC down has a fixed 8192 x 256 projection and one scale per output.
+// Accumulate the entire dot in signed INT32 before applying either scale.
+__global__ void hc_packed_mm(Matrix w,const I* x,const float* xs,B* y,int rows) {
+    using namespace rcptc_device;
+    int lane=threadIdx.x%32,row=blockIdx.y*16+frag_c(lane);
+    int col=blockIdx.x*64+(threadIdx.x/32)*16;
+    auto a=reinterpret_cast<const i2v*>(x)+min(row,rows-1)*1024;
+    auto weights=reinterpret_cast<const i2v*>(w.packed)+(col+frag_c(lane))*1024;
+    f8v acc{};
+#pragma unroll 4
+    for(int j=0;j<1024;j+=2) {
+        int i=j+lane/16;
+        acc=mma_i8(weights[i],a[i],acc);
+    }
+    i8v ints=__builtin_bit_cast(i8v,acc);
+    if(row<rows) for(int j=0;j<8;j++) {
+        int c=col+acc_row(lane,j);
+        y[row*256+c]=b(float(ints[j])*w.scale[c]*xs[row]);
     }
 }
 // Both HC projections read the same 8192 normalized channels. One block
@@ -395,14 +467,23 @@ __global__ void hc_parallel(const B* hidden,const B* up,const float* z,B* x) {
 inline void hc(Math& op,const Layer& l,const std::string& p,const B* h,B* x,B* g,int m,
                B* updated=nullptr,const B* value=nullptr) {
     Mark mark(op.scratch);
-    auto flat=op.scratch.take<B>(m*8192);
+    auto down=l.get(p+"hc_down");
+    // Keep prefill precision independent of fusion. The split and fused
+    // W8 variants share the same INT32 projection and BF16 boundary.
+    bool int8=down.packed && (op.strict || m==1 || op.hc_prefill_i8);
+    bool pack=int8 && op.registry.pack_hc(m,op.strict);
+    bool prefill=int8 && m>1 && !op.strict;
+    auto flat=(pack && !g)?nullptr:op.scratch.take<B>(m*8192);
     auto z=op.scratch.take<float>(m*8192);
     auto norm=l.get(p+"hc_norm").data;
-    if(op.local_norm) norm_hc<true><<<m*4,256,0,op.s>>>(h,norm,flat,z,updated,g,value);
+    auto values=(pack || prefill)?op.scratch.take<I>(m*8192):nullptr;
+    auto scales=(pack || prefill)?op.scratch.take<float>(m):nullptr;
+    if(pack) hc_norm_pack<<<m,256,0,op.s>>>(h,norm,flat,z,values,scales,updated,g,value);
+    else if(op.local_norm || op.registry.hc(m))
+        norm_hc<true><<<m*4,256,0,op.s>>>(h,norm,flat,z,updated,g,value);
     else norm_hc<<<m*4,256,0,op.s>>>(h,norm,flat,z,updated,g,value);
-    auto down=l.get(p+"hc_down");
     auto hidden=op.scratch.take<B>(m*256);
-    bool fused=g && !down.packed && (m==1 || (op.strict && (m<=4 || m==8)));
+    bool fused=g && !down.packed && (m==1 || (op.strict && (m<=4 || m==6 || m==8)));
     if(fused) {
         auto inject=l.get(p+"hc_inject");
         short_rows(m,[&](auto size) {
@@ -412,7 +493,14 @@ inline void hc(Math& op,const Layer& l,const std::string& p,const B* h,B* x,B* g
                 flat,down.data,inject.data,hidden,g);
         });
     } else {
-        op.linear(flat,down,hidden,m);
+        if(pack && (m==1 || op.strict)) {
+            short_rows(m,[&](auto size) {
+                dense_i8<decltype(size)::value><<<32,256,0,op.s>>>(down,hidden,values,scales);
+            });
+        } else if(prefill) {
+            if(!pack) quantize_rows<<<m,256,0,op.s>>>(flat,values,scales,8192);
+            hc_packed_mm<<<dim3(4,(m+15)/16),128,0,op.s>>>(down,values,scales,hidden,m);
+        } else op.linear(flat,down,hidden,m);
         silu_quarter<<<m,256,0,op.s>>>(hidden);
     }
     auto up=l.get(p+"hc_up");

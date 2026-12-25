@@ -127,7 +127,7 @@ __global__ void shortlist(const B* logits,Candidate* parts,Candidate* winners) {
         if(local[a].id==best.id) local[a]={-INFINITY,vocab_size};
     }
 }
-// INT4 proposes the candidate set. Re-evaluate only those words using
+// The low-bit head proposes the candidate set. Re-evaluate only those words using
 // the frozen BF16 LM head and the draft hidden rows, before applying
 // predecessor bias. No target state or unverified token is committed.
 __global__ void rescore(const B* x,Matrix lm,const B* upper,Candidate* choices,bool striped=false) {
@@ -287,9 +287,9 @@ struct Draft {
     B* taps;
     Matrix fc,hidden,norm_w,proj,pred,succ,lm;
     Block layers[5];
-    Draft(const char* path,int chunk,const Model& model,Peer* peer,bool q4):
-        rerank(q4 && enabled("RCPTC_DRAFT_RERANK")),striped(peer && peer->striped),
-        extra_weights(!peer?0:!q4?size_t(vocab_size)*4096:rerank?size_t(vocab_size)*2048:0),
+    Draft(const char* path,int chunk,const Model& model,Peer* peer,bool compressed_head):
+        rerank(compressed_head && enabled("RCPTC_DRAFT_RERANK")),striped(peer && peer->striped),
+        extra_weights(!peer?0:!compressed_head?size_t(vocab_size)*4096:rerank?size_t(vocab_size)*2048:0),
         storage(bytes+size_t(chunk)*20480+(16<<20)+extra_weights) {
         require(!path_search || !lookup,"draft path and lookup select different policies");
         auto trace=option("RCPTC_TEACHER_TRACE");
@@ -332,7 +332,7 @@ struct Draft {
             // cross-device exchange on every draft position.
             upper=storage.take<B>(extra_weights/sizeof(B));
             check(hipMemcpyPeer(upper,0,peer->worker->lm.data,1,extra_weights));
-        } else if(peer && !q4) {
+        } else if(peer && !compressed_head) {
             // The selector needs a global top-16, not the two target argmaxes.
             size_t half=size_t(vocab_size/2)*2048;
             lm={storage.take<B>(half*2),vocab_size,2048};
@@ -341,9 +341,9 @@ struct Draft {
             if(striped) swap_strips(lm.data,vocab_size/2);
         }
     }
-    void seed(Math& op,const Step* step,int rows) {
+    void seed(Math& op,const Step* step,int rows,int offset=0) {
         Mark reset(op.scratch);
-        auto c=op.proj(taps,fc,rows);
+        auto c=op.proj(taps+offset*10240,fc,rows);
         norm<<<rows,256,0,op.s>>>(c,hidden.data,c);
         for(auto& l:layers) {
             Mark layer(op.scratch);
@@ -355,37 +355,40 @@ struct Draft {
     void propose(Math& op,const Step* step,const int* input,const Model& model,int* drafts,const ProposalHead* head,int count,bool confidence=false) {
         Mark reset(op.scratch);
         auto s=op.s;
-        auto x=op.scratch.take<B>(block*2048);
-        embed<<<block*8,256,0,s>>>(input,model.embed.data,x);
+        // A causal checkpoint may skip unrequested masks. A bidirectional
+        // block must keep all eight positions, including when verifying six.
+        int width=causal && count==5?6:block;
+        auto x=op.scratch.take<B>(width*2048);
+        embed<<<width*8,256,0,s>>>(input,model.embed.data,x);
         for(auto& l:layers) {
             Mark layer(op.scratch);
-            auto z=op.scratch.take<B>(block*2048);
-            auto a=op.scratch.take<B>(block*2048);
-            norm<<<block,256,0,s>>>(x,l.an.data,z);
-            auto delta=op.proj(z,l.ac,block);
-            conv<<<block*8,256,0,s>>>(z,delta,l.ab.data,a,false);
-            auto q=op.proj(a,l.q,block);
-            auto k=op.proj(a,l.k,block);
-            auto v=op.proj(a,l.v,block);
-            rotary<<<dim3(18,block),128,0,s>>>(step,l.cache,k,v,l.kn.data,q,l.qn.data);
-            auto p=op.scratch.take<float>(block*16*pitch);
-            score<<<dim3(pitch/8,16,block),256,0,s>>>(step,l.cache,q,p,causal);
-            normalize<<<block*16,256,0,s>>>(step,p,causal);
-            values<<<block*16,1024,0,s>>>(step,l.cache,p,a,causal);
-            op.linear(a,l.o,z,block);
-            conv<<<block*8,256,0,s>>>(z,delta+256,l.ab.data+4096,x,true);
-            norm<<<block,256,0,s>>>(x,l.fn.data,z);
-            delta=op.proj(z,l.fc,block);
-            conv<<<block*8,256,0,s>>>(z,delta,l.fb.data,a,false);
-            auto g=op.proj(a,l.gate,block);
-            auto up=op.proj(a,l.up,block);
-            gate<<<block*24,256,0,s>>>(g,up);
-            op.linear(up,l.down,z,block);
-            conv<<<block*8,256,0,s>>>(z,delta+256,l.fb.data+4096,x,true);
+            auto z=op.scratch.take<B>(width*2048);
+            auto a=op.scratch.take<B>(width*2048);
+            norm<<<width,256,0,s>>>(x,l.an.data,z);
+            auto delta=op.proj(z,l.ac,width);
+            conv<<<width*8,256,0,s>>>(z,delta,l.ab.data,a,false);
+            auto q=op.proj(a,l.q,width);
+            auto k=op.proj(a,l.k,width);
+            auto v=op.proj(a,l.v,width);
+            rotary<<<dim3(18,width),128,0,s>>>(step,l.cache,k,v,l.kn.data,q,l.qn.data);
+            auto p=op.scratch.take<float>(width*16*pitch);
+            score<<<dim3(pitch/8,16,width),256,0,s>>>(step,l.cache,q,p,causal);
+            normalize<<<width*16,256,0,s>>>(step,p,causal);
+            values<<<width*16,1024,0,s>>>(step,l.cache,p,a,causal);
+            op.linear(a,l.o,z,width);
+            conv<<<width*8,256,0,s>>>(z,delta+256,l.ab.data+4096,x,true);
+            norm<<<width,256,0,s>>>(x,l.fn.data,z);
+            delta=op.proj(z,l.fc,width);
+            conv<<<width*8,256,0,s>>>(z,delta,l.fb.data,a,false);
+            auto g=op.proj(a,l.gate,width);
+            auto up=op.proj(a,l.up,width);
+            gate<<<width*24,256,0,s>>>(g,up);
+            op.linear(up,l.down,z,width);
+            conv<<<width*8,256,0,s>>>(z,delta+256,l.fb.data+4096,x,true);
         }
-        norm<<<block,256,0,s>>>(x,norm_w.data,x);
-        auto logits=head?head->project(op,x+2048,count):op.proj(x,lm,block)+vocab_size;
-        auto hp=op.proj(x,proj,block);
+        norm<<<width,256,0,s>>>(x,norm_w.data,x);
+        auto logits=head?head->project(op,x+2048,count):op.proj(x,lm,width)+vocab_size;
+        auto hp=op.proj(x,proj,width);
         auto parts=op.scratch.take<Candidate>((block-1)*groups*top);
         auto best=op.scratch.take<Candidate>((block-1)*top);
         shortlist<false><<<dim3(groups,count),256,0,s>>>(logits,parts,best);

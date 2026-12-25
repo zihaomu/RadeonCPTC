@@ -184,15 +184,41 @@ __device__ inline float dequant(int code,float scale) {
 // Each i4r K head serves eight query heads. Decode its eight packed
 // nibbles once per wave, then keep the original FP32 FMA and wave order
 // independently for every query. No changes to the causal ID list.
+// Match complete four-token groups by ID, including groups at different
+// ranks. Each row is unique by construction. Partial tails stay private.
+constexpr int match_stride=512;
+__global__ void match_groups(KV cache,const int* ids,int* matches,int rows) {
+    __shared__ int slots[1024];
+    int r=blockIdx.x*2,t=threadIdx.x;
+    slots[t]=slots[512+t]=-1;
+    matches[r*match_stride+t]=-1;
+    if(r+1>=rows) return;
+    matches[(r+1)*match_stride+t]=-1;
+    int visible=cache.step->pos+cache.offset+r+1;
+    __syncthreads();
+    if(t<min(512,visible/4)) {
+        unsigned key=unsigned(ids[r*window+4*t])/4;
+        unsigned pos=(key*2654435761u)>>22;
+        while(atomicCAS(slots+pos,-1,t)!=-1) pos=(pos+1)&1023;
+    }
+    __syncthreads();
+    if(t<min(512,(visible+1)/4)) {
+        int id=ids[(r+1)*window+4*t];
+        unsigned pos=(unsigned(id/4)*2654435761u)>>22;
+        while(slots[pos]!=-1) {
+            int other=slots[pos];
+            if(ids[r*window+4*other]==id) {
+                matches[r*match_stride+other]=t;
+                matches[(r+1)*match_stride+t]=other;
+                break;
+            }
+            pos=(pos+1)&1023;
+        }
+    }
+}
 template<int Heads>
-__global__ void attention_scores(KV cache,const int* ids,const B* q,float* logits,int first=0) {
-    static_assert(Heads>0 && 8%Heads==0);
-    int r=blockIdx.y,h=first+blockIdx.z*Heads,j=blockIdx.x*8+threadIdx.x/32,t=threadIdx.x%32;
-    if(j>=length(cache.step->pos+cache.offset+r+1)) return;
-    int id=ids[r*window+j];
-    auto row=cache.page(id).kv[id%page_size][h/8];
-    float scale=__half2float(reinterpret_cast<const __half*>(row+256)[0]);
-    unsigned bits=reinterpret_cast<const unsigned*>(row)[t];
+__device__ inline void score_key(const B* q,float* logits,int r,int h,int j,int t,
+                                 unsigned bits,float scale) {
     Vec query[Heads];
 #pragma unroll
     for(int u=0;u<Heads;u++) query[u]=reinterpret_cast<const Vec*>(q)[(r*16+h+u)*32+t];
@@ -208,6 +234,26 @@ __global__ void attention_scores(KV cache,const int* ids,const B* q,float* logit
         float value=wave_sum(dot[u]);
         if(!t) logits[(r*16+h+u)*window+j]=roundb(value)/16;
     }
+}
+template<int Heads,bool Pair=false>
+__global__ void attention_scores(KV cache,const int* ids,const B* q,float* logits,int first=0,
+                                 const int* matches=nullptr) {
+    static_assert(Heads>0 && 8%Heads==0);
+    int r=blockIdx.y,h=first+blockIdx.z*Heads,j=blockIdx.x*8+threadIdx.x/32,t=threadIdx.x%32;
+    int n=length(cache.step->pos+cache.offset+r+1);
+    if(j>=n) return;
+    int other=-1;
+    if constexpr(Pair) {
+        if(j<n/4*4) other=matches[r*match_stride+j/4];
+        if(other>=0 && (r&1)) return;
+    }
+    int id=ids[r*window+j];
+    auto row=cache.page(id).kv[id%page_size][h/8];
+    float scale=__half2float(reinterpret_cast<const __half*>(row+256)[0]);
+    unsigned bits=reinterpret_cast<const unsigned*>(row)[t];
+    score_key<Heads>(q,logits,r,h,j,t,bits,scale);
+    if constexpr(Pair) if(other>=0)
+        score_key<Heads>(q,logits,r+1,h,4*other+j%4,t,bits,scale);
 }
 __global__ void softmax(KV cache,float* logits,int first=0,int count=16) {
     int r=blockIdx.x/count;
@@ -286,6 +332,47 @@ __global__ void attend_values(KV cache,const int* ids,const float* logits,float*
         dst[t*2+1]=c[u];
     }
 }
+// V contributions must stay in score order, including FP32 additions
+// across slice boundaries. Share V only at identical positions, leaving
+// unmatched entries and the last incomplete group in their original order.
+template<int Heads>
+__global__ void paired_values(KV cache,const int* ids,const float* logits,float* partial,
+                              int first,int rows) {
+    int r=blockIdx.y*2,h=first+blockIdx.z*Heads,t=threadIdx.x;
+    int start=blockIdx.x*64,visible=cache.step->pos+cache.offset+r+1;
+    int n[2]={length(visible),r+1<rows?length(visible+1):0};
+    float a[2][Heads]{},c[2][Heads]{};
+    for(int j=start;j<min(start+64,max(n[0],n[1]));j+=4) {
+        int left=j<n[0]?ids[r*window+j]:-1;
+        int right=j<n[1]?ids[(r+1)*window+j]:-1;
+        for(int d=0;d<4;d++) {
+            float lo=0,hi=0;
+#pragma unroll
+            for(int k=0;k<2;k++) if(j+d<n[k]) {
+                if(!k || left!=right || j+d>=n[0]) {
+                    int id=k?right:left;
+                    auto row=cache.page(id).kv[id%page_size+d][h/8];
+                    float scale=__half2float(reinterpret_cast<const __half*>(row+256)[1]);
+                    int v=row[128+t];
+                    lo=dequant(v&15,scale);
+                    hi=dequant(v>>4,scale);
+                }
+#pragma unroll
+                for(int u=0;u<Heads;u++) {
+                    float p=logits[((r+k)*16+h+u)*window+j+d];
+                    a[k][u]=fmaf(p,lo,a[k][u]);
+                    c[k][u]=fmaf(p,hi,c[k][u]);
+                }
+            }
+        }
+    }
+#pragma unroll
+    for(int k=0;k<2;k++) if(start<n[k]) for(int u=0;u<Heads;u++) {
+        auto dst=partial+(((r+k)*16+h+u)*slices+blockIdx.x)*256;
+        dst[t*2]=a[k][u];
+        dst[t*2+1]=c[k][u];
+    }
+}
 __global__ void finish_attention(KV cache,const B* qg,const float* partial,B* out,int first=0) {
     int r=blockIdx.y,h=first+blockIdx.x,t=threadIdx.x;
     int count=(length(cache.step->pos+cache.offset+r+1)+63)/64;
@@ -329,11 +416,17 @@ __global__ void gather_attention(B* dst,const B* upper) {
     dst[i/2048*4096+2048+i%2048]=upper[i];
 }
 inline void reduce_attention(hipStream_t s,KV cache,const int* ids,const B* q,const B* qg,
-                             float* logits,float* partial,B* out,int bound,int rows,int first,int count,bool local_norm) {
-    attention_scores<8><<<dim3((bound+7)/8,rows,count/8),256,0,s>>>(cache,ids,q,logits,first);
+                             float* logits,float* partial,B* out,int bound,int rows,int first,int count,bool local_norm,
+                             int* matches=nullptr) {
+    if(matches) {
+        match_groups<<<(rows+1)/2,512,0,s>>>(cache,ids,matches,rows);
+        attention_scores<8,true><<<dim3((bound+7)/8,rows,count/8),256,0,s>>>(cache,ids,q,logits,first,matches);
+    } else attention_scores<8><<<dim3((bound+7)/8,rows,count/8),256,0,s>>>(cache,ids,q,logits,first);
     if(local_norm) local_softmax<<<rows*count,256,0,s>>>(cache,logits,first,count);
     else softmax<<<rows*count,256,0,s>>>(cache,logits,first,count);
-    if(rows<4) attend_values<4><<<dim3((bound+63)/64,rows,count/4),128,0,s>>>(cache,ids,logits,partial,first);
+    if(matches) paired_values<4><<<dim3((bound+63)/64,(rows+1)/2,count/4),128,0,s>>>(
+        cache,ids,logits,partial,first,rows);
+    else if(rows<4) attend_values<4><<<dim3((bound+63)/64,rows,count/4),128,0,s>>>(cache,ids,logits,partial,first);
     else attend_values<8><<<dim3((bound+63)/64,rows,count/8),128,0,s>>>(cache,ids,logits,partial,first);
     finish_attention<<<dim3(count,rows),256,0,s>>>(cache,qg,partial,out,first);
 }
@@ -422,6 +515,8 @@ inline void attention(Math& op,const Layer& l,KV cache,const B* x,B* y,int m,int
     int tile=std::min(128,m);
     auto scores=op.scratch.take<float>(tile*(max_pos/4));
     auto ids=op.scratch.take<int>(tile*window);
+    auto matches=(!heads && op.registry.pair(tile,max_pos))?
+        op.scratch.take<int>(tile*match_stride):nullptr;
     auto logits=op.scratch.take<float>(tile*16*window);
     auto partial=op.scratch.take<float>(tile*16*slices*256);
     auto result=op.scratch.take<B>(m*4096);
@@ -443,7 +538,8 @@ inline void attention(Math& op,const Layer& l,KV cache,const B* x,B* y,int m,int
         if(heads) split_attention(op,*heads,index,cache,ids,q+base*4096,qg+base*8192,
                                   logits,partial,result+base*4096,bound,rows);
         else reduce_attention(s,cache,ids,q+base*4096,qg+base*8192,
-                              logits,partial,result+base*4096,bound,rows,0,16,op.local_norm);
+                              logits,partial,result+base*4096,bound,rows,0,16,op.local_norm,
+                              op.registry.pair(rows,bound)?matches:nullptr);
     }
     op.output_projection(result,l.get("attn_output"),y,m);
 }

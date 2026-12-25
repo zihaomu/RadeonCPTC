@@ -208,7 +208,7 @@ struct ExactScreen {
         check(hipStreamSynchronize(nullptr));
     }
     void bounds(hipStream_t s,const B* x,Matrix lm,B* logits,int rows) {
-        require((rows>0 && rows<=4) || rows==8,"bad screen width");
+        require((rows>0 && rows<=4) || rows==6 || rows==8,"bad screen width");
         if(paired && rows==8) screen_pairs<<<8,256,0,s>>>(x,input,xn);
         else screen_pack<<<rows,256,0,s>>>(x,input,xn);
         dim3 grid(lm.n/8,rows);
@@ -221,6 +221,7 @@ struct ExactScreen {
             case 2: screen_bounds<2><<<grid.x,256,0,s>>>(input,weights,xn,wn,lower,logits,lm.n);break;
             case 3: screen_bounds<3><<<grid.x,256,0,s>>>(input,weights,xn,wn,lower,logits,lm.n);break;
             case 4: screen_bounds<4><<<grid.x,256,0,s>>>(input,weights,xn,wn,lower,logits,lm.n);break;
+            case 6: screen_bounds<6><<<grid.x,256,0,s>>>(input,weights,xn,wn,lower,logits,lm.n);break;
             case 8: screen_bounds<8><<<grid.x,256,0,s>>>(input,weights,xn,wn,lower,logits,lm.n);break;
             default: throw std::runtime_error("unsupported screening width");
         }

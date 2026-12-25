@@ -46,13 +46,13 @@ struct WidthPolicy {
     };
     std::array<Window,9> stats{};
     int samples=0,probe=0;
-    int choose(int max_width,int remaining) const {
+    int choose(int max_width,int remaining,bool six=false) const {
         require(max_width>=2 && max_width<=8 && remaining>0,"invalid verification budget");
-        // A DFlash2 pass is non-causal and always drafts an entire block.
-        // A pair would pay for seven drafts for a single speculative token.
+        // A two-row call still pays for the full DFlash2 trunk.
+        // Reserve pairs for fixed-policy tails only.
         int middle=max_width==8?4:2;
-        int widths[]={max_width,middle,1};
-        int best=1,alternative[2]{},n=0;
+        int widths[]={max_width,six && max_width==8?6:middle,middle,1};
+        int best=1,alternative[3]{},n=0;
         for(int width:widths) {
             if(width>remaining) continue;
             auto& w=stats[width];
@@ -95,6 +95,10 @@ struct PrefixPolicy {
     static int budget(int remaining) {
         require(remaining>0,"invalid prefix budget");
         return remaining>=8?8:remaining>=4?4:remaining>=2?2:1;
+    }
+    static int fixed_budget(int width,int remaining) {
+        require(width==4 || width==6 || width==8,"invalid fixed width");
+        return remaining>=width?width:budget(remaining);
     }
     static int bucket(int q) {
         require(q>=0 && q<=65535,"invalid draft confidence");

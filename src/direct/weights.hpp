@@ -55,8 +55,8 @@ __global__ void draft_bank(B* out,const U* code,const U* gain,const float* looku
     out[i]=b(fwht<128>(value,tmp));
 }
 
-// Only small decode/verification batches use the extra W8A8 copy.
-// Prefill GEMMs continue to consume the original BF16 matrices.
+// W8A8 targets small decode/verification batches. Only the explicit
+// HC prefill experiment can also consume its packed Down weights.
 inline std::unique_ptr<Arena> quantize_dense(std::vector<Matrix*> matrices) {
     if(matrices.empty()) return {};
     size_t bytes=sizeof(QuantInput)+256;

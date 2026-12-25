@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "radeoncptc/hip.h"
-#include "wave32.cuh"
+#include "cptc_register.cuh"
 #include <algorithm>
 #include <cstring>
 #include <memory>

@@ -1,9 +1,70 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "../src/direct/width.hpp"
+#include "../src/direct/kernel_registry.hpp"
 using direct::WidthPolicy;
 using direct::require;
 
 int main() {
+    using namespace direct;
+    for(int n:{4,6,8}) for(int rem=1;rem<=128;rem++) {
+        int width=PrefixPolicy::fixed_budget(n,rem);
+        require(width<=rem && width<=n && (width==n || (rem<n && (width==1 || width==2 || width==4))),
+                "invalid fixed-width tail");
+    }
+    WidthPolicy learned;
+    for(int i=0;i<128;i++) {
+        int width=learned.choose(8,64,true);
+        learned.observe(width,width==6?5:1,1000);
+    }
+    require(learned.stats[6].calls>100 && learned.stats[4].calls && learned.stats[8].calls,
+            "six-row throughput selection");
+    KernelRegistry reg;
+    require(!reg.gu(true,8) && !reg.registers(true,8,true) && !reg.pair(512,8192),"default opt-in");
+    reg.automatic=true;
+    require(reg.gu(true,8) && !reg.gu(false,8) && !reg.registers(true,6,true) &&
+            reg.registers(true,8,true) && !reg.registers(true,8,false) &&
+            !reg.registers(false,8,true) && reg.pair(512,8192) && !reg.pair(1,8192) &&
+            reg.pack_hc(32,false) && reg.pack_hc(6,true),"shape guards");
+    require(!reg.trial(8,false,false) && reg.trial(8,true,false) && reg.trial(6,false,true),
+            "skip identical verifier graph variants");
+    reg.rules[0].mode=KernelRegistry::Mode::on;
+    reg.rules[1].mode=KernelRegistry::Mode::off;
+    {
+        KernelScope other(reg,false);
+        require(!reg.pair(512,8192) && reg.gu(true,1) && !reg.gu(false,1),"explicit kernel overrides");
+    }
+    require(reg.automatic && !reg.registers(true,8,true) && !reg.trial(8,true,false),"restore dispatch");
+    require(reg.piece(2048,true,true)==512 && reg.piece(1024,true,false)==1024,"staging policy");
+    for(int span:{128,256,512,1024}) {
+        reg.trunk=KernelRegistry::parse_trunk(std::to_string(span));
+        for(int n:{1,127,129,511,1024,2049,4096}) {
+            int part=reg.piece(n,true,false);
+            require(part==std::min(n,span) && reg.piece(n,false,true)==n,"trunk shape");
+            int visited=0;
+            for(int i=0;i<n;i+=part) {
+                int end=std::min(i+part,n);
+                require(i==visited && end-i<=span && end>i,"non-contiguous causal pieces");
+                visited=end;
+            }
+            require(visited==n,"incomplete prompt");
+        }
+    }
+    bool rejected=false;
+    try {KernelRegistry::parse_trunk("128garbage");} catch(const std::invalid_argument&) {rejected=true;}
+    require(rejected,"invalid trunk shape");
+    KernelTrial trial;
+    trial.observe(false,-1);
+    require(!trial.variants[0].calls,"invalid timing sample");
+    for(int i=0;i<80;i++) {
+        bool arm=trial.select();
+        trial.observe(arm,arm?900:1800);
+    }
+    require(trial.variants[1].calls>65 && trial.variants[0].calls>2,"select fast kernels and reprobe");
+    for(int i=0;i<160;i++) {
+        bool arm=trial.select();
+        trial.observe(arm,arm?2100:800);
+    }
+    require(trial.variants[0].calls>130 && !KernelTrial{}.select(),"recover from latency reversal");
     int hints[7];
     using direct::continuation;
     require(continuation({},hints,7)==0 && hints[0]==-1,"empty history");

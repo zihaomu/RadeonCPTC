@@ -15,6 +15,7 @@ struct Prompt {
     int rounds=0,proposed=0,accepted=0;
     WidthPolicy policy;
     PrefixPolicy prefix;
+    std::array<KernelTrial,9> trials{};
     std::array<int,9> kept{};
     int64_t draft_us=0,verify_us=0,commit_us=0;
     bool eos() const {return tokens.back()==248044 || tokens.back()==248046;}
@@ -28,6 +29,13 @@ struct Staging {
 inline int64_t elapsed(Clock::time_point x,Clock::time_point y) {
     return std::chrono::duration_cast<std::chrono::microseconds>(y-x).count();
 }
+// Each piece has a stable cursor. Later pieces see the state written by
+// earlier pieces on this stream, including partially filled QSA groups.
+__global__ void piece_steps(const Step* start,Step* steps,int span) {
+    int i=threadIdx.x;
+    steps[i]={start->slot,start->pos+i*span};
+}
+
 struct Runner {
     const Model& model;
     Peer* peer;
@@ -52,11 +60,13 @@ struct Runner {
     std::unique_ptr<JoinTrace> join_trace;
     bool adaptive=enabled("RCPTC_ADAPTIVE");
     bool confidence=false;
+    bool int8_hc=false;
     bool full_budget=enabled("RCPTC_DRAFT_BUDGET");
     bool phases=enabled("RCPTC_TRACE_PHASES");
     bool trace_width=enabled("RCPTC_TRACE_WIDTHS");
     // Width is part of a captured graph's launch shapes and copy lengths.
-    std::array<Graph,9> proposer,verifier;
+    std::array<Graph,9> proposer;
+    std::array<std::array<Graph,9>,2> verifier;
     std::vector<Graph> graphs;
 
     Runner(const Model& m,int cap,int block,int requests,bool replay,bool bf16,Peer* other=nullptr,int depth=0):
@@ -66,8 +76,15 @@ struct Runner {
         cache(10*size_t(page_count)*sizeof(KVPage)+size_t(requests)*(68<<20)+(8<<20)),
         op(queue.s,scratch),slots(requests,cap),pinned(size_t(block)*4100+4*sizeof(Step)),graphs(requests) {
         if(peer && graph && enabled("RCPTC_TRACE_JOINS")) join_trace=std::make_unique<JoinTrace>();
+        int8_hc=model.layers[0].get("attn_hc_down").packed!=nullptr;
         confidence=depth==7 && enabled("RCPTC_PREFIX_WIDTH");
         full_budget=depth==7 && full_budget;
+        if(depth==7 && (op.registry.fixed_width || op.registry.automatic)) {
+            // Select the width before projecting draft logits. Confidence
+            // shortening would otherwise mix different physical workloads.
+            confidence=false;
+            adaptive=true;
+        }
         if(confidence || full_budget) adaptive=true;
         if(enabled("RCPTC_STUDY_OWNERS")) {
             require(!peer,"expert placement study requires unpermuted TP1");
@@ -93,8 +110,9 @@ struct Runner {
                 peer->worker->screen=std::make_unique<ExactScreen>(peer->worker->lm);
             }
         }
-        if(depth && enabled("RCPTC_DRAFT_Q4"))
-            proposal=std::make_unique<ProposalHead>(model.lm,peer);
+        bool q2=enabled("RCPTC_DRAFT_Q2");
+        if(depth && (enabled("RCPTC_DRAFT_Q4") || q2))
+            proposal=std::make_unique<ProposalHead>(model.lm,peer,q2);
         if(enabled("RCPTC_AUDIT_GREEDY")) {
             require(depth==7 && requests==1 && !heads,"greedy audit requires single-slot DFlash2 without split heads");
             audit.allocate((30*scan_size+30*conv_size+ple_size)*sizeof(float)+10*16*128*sizeof(B));
@@ -173,42 +191,61 @@ struct Runner {
         bool pipeline=peer && peer->owned && peer->ple_pipeline && !batch && rows<=8;
         if(pipeline)
             upcoming={&model.layers[1],features,scratch.take<B>(rows*8192),scratch.take<B>(rows*2048)};
+        const int span=op.registry.piece(rows,!op.strict,op.temp_weights || chunk>1024);
+        const int pieces=(rows+span-1)/span;
+        auto cursors=step;
+        if(pieces>1) {
+            cursors=scratch.take<Step>(pieces);
+            piece_steps<<<1,pieces,0,s>>>(step,cursors,span);
+        }
+        const bool join=op.fuse_hc && (rows==1 || op.strict);
         for(int i=0;i<40;i++) {
             const auto& l=model.layers[i];
-            // Independent decode rows share dense projections and the expert
-            // dispatch, but never each other's recurrent history or KV cursor.
-            const int sequences=batch?rows:1, length=batch?1:rows;
-            if(i==1) for(int j=0;j<sequences;j++)
-                ple(op,l,step+j,ple_history,features+j*2048,h+j*8192,length,trial,pipeline?&upcoming:nullptr);
-            hc(op,l,"attn_",h,x,g,rows);
-            if(flash && (seed || verify) && i>=20 && i%4==0)
-                df::tap<<<rows*8,256,0,s>>>(x,flash->taps,(i-20)/4);
-            for(int j=0;j<sequences;j++) {
-                if(i%4==3) {
-                    KV view=kv[i/4];
-                    view.step=step+j;
-                    attention(op,l,view,x+j*2048,y+j*2048,length,bound,bf_index,false,heads.get(),i/4);
-                } else {
-                    int slot=batch?batch[j]->id:id;
-                    auto history=conv+scan*graphs.size()*conv_size;
-                    auto state=gdn+(slot*30+scan)*scan_size;
-                    if(heads) heads->run(op,l,slot,scan,history,state,x+j*2048,y+j*2048,length,trial);
-                    else recurrent(op,l,step+j,history,state,x+j*2048,y+j*2048,length,trial,scan);
+            // Within one layer the recurrent trunk advances in prompt order.
+            // Keep the FFN inputs from all pieces live until the grouped MoE.
+            for(int base=0;base<rows;base+=span) {
+                const int count=std::min(rows-base,span);
+                const int limit=bound-(rows-base-count);
+                auto cursor=cursors+base/span;
+                auto hp=h+base*8192;
+                auto xp=x+base*2048;
+                auto yp=y+base*2048;
+                auto gp=g+base*4;
+                const int sequences=batch?count:1, length=batch?1:count;
+                if(i==1) for(int j=0;j<sequences;j++)
+                    ple(op,l,cursor+j,ple_history,features+(base+j)*2048,hp+j*8192,length,trial,pipeline?&upcoming:nullptr);
+                hc(op,l,"attn_",hp,xp,gp,count);
+                if(flash && (seed || verify) && i>=20 && i%4==0)
+                    df::tap<<<count*8,256,0,s>>>(xp,flash->taps+base*10240,(i-20)/4);
+                for(int j=0;j<sequences;j++) {
+                    if(i%4==3) {
+                        KV view=kv[i/4];
+                        view.step=cursor+j;
+                        attention(op,l,view,xp+j*2048,yp+j*2048,length,limit,bf_index,false,heads.get(),i/4);
+                    } else {
+                        int slot=batch?batch[j]->id:id;
+                        auto history=conv+scan*graphs.size()*conv_size;
+                        auto state=gdn+(slot*30+scan)*scan_size;
+                        if(heads) heads->run(op,l,slot,scan,history,state,xp+j*2048,yp+j*2048,length,trial);
+                        else recurrent(op,l,cursor+j,history,state,xp+j*2048,yp+j*2048,length,trial,scan);
+                    }
+                }
+                if(join || op.registry.hc(count))
+                    hc(op,l,"ffn_",hp,xp,gp,count,hp,yp);
+                else {
+                    inject<<<count*32,256,0,s>>>(hp,gp,yp);
+                    hc(op,l,"ffn_",hp,xp,gp,count);
                 }
             }
             if(i%4!=3) ++scan;
             auto study=ownership.ptr?static_cast<unsigned long long*>(ownership.ptr)+6*i:nullptr;
-            if(op.fuse_hc && (rows==1 || op.strict)) {
-                hc(op,l,"ffn_",h,x,g,rows,h,y);
-                moe(op,l,x,out,rows,peer,h,g,pipeline && !i?&upcoming:nullptr,study);
-            } else {
-                inject<<<rows*32,256,0,s>>>(h,g,y);
-                hc(op,l,"ffn_",h,x,g,rows);
-                moe(op,l,x,out,rows,peer,nullptr,nullptr,pipeline && !i?&upcoming:nullptr,study);
-                inject<<<rows*32,256,0,s>>>(h,g,out);
-            }
+            moe(op,l,x,out,rows,peer,join?h:nullptr,join?g:nullptr,pipeline && !i?&upcoming:nullptr,study);
+            if(!join) inject<<<rows*32,256,0,s>>>(h,g,out);
         }
-        if(seed && flash) flash->seed(op,step,rows);
+        // Never write more than one revolution of the draft ring at once.
+        if(seed && flash) {
+            for(int b=0;b<rows;b+=span) flash->seed(op,cursors+b/span,std::min(rows-b,span),b);
+        }
         else if(seed) predictor->seed(op,h,input,rows,bound==rows);
         if(sample) sample_rows(op,model.final,model.lm,op.strict?h:h+(rows-1)*8192,next,op.strict?rows:1,peer,screen.get());
         op.strict=false;
@@ -290,10 +327,17 @@ struct Runner {
             req.tokens.push_back(result[i]);
         }
         stage(req,n);
-        execute(verifier[n],req,[&]{forward(req.id,n,context,true,false,true);});
+        const bool tune=op.registry.trial(n,!peer || peer->local_span,int8_hc);
+        const bool variant=tune && req.trials[n].select();
+        auto started=tune?Clock::now():Clock::time_point{};
+        execute(verifier[variant][n],req,[&]{
+            KernelScope scope(op.registry,variant);
+            forward(req.id,n,context,true,false,true);
+        });
         check(hipMemcpyAsync(result,next,n*sizeof(int),hipMemcpyDeviceToHost,s));
         queue.wait();
-        auto t2=phases?Clock::now():Clock::time_point{};
+        auto t2=(phases || tune)?Clock::now():Clock::time_point{};
+        if(tune) req.trials[n].observe(variant,elapsed(started,t2)-(req.capture_us-draft_capture));
         if(join_trace) join_trace->report(n);
         int keep=0;
         bool end=false;
@@ -410,6 +454,11 @@ struct Runner {
             if(req.done && trace_width) {
                 for(int w=1;w<=8;w++) {
                     auto& t=req.policy.stats[w];
+                    if(op.registry.automatic) for(int i=0;i<2;i++) {
+                        auto& arm=req.trials[w].variants[i];
+                        if(arm.calls) std::cerr<<"kernel_width="<<w<<" variant="<<i<<" calls="<<arm.calls
+                                              <<" ewma_us="<<arm.us<<'\n';
+                    }
                     if(t.calls) std::cerr<<"verify_width="<<w<<" calls="<<t.calls
                                          <<" tokens="<<t.tokens<<" us="<<t.us<<'\n';
                 }
@@ -418,7 +467,9 @@ struct Runner {
         if(decode && predictor) {
             int remaining=limit-(int(before)-req.input);
             int cap=predictor->depth+1;
-            int width=(confidence || full_budget)?PrefixPolicy::budget(remaining):
+            int width=op.registry.fixed_width?PrefixPolicy::fixed_budget(op.registry.fixed_width,remaining):
+                (flash && op.registry.automatic && !full_budget)?req.policy.choose(cap,remaining,true):
+                (confidence || full_budget)?PrefixPolicy::budget(remaining):
                 adaptive?req.policy.choose(cap,remaining):(remaining>=cap?cap:1);
             if(width>1) {
                 int verified=speculate(req,limit,width);
