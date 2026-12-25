@@ -128,6 +128,7 @@ struct ExactScreen {
     B *lower,*maxima;
     float* threshold;
     bool tiled;
+    bool fused=enabled("RCPTC_SCREEN_REDUCE");
     explicit ExactScreen(Matrix lm,bool wmma=enabled("RCPTC_SCREEN_WMMA")):
         storage(size_t(lm.n)*2100+(1<<20)),tiled(wmma && lm.n%16==0) {
         require(lm.k==2048 && lm.n%8==0 && !lm.packed,"screen requires BF16 vocabulary");
@@ -144,7 +145,7 @@ struct ExactScreen {
         check(hipGetLastError());
         check(hipStreamSynchronize(nullptr));
     }
-    void project(hipStream_t s,const B* x,Matrix lm,B* logits,int rows) {
+    void bounds(hipStream_t s,const B* x,Matrix lm,B* logits,int rows) {
         require((rows>0 && rows<=4) || rows==8,"bad screen width");
         screen_pack<<<rows,256,0,s>>>(x,input,xn);
         dim3 grid(lm.n/8,rows);
@@ -161,7 +162,11 @@ struct ExactScreen {
         int groups=(lm.n+1023)/1024;
         screen_maxima<<<dim3(groups,rows),256,0,s>>>(lower,lm.n,maxima);
         screen_threshold<<<rows,256,0,s>>>(maxima,groups,threshold);
-        screen_refine<<<grid,256,0,s>>>(x,lm,threshold,logits);
+        check(hipGetLastError());
+    }
+    void project(hipStream_t s,const B* x,Matrix lm,B* logits,int rows) {
+        bounds(s,x,lm,logits,rows);
+        screen_refine<<<dim3(lm.n/8,rows),256,0,s>>>(x,lm,threshold,logits);
         check(hipGetLastError());
     }
 };

@@ -42,6 +42,33 @@ __global__ void top_token(const Candidate* blocks,const Candidate* peer,
     }
 }
 
+// One wave tests 32 upper bounds at once and evaluates only the live
+// bits in increasing token order. Exact scores are rounded before the
+// max, just as if materialized into the BF16 logits matrix.
+__global__ void refine_blocks(const B* x,Matrix w,const float* threshold,const B* upper,
+                              Candidate* winners,int first) {
+    int lane=threadIdx.x%32,row=blockIdx.y;
+    int base=blockIdx.x*256+(threadIdx.x&~31);
+    unsigned mask=unsigned(__ballot(f(upper[row*w.n+base+lane])>=threshold[row]));
+    Candidate best={-INFINITY,first+base};
+    while(mask) {
+        int j=base+__ffs(mask)-1;
+        float value=roundb(dot(x+row*2048,w.data+j*2048,2048));
+        if(!lane && value>best.value) best={value,first+j};
+        mask&=mask-1;
+    }
+    best=best_in_block(best);
+    if(!threadIdx.x) winners[row*gridDim.x+blockIdx.x]=best;
+}
+
+inline void screen_blocks(hipStream_t s,ExactScreen& index,const B* x,Matrix w,B* logits,
+                          Candidate* blocks,int rows,int first) {
+    require(w.n%256==0,"screen reduction requires complete token blocks");
+    index.bounds(s,x,w,logits,rows);
+    refine_blocks<<<dim3(w.n/256,rows),256,0,s>>>(x,w,index.threshold,logits,blocks,first);
+    check(hipGetLastError());
+}
+
 // Each rank reduces its own vocabulary. Transfer a single (score, ID)
 // pair per row, including every position of a verification block.
 inline void vocabulary(Peer& peer,Math& op,const B* x,Matrix lm,int* next,int m,ExactScreen* screen) {
@@ -63,17 +90,28 @@ inline void vocabulary(Peer& peer,Math& op,const B* x,Matrix lm,int* next,int m,
         if(m==8) verify_mv<8><<<grid,256,0,stream>>>(a,w,y);
         check(hipGetLastError());
     };
-    // The input packet is free after GEMV on the same stream.
-    auto local=static_cast<Candidate*>(worker.packet.ptr);
-    auto winner=local+shard_groups*m;
+    // The fused refinement still reads x when writing partial winners.
+    // Keep those blocks out of the packet until the final top_token.
+    bool fused=screen && screen->fused;
+    auto packet=static_cast<Candidate*>(worker.packet.ptr);
+    auto winner=packet+shard_groups*m;
     peer.issue(op.s,{x,winner,remote,bytes,reply},[&](hipStream_t s) {
-        run(s,worker.lm,static_cast<B*>(worker.packet.ptr),worker.output,screen?worker.screen.get():nullptr);
-        vocab_blocks<<<dim3(shard_groups,m),256,0,s>>>(worker.output,local,lm.n);
+        Mark reset(worker.staging);
+        auto local=fused?worker.staging.take<Candidate>(shard_groups*m):packet;
+        auto input=static_cast<B*>(worker.packet.ptr);
+        if(fused) screen_blocks(s,*worker.screen,input,worker.lm,worker.output,local,m,lm.n);
+        else {
+            run(s,worker.lm,input,worker.output,screen?worker.screen.get():nullptr);
+            vocab_blocks<<<dim3(shard_groups,m),256,0,s>>>(worker.output,local,lm.n);
+        }
         top_token<shard_groups><<<m,256,0,s>>>(local,nullptr,winner,nullptr);
         check(hipGetLastError());
     });
-    run(op.s,lm,x,logits,screen);
-    vocab_blocks<<<dim3(shard_groups,m),256,0,op.s>>>(logits,blocks,0);
+    if(fused) screen_blocks(op.s,*screen,x,lm,logits,blocks,m,0);
+    else {
+        run(op.s,lm,x,logits,screen);
+        vocab_blocks<<<dim3(shard_groups,m),256,0,op.s>>>(logits,blocks,0);
+    }
     peer.join(op.s);
     top_token<shard_groups><<<m,256,0,op.s>>>(blocks,remote,nullptr,next);
 }
@@ -94,10 +132,13 @@ inline void sample_rows(Math& op,const Layer& head,Matrix lm,const B* h,int* nex
     if(proposal) logits=proposal->project(op,x,m);
     else if(screen) {
         logits=op.scratch.take<B>(m*lm.n);
-        screen->project(op.s,x,lm,logits,m);
+        if(screen->fused) screen->bounds(op.s,x,lm,logits,m);
+        else screen->project(op.s,x,lm,logits,m);
     } else logits=op.proj(x,lm,m);
     auto blocks=op.scratch.take<Candidate>(vocab_groups*m);
-    vocab_blocks<<<dim3(vocab_groups,m),256,0,op.s>>>(logits,blocks,0);
+    if(screen && screen->fused && !proposal) {
+        refine_blocks<<<dim3(vocab_groups,m),256,0,op.s>>>(x,lm,screen->threshold,logits,blocks,0);
+    } else vocab_blocks<<<dim3(vocab_groups,m),256,0,op.s>>>(logits,blocks,0);
     top_token<vocab_groups><<<m,256,0,op.s>>>(blocks,nullptr,nullptr,next);
 }
 __global__ void draft_position(Step* dst,const Step* source,int delta) {

@@ -497,6 +497,16 @@ void check_heads() {
         tiled.project(nullptr,x,lm,out,count);
         require(host(screen.lower,n*count)==host(tiled.lower,n*count),"WMMA lower bounds");
         require(host(out,n*count)==narrow,"WMMA exact screening");
+        auto blocks=space.take<Candidate>(n/256*count);
+        vocab_blocks<<<dim3(n/256,count),256>>>(out,blocks,123904);
+        auto reference=host(blocks,n/256*count);
+        for(ExactScreen* index:{&screen,&tiled}) {
+            screen_blocks(nullptr,*index,x,lm,out,blocks,count,123904);
+            auto compact=host(blocks,n/256*count);
+            for(size_t j=0;j<reference.size();j++)
+                require(compact[j].value==reference[j].value && compact[j].id==reference[j].id,
+                        "fused target screen changed winner or tie");
+        }
     }
     // Alternating exact multiples of the group scale exercise both signs
     // and nibble lanes. All-one activations quantize exactly to 127.
