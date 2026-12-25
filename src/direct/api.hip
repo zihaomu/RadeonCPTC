@@ -26,6 +26,8 @@ struct rcptc_engine {
     Arena weights{size_t(23)<<30};
     Model model;
     Allocation temporary;
+    static constexpr size_t prefill_bytes=size_t(512)<<20;
+    size_t weight_bytes=0;
     std::unique_ptr<Arena> quant;
     std::unique_ptr<Runner> run;
     std::array<std::optional<Request>,16> live;
@@ -40,11 +42,19 @@ struct rcptc_engine {
         quant=prepare_dense(model,peer.get());
         run=std::make_unique<Runner>(model,c.context,c.chunk,c.slots,c.graph,c.bf16_index,peer.get(),c.mtp);
         if(draft) run->flash=std::make_unique<df::Draft>(draft,c.chunk,model,peer.get(),bool(run->proposal));
+        weight_bytes=weights.used;
         if(!peer && !c.packed && c.chunk>=256) {
+            // Loading is complete. Reserve a disjoint aligned region for
+            // unpacking experts, even if the KV allocation filled the device.
+            if(enabled("RCPTC_ARENA_PREFILL") &&
+               weights.used<=weights.capacity-prefill_bytes) {
+                run->op.temp_weights=weights.take<I>(prefill_bytes);
+                return;
+            }
             size_t remaining,total;
             check(hipMemGetInfo(&remaining,&total));
             if(remaining>=(size_t(1)<<30)) {
-                temporary.allocate(size_t(512)<<20);
+                temporary.allocate(prefill_bytes);
                 run->op.temp_weights=static_cast<I*>(temporary.ptr);
             }
         }
@@ -112,7 +122,7 @@ extern "C" int rc_direct_capacity(rcptc_engine* e,rc_capacity* out) {
     return guarded(e,[&]() -> int {
         if(!out) return fail("output required");
         auto p=e->peer.get();
-        size_t local=e->weights.used,remote=p?p->worker->weights.used:0;
+        size_t local=e->weight_bytes,remote=p?p->worker->weights.used:0;
         if(e->quant) local+=e->quant->used;
         if(p && p->worker->quant) remote+=p->worker->quant->used;
         if(auto h=e->run->heads.get()) {
@@ -123,7 +133,7 @@ extern "C" int rc_direct_capacity(rcptc_engine* e,rc_capacity* out) {
         if(p && p->worker->screen) remote+=p->worker->screen->weight_bytes;
         if(e->run->proposal) local+=e->run->proposal->storage.used;
         if(e->run->flash) local+=df::Draft::bytes+e->run->flash->extra_weights;
-        *out={local,remote,e->temporary.ptr?536870912u:0u,
+        *out={local,remote,e->run->op.temp_weights?uint32_t(e->prefill_bytes):0u,
               p?uint64_t(p->calls):0,p?p->transferred():0,
               uint32_t(e->run->slots.available()),e->cfg.slots,page_size,e->batch()};
         for(auto& v:e->live) if(v) --out->free_slots;
