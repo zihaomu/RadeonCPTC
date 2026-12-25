@@ -157,6 +157,7 @@ struct Predictor {
     int depth,context;
     bool bf_index;
     bool replay=enabled("RCPTC_GDN_REPLAY");
+    bool compact=replay && enabled("RCPTC_COMMIT_FUSE");
     int heads;
     Arena memory;
     Trial versions;
@@ -166,7 +167,7 @@ struct Predictor {
     int* drafts;
     Predictor(const Model& model_,const Step* step,int* table,int pages,int cap,int count,bool bf,bool split):
         model(model_),current(step),depth(count),context(cap),bf_index(bf),heads(split?16:32),
-        memory(size_t(pages)*sizeof(KVPage)+size_t(count+1)*((replay?5:65)<<20)+(4<<20)) {
+        memory(size_t(pages)*sizeof(KVPage)+size_t(count+1)*((compact?2:replay?5:65)<<20)+(4<<20)) {
         position=memory.take<Step>(1);
         kv={memory.take<KVPage>(pages),table,position,memory.take<B>(8*128),pages};
         carry=memory.take<B>(8192);
@@ -174,8 +175,9 @@ struct Predictor {
         verified=memory.take<B>((depth+1)*8192);
         drafts=memory.take<int>(depth);
         versions={memory.take<float>((depth+1)*30*(replay?update_size:scan_size)),
-                  memory.take<float>((depth+1)*30*conv_size),
-                  memory.take<float>((depth+1)*ple_size),replay};
+                  compact?nullptr:memory.take<float>((depth+1)*30*conv_size),
+                  memory.take<float>((depth+1)*(compact?8192:ple_size)),replay,
+                  compact?memory.take<B>((depth+1)*30*8192):nullptr};
     }
 
     // Only the normalized input projections and QSA are needed to seed
@@ -228,10 +230,13 @@ struct Predictor {
     }
     void commit(Math& op,const int* input,int keep,float* gdn,float* conv,float* ple) {
         int last=keep-1;
-        if(replay) commit_updates(op.s,gdn,versions,keep,heads);
-        else copy(op,gdn,versions.gdn+last*30*scan_size,30*scan_size);
-        copy(op,conv,versions.conv+last*30*conv_size,30*conv_size);
-        copy(op,ple,versions.ple+last*ple_size,ple_size);
+        if(compact) commit_prefix(op.s,gdn,conv,ple,versions,keep,heads);
+        else {
+            if(replay) commit_updates(op.s,gdn,versions,keep,heads);
+            else copy(op,gdn,versions.gdn+last*30*scan_size,30*scan_size);
+            copy(op,conv,versions.conv+last*30*conv_size,30*conv_size);
+            copy(op,ple,versions.ple+last*ple_size,ple_size);
+        }
         if(depth==7) return; // DFlash2 seeds its private cache from committed taps.
         // Replace draft-derived KV with teacher-forced KV up to keep-1.
         // Later positions are unreachable and will be overwritten.

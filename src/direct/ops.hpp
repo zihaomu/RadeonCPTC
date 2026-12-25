@@ -395,7 +395,7 @@ __global__ void conv4(const float* rows,const B* kernel,float* dst,int stride) {
     dst[i]=silu(v);
 }
 __global__ void ple_gate(const B* h,const B* k,const B* v,const B* nwk,const B* nwq,
-                         const B* nwv,float* value,float* normed) {
+                         const B* nwv,float* value,float* normed,float* appended=nullptr) {
     int base=blockIdx.x*2048,wo=base%8192;
     float a=0,c=0;
     for(int j=threadIdx.x;j<2048;j+=256) {
@@ -417,8 +417,11 @@ __global__ void ple_gate(const B* h,const B* k,const B* v,const B* nwk,const B* 
         sum+=u*u;
     }
     float inv=rsqrtf(reduce(sum)/2048+1.e-6f);
-    for(int j=threadIdx.x;j<2048;j+=256)
-        normed[base+j]=value[base+j]*inv*(1+f(nwv[wo+j]));
+    for(int j=threadIdx.x;j<2048;j+=256) {
+        float next=value[base+j]*inv*(1+f(nwv[wo+j]));
+        normed[base+j]=next;
+        if(appended) appended[base+j]=next;
+    }
 }
 __global__ void ple_residual(B* h,const float* value,const float* activated) {
     int i=blockIdx.x*256+threadIdx.x;
@@ -435,6 +438,9 @@ constexpr int update_size=16*128+32*128+32;
 struct Trial {
     float *gdn,*conv,*ple;
     bool replay=false;
+    // Compact trials log only the new BF16 convolution inputs and the
+    // new FP32 PLE rows. No rejected prefix changes the live history.
+    B* appended=nullptr;
 };
 template<int Stride>
 __global__ void trial_history(const float* data,float* versions) {
@@ -477,7 +483,7 @@ __global__ void trial_scan(const float* qk,const float* v,const float* decay,con
 }
 // Replay the accepted prefix in exactly the order used by trial_scan.
 // No attention values, queries, reductions or rejected rows are needed.
-__global__ void apply_updates(float* state,const float* log,int keep) {
+__device__ inline void replay_row(float* state,const float* log,int keep) {
     int layer=blockIdx.y,row=blockIdx.x*4+threadIdx.x/32,h=row/128;
     int c=threadIdx.x%32;
     state+=layer*scan_size+row*128+c;
@@ -494,6 +500,44 @@ __global__ void apply_updates(float* state,const float* log,int keep) {
     }
     for(int j=0;j<4;j++) state[j*32]=a[j];
 }
+__global__ void apply_updates(float* state,const float* log,int keep) {
+    replay_row(state,log,keep);
+}
+
+// One thread owns a complete history channel. Forward traversal reads
+// each old entry before its overwrite, including keep < history length.
+// Spare blocks commit convolution and PLE together with the recurrent scan.
+template<int Heads>
+__global__ void replay_prefix(float* state,float* conv,float* ple,Trial trial,int keep) {
+    if(blockIdx.x<Heads*32) {
+        replay_row(state,trial.gdn,keep);
+        return;
+    }
+    int c=(blockIdx.x-Heads*32)*128+threadIdx.x,layer=blockIdx.y;
+    constexpr int width=Heads*256;
+    if(c<width) {
+        auto h=conv+layer*conv_size+c;
+        auto z=trial.appended+layer*8192+c;
+#pragma unroll
+        for(int j=0;j<3;j++) {
+            int row=keep+j;
+            h[j*width]=row<3?h[row*width]:f(z[(row-3)*30*8192]);
+        }
+    }
+    if(ple && layer==0) {
+#pragma unroll
+        for(int j=0;j<9;j++) {
+            int row=keep+j;
+            ple[j*8192+c]=row<9?ple[row*8192+c]:trial.ple[(row-9)*8192+c];
+        }
+    }
+}
+inline void commit_prefix(hipStream_t s,float* state,float* conv,float* ple,Trial trial,int keep,int heads) {
+    require(trial.replay && trial.appended && keep>=1 && keep<=8,"invalid compact prefix");
+    if(heads==32) replay_prefix<32><<<dim3(1088,30),128,0,s>>>(state,conv,ple,trial,keep);
+    else replay_prefix<16><<<dim3(576,30),128,0,s>>>(state,conv,ple,trial,keep);
+    check(hipGetLastError());
+}
 inline void commit_updates(hipStream_t stream,float* state,const Trial& log,int keep,int heads) {
     apply_updates<<<dim3(heads*32,30),128,0,stream>>>(state,log.gdn,keep);
     check(hipGetLastError());
@@ -507,10 +551,10 @@ inline void ple(Math& op,const Layer& l,const Step* step,float* state,const B* f
     auto out=op.scratch.take<float>(m*8192);
     save_history<3><<<9*32,256,0,op.s>>>(input,state,step,m,true);
     ple_gate<<<m*4,256,0,op.s>>>(h,key,val,l.get("ple_norm_key").data,l.get("ple_norm_query").data,
-        l.get("ple_norm_conv").data,value,input+9*8192);
+        l.get("ple_norm_conv").data,value,input+9*8192,trial && trial->appended?trial->ple:nullptr);
     conv4<<<m*32,256,0,op.s>>>(input,l.get("ple_conv").data,out,3);
-    if(trial) trial_history<ple_size><<<dim3(9*32,m),256,0,op.s>>>(input,trial->ple);
-    else save_history<3><<<9*32,256,0,op.s>>>(input,state,step,m,false);
+    if(!trial) save_history<3><<<9*32,256,0,op.s>>>(input,state,step,m,false);
+    else if(!trial->appended) trial_history<ple_size><<<dim3(9*32,m),256,0,op.s>>>(input,trial->ple);
     ple_residual<<<m*32,256,0,op.s>>>(h,value,out);
 }
 // Each lane owns one convolution channel and its three history values.
@@ -520,7 +564,7 @@ inline void ple(Math& op,const Layer& l,const Step* step,float* state,const B* f
 template<bool Short,int H=32>
 __global__ void gdn_inputs(const Step* step,float* history,const B* z,const B* ab,
                            const B* kernel,const B* log_a,const B* bias,int m,
-                           float* qk,float* v,float* decay,float* beta,float* versions) {
+                           float* qk,float* v,float* decay,float* beta,float* versions,B* appended=nullptr) {
     int head=blockIdx.x,t=threadIdx.x,c=head*128+t;
     int start=blockIdx.y;
     float* old=history+(step?step->slot:0)*conv_size+c;
@@ -547,14 +591,15 @@ __global__ void gdn_inputs(const Step* step,float* history,const B* z,const B* a
         } else v[r*(H*128)+c-(H*128)]=a;
         if constexpr(Short) {
             h[0]=h[1];h[1]=h[2];h[2]=current;
-            if(versions) {
+            if(appended) appended[r*30*8192+c]=z[r*(H*384)+c];
+            else if(versions) {
                 float* dst=versions+r*30*conv_size+c;
                 for(int j=0;j<3;j++) dst[j*(H*256)]=h[j];
             }
         }
     }
     if constexpr(Short) {
-        if(!versions) for(int j=0;j<3;j++) old[j*(H*256)]=h[j];
+        if(!versions && !appended) for(int j=0;j<3;j++) old[j*(H*256)]=h[j];
     }
 }
 template<int H=32>
@@ -595,7 +640,8 @@ inline void recurrent(Math& op,const Layer& l,const Step* step,float* history,fl
     auto w=l.get("ssm_conv1d").data,log_a=l.get("ssm_a_log").data,bias=l.get("ssm_dt.bias").data;
     if(m<=4 || trial) {
         gdn_inputs<true,H><<<2*H,128,0,op.s>>>(step,history,z,ab+l.gate_offset,w,log_a,bias,m,q,v,d,beta,
-                                             trial?trial->conv+layer*conv_size:nullptr);
+                                             trial && trial->conv?trial->conv+layer*conv_size:nullptr,
+                                             trial && trial->appended?trial->appended+layer*8192:nullptr);
     } else {
         gdn_inputs<false,H><<<dim3(2*H,m),128,0,op.s>>>(step,history,z,ab+l.gate_offset,w,log_a,bias,m,q,v,d,beta,nullptr);
         gdn_tail<H><<<3*H,256,0,op.s>>>(step,history,z,m);

@@ -281,6 +281,47 @@ void check_gdn_inputs(int m,bool trial) {
 
 // Every possible rollback point must have the state of the corresponding
 // serial prefix. Include non-zero history to detect reads of reset buffers.
+template<int Heads>
+void check_commit() {
+    constexpr int width=Heads*256,steps=8;
+    Arena memory(24<<20);
+    std::vector<float> old(conv_size),history(ple_size),fresh(steps*8192);
+    std::iota(old.begin(),old.end(),1.f);
+    std::iota(history.begin(),history.end(),2.f);
+    std::iota(fresh.begin(),fresh.end(),-90000.f);
+    std::vector<B> input(steps*30*8192);
+    for(int i=0;i<steps;i++) for(int j=0;j<width;j++)
+        input[i*30*8192+j]=pack_bf(float(i*8192+j+5));
+    auto state=memory.take<float>(scan_size);
+    auto baseline=memory.take<float>(scan_size);
+    auto conv=memory.take<float>(conv_size),ple=memory.take<float>(ple_size);
+    std::vector<float> log(steps*30*update_size);
+    for(int i=0;i<int(log.size());i++) log[i]=float(i%37+1)/40;
+    Trial trial{memory.upload<float>(log.data(),log.size()),nullptr,
+                memory.upload<float>(fresh.data(),fresh.size()),true,
+                memory.upload<B>(input.data(),input.size())};
+    for(int keep=1;keep<=steps;keep++) {
+        check(hipMemset(state,0,scan_size*sizeof(float)));
+        check(hipMemset(baseline,0,scan_size*sizeof(float)));
+        check(hipMemcpy(conv,old.data(),conv_size*sizeof(float),hipMemcpyHostToDevice));
+        check(hipMemcpy(ple,history.data(),ple_size*sizeof(float),hipMemcpyHostToDevice));
+        apply_updates<<<Heads*32,128>>>(baseline,trial.gdn,keep);
+        replay_prefix<Heads><<<Heads*32+64,128>>>(state,conv,ple,trial,keep);
+        check(hipGetLastError());
+        require(host(state,scan_size)==host(baseline,scan_size),"combined replay changed GDN");
+        auto want=old;
+        for(int i=0;i<3*width;i++) {
+            int t=i/width+keep;
+            want[i]=t<3?old[t*width+i%width]:unpack(input[(t-3)*30*8192+i%width]);
+        }
+        require(host(conv,conv_size)==want,"combined convolution rollback");
+        auto sequence=history;
+        sequence.insert(sequence.end(),fresh.begin(),fresh.end());
+        auto result=host(ple,ple_size);
+        require(std::equal(result.begin(),result.end(),sequence.begin()+keep*8192),"combined PLE rollback");
+    }
+}
+
 void check_trials() {
     Arena space(540<<20);
     constexpr int steps=8;
@@ -741,6 +782,7 @@ int main() try {
         if(m>1 && m<=4) check_gdn_inputs(m,true);
     }
     check_trials();
+    check_commit<16>();check_commit<32>();
     check_replies();
     check_join();
     check_heads();

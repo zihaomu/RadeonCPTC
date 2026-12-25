@@ -63,7 +63,8 @@ struct Heads {
         OnPeer guard;
         int trials=depth?depth+1:0;
         versions.replay=depth && enabled("RCPTC_GDN_REPLAY");
-        size_t extra=size_t(count)*(65<<20)+size_t(trials)*((versions.replay?5:65)<<20)+10*size_t(pages)*sizeof(KVPage)+(1<<20);
+        bool compact=versions.replay && enabled("RCPTC_COMMIT_FUSE");
+        size_t extra=size_t(count)*(65<<20)+size_t(trials)*((compact?2:versions.replay?5:65)<<20)+10*size_t(pages)*sizeof(KVPage)+(1<<20);
         remote=std::make_unique<Rank>(model,1,extra);
         auto& a=remote->memory;
         math=std::make_unique<Math>(p.worker->stream.s,p.worker->staging);
@@ -71,7 +72,8 @@ struct Heads {
         conv=a.take<float>(count*30*conv_size);
         if(trials) {
             versions.gdn=a.take<float>(trials*30*(versions.replay?update_size:scan_size));
-            versions.conv=a.take<float>(trials*30*conv_size);
+            if(compact) versions.appended=a.take<B>(trials*30*8192);
+            else versions.conv=a.take<float>(trials*30*conv_size);
         }
         for(auto& k:kv) k=a.take<KVPage>(pages);
         map=a.take<int>(pages*slots);
@@ -96,9 +98,12 @@ struct Heads {
             check(hipMemcpy2DAsync(dst,width*sizeof(float),src+(keep-1)*30*width,width*sizeof(float),
                                   width/2*sizeof(float),30,hipMemcpyDeviceToDevice,math->s));
         };
-        if(versions.replay) commit_updates(math->s,state,versions,keep,16);
-        else copy(state,versions.gdn,scan_size);
-        copy(conv,versions.conv,conv_size);
+        if(versions.appended) commit_prefix(math->s,state,conv,nullptr,versions,keep,16);
+        else {
+            if(versions.replay) commit_updates(math->s,state,versions,keep,16);
+            else copy(state,versions.gdn,scan_size);
+            copy(conv,versions.conv,conv_size);
+        }
         peer.worker->stream.wait();
     }
     void run(Math& op,const Layer& layer,int slot,int index,float* history,float* current,
