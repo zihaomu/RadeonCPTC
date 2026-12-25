@@ -2,7 +2,8 @@
 
 These variants are opt-in. The Rust scheduler, C ABI, checkpoint, MAD Gate/Up,
 CPTC4 Down and i4r cache layout are unchanged. Use a new engine to change an
-option. Device parity and throughput still require an idle R9700.
+option. See the [R9700 measurements](../../benchmarks/results/20261225-direct-registry/README.md)
+for device tests, per-arm output checks and the limits of the timing data.
 
 ## Dispatch controls
 
@@ -63,11 +64,31 @@ The `i8` arm changes precision and can change outputs. Use it as the control for
 unstable baseline, unexpected EOS or incomplete code task as a reason to
 investigate before changing a default.
 
-## Offline checks on 2026-12-25
+## Large prefill blocks
+
+Use a 512-row trunk with up to 4096 rows of routed work. This preserves
+the router and shared expert GEMM shapes of the 512-row baseline. Larger
+GEMMs there changed routing in a previous revision. The input arena holds
+the token IDs and BF16 PLE inputs for the whole block. The loader releases
+conversion storage before the engine allocates its persistent state.
+
+```bash
+python3 benchmarks/direct_kernel_matrix.py --binary "$DIRECT" --model "$MODEL" \
+  --draft "$DRAFT" --ids "$IDS_128K" --context 131200 --max-new 128 \
+  --tp 1 --arms base trunk2k pair2k trunk4k --repeat 1 --out runs/split-128k --run
+```
+
+For a single long trial use the exact environment in the archived plan.
+For example, pass `--chunk 4096` and set `RCPTC_TRUNK_ROWS=512` on top of the
+Direct baseline. Add `RCPTC_ARENA_PREFILL=1` for TP1 near 1M. Allow memory
+for the draft, graph captures, KV and temporary storage. A 32 GiB card
+leaves little headroom in that configuration.
+
+## Validation on 2026-12-25
 
 * The ROCm 10.1 release build targets gfx1201. The 27 host tests and five
-  Rust tests passed. Both GPU test binaries built. The shared host supplied
-  no idle card for running them or measuring end-to-end throughput.
+  Rust tests passed. Both GPU test binaries passed on a physical R9700,
+  including the checks for the experimental HIP paths.
 * A host emulation of the packed register lookup covered every 16-bit state
   and two Down experts per layer. All 83,886,080 decoded weights matched
   the CPU codec. The register kernel compiled to INT8 WMMA, 101 VGPRs and
@@ -88,6 +109,7 @@ cmake --build "$BUILD" --target direct-head-error
 OMP_NUM_THREADS=4 "$BUILD/direct-head-error" "$MODEL"
 ```
 
-Keep the W4 proposal baseline until real draft acceptance and whole-call
-latency have been measured. Relative weight error alone does not establish
-either metric.
+Keep W4 as the proposal baseline. On one 2,112-token input, W2 reduced
+the mean number of committed tokens per speculative round from 2.14 to
+1.82 and the median decode rate from about 49 to 43.30 tok/s. Other
+workloads still need evaluation.

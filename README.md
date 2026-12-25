@@ -10,6 +10,8 @@
 
 The independent Rust and Tokio service runs Qwen4 through a C ABI, C++ Direct and HIP. It provides streaming chat, continuous batching, cancellation, immutable session snapshots and shared agent branches. The service uses a text-only OpenAI-compatible subset and greedy decoding. Set `MODEL` to a local CPTC4 Down RAD file and `TOKENIZER` to its matching tokenizer.json.
 
+[Direct with independent trunk and MoE blocks](benchmarks/results/20261225-direct-registry/README.md) · On one R9700, 512-row trunk slices and 4K routed blocks reached **2.79K prefill and 56.17 decode tok/s at 128K**, and **1.94K prefill and 58.47 decode tok/s near 1M**. Single CLI requests at batch 1, 128 generated tokens each. All output IDs matched the previous runs. The code task was incomplete at this budget. Defaults are unchanged.
+
 [Direct on one R9700](benchmarks/results/20261225-calibrate/README.md) · Qwen4-35B-A3B reached **1.19K prefill and 47.83 decode tok/s** on a near-1M prompt with scratch reuse and parallel QSA selection. The 128 output IDs matched the reference. On 12 separate mixed prompts, a distilled DFlash2 selector raised tokens per target call from 2.741 to 2.835 at fixed draft budget. [Experiment settings](docs/native-engine/calibration.md).
 
 [Direct long-context and verification results](benchmarks/results/20261225-horizon/README.md) · On two R9700s, a near-1M input with 128 generated tokens reached 1.71K prefill and 90.48 decode tok/s in the native CLI. The 128 output IDs matched TP1. This is a single retrieval and code prompt with truncated output. [Reproduce the test](docs/native-engine/verification-horizon.md).
@@ -24,7 +26,7 @@ The independent Rust and Tokio service runs Qwen4 through a C ABI, C++ Direct an
 
 [Eight native optimizations and measurements](docs/native-engine/direct-optimization.md) covers two-card head sharding, graph transfers, HC fusion, tiled QSA, MoE verification, INT8 drift, PLE residency and optional seven-token DFlash2.
 
-[Direct kernel experiments](docs/native-engine/kernel-registry.md) documents the opt-in GU, trunk, WMMA, HC, QSA, DFlash2 and draft-head paths, their controls and the adaptive registry. GPU throughput validation is pending.
+[Direct kernel experiments](docs/native-engine/kernel-registry.md) documents the opt-in GU, trunk, WMMA, HC, QSA, DFlash2 and draft-head paths, their controls and the adaptive registry. See the [R9700 measurements](benchmarks/results/20261225-direct-registry/README.md).
 
 ### Direct on two R9700s before the GDN update
 

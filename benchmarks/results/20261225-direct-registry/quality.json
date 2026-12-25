@@ -1,0 +1,63 @@
+{
+  "checks": {
+    "large128": {
+      "task": "receipt_parser_ten_tests",
+      "cases": [
+        {
+          "run": "000-trunk4k",
+          "length": 128,
+          "stop": "length",
+          "complete_blocks": 0,
+          "parseable": 0,
+          "code_functions": 0,
+          "test_functions": 0,
+          "first_line_contains_receipt": true,
+          "first_line_exact": false,
+          "python_defs": 0,
+          "test_defs": 0
+        }
+      ]
+    },
+    "million": {
+      "task": "receipt_parser_ten_tests",
+      "cases": [
+        {
+          "run": "000-trunk4k",
+          "length": 128,
+          "stop": "length",
+          "complete_blocks": 0,
+          "parseable": 0,
+          "code_functions": 0,
+          "test_functions": 0,
+          "first_line_contains_receipt": true,
+          "first_line_exact": false,
+          "python_defs": 1,
+          "test_defs": 0
+        }
+      ]
+    },
+    "extended": {
+      "task": "receipt_parser_ten_tests",
+      "cases": [
+        {
+          "run": "000-trunk4k",
+          "length": 1636,
+          "stop": "eos",
+          "complete_blocks": 2,
+          "parseable": 2,
+          "code_functions": 1,
+          "test_functions": 10,
+          "sha256": "295e6643f87ad9c5572358ff977c60429af35d86d9ad718ff994eb8bfdfab66e",
+          "first_128_sha256": "2191aaeb617bc32c038635d5980ce72012d13fc2e566e09cc58d401ee8b9b9f8",
+          "input_tokens": 131072,
+          "first_line_contains_receipt": true,
+          "first_line_exact": false,
+          "python_defs": 11,
+          "test_defs": 10
+        }
+      ]
+    }
+  },
+  "warm_addition_passed": 0,
+  "warm_total": 52
+}
