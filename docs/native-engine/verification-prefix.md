@@ -68,6 +68,14 @@ dual_verify() {
     run_verify "$1" "$2" --tp 2 --dflash2 "$RUN/draft.bin"
 }
 dual_verify perf fixed
+with_verification_kernels() {
+    RCPTC_LATE_JOIN=1 RCPTC_VOCAB_STRIPE=1 RCPTC_SCREEN_WMMA=1 RCPTC_SCREEN_REDUCE=1 \
+        dual_verify "$@"
+}
+dual_verify perf locked
+with_verification_kernels perf kernels
+with_verification_kernels perf kernels-r
+dual_verify perf locked-r
 RCPTC_TRACE_JOINS=1 dual_verify perf trace
 RCPTC_TRACE_JOINS=1 RCPTC_VOCAB_STRIPE=1 dual_verify perf stripe-trace
 RCPTC_EXPERT_WMMA8=1 dual_verify perf route
@@ -77,14 +85,23 @@ RCPTC_SCREEN_REDUCE=1 dual_verify perf reduce
 
 export RCPTC_ADAPTIVE=1
 dual_verify perf control
+RCPTC_PREFIX_WIDTH=1 with_verification_kernels perf joint
+RCPTC_PREFIX_WIDTH=1 with_verification_kernels perf joint-r
+dual_verify perf control-r
 RCPTC_PREFIX_WIDTH=1 dual_verify perf policy
 RCPTC_PREFIX_WIDTH=1 RCPTC_DRAFT_RERANK=1 dual_verify perf reranked
 dual_verify mix mix-base
 RCPTC_PREFIX_WIDTH=1 dual_verify mix mix-policy
+RCPTC_PREFIX_WIDTH=1 with_verification_kernels mix mix-joint
+dual_verify mix mix-base-r
 python3 benchmarks/direct_windows.py "$RUN/oracle.jsonl" \
     "$RUN"/{fixed,trace,stripe-trace,route,paired,screen,reduce,control,policy,reranked}.jsonl
+python3 benchmarks/direct_windows.py "$RUN/oracle.jsonl" \
+    "$RUN"/{locked,kernels,kernels-r,locked-r,control,joint,joint-r,control-r}.jsonl
 python3 benchmarks/direct_windows.py "$RUN/mix-oracle.jsonl" \
-    "$RUN"/{mix-base,mix-policy}.jsonl
+    "$RUN"/{mix-base,mix-policy,mix-joint,mix-base-r}.jsonl
 ```
+
+单独查看前缀策略时，只在原自适应配置上加 `RCPTC_PREFIX_WIDTH=1`。完整组合再叠加 `with_verification_kernels` 中的四项设置。以上示例用于复现开关，分项实测中的不同历史构建和实际顺序见 [runs.json](../../benchmarks/results/20261225-verify/runs.json)。
 
 比较固定七枚草稿时，逐请求核对接受数、提案数、轮数和图重放数。自适应配置可以改变这些计数，但必须逐个匹配最终 ID 和停止原因。用[离线脚本](../../benchmarks/results/20261225-verify/verify.py)可重算发布数据中的计时、调用次数、头部投影工作量和等待区间。原始参考与输出文件用于独立的逐 ID 核对。
