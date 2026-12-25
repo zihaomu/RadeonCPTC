@@ -430,7 +430,7 @@ void check_heads() {
     Matrix lm{space.upload<B>(weights.data(),weights.size()),n,k};
     auto x=space.upload<B>(rows.data(),rows.size());
     auto ref=space.take<B>(m*n),out=space.take<B>(m*n);
-    ExactScreen screen(lm);
+    ExactScreen screen(lm,false),tiled(lm,true);
     verify_mv<8><<<n/8,256>>>(x,lm,ref);
     screen.project(nullptr,x,lm,out,m);
     auto exact=host(ref,n*m),got=host(out,n*m);
@@ -446,10 +446,14 @@ void check_heads() {
         }
     }
     require(skipped>0,"head screen skipped no logits");
-    for(int count:{1,2,3,4}) {
+    require(tiled.tiled && !screen.tiled && tiled.weight_bytes==screen.weight_bytes,"screen storage");
+    for(int count:{1,2,3,4,8}) {
         screen.project(nullptr,x,lm,out,count);
         auto narrow=host(out,n*count);
         require(std::equal(narrow.begin(),narrow.end(),got.begin()),"screen width changes candidates");
+        tiled.project(nullptr,x,lm,out,count);
+        require(host(screen.lower,n*count)==host(tiled.lower,n*count),"WMMA lower bounds");
+        require(host(out,n*count)==narrow,"WMMA exact screening");
     }
     // Alternating exact multiples of the group scale exercise both signs
     // and nibble lanes. All-one activations quantize exactly to 127.
