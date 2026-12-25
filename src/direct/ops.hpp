@@ -49,6 +49,46 @@ __global__ void verify_mv(const B* x,Matrix w,B* y,int pitch=0) {
     if(j<w.n) dot_rows<Rows>(x,w,y,pitch,j);
 }
 
+// One wave computes an 8x4 tile. Reuse each activation vector across
+// four output channels and each BF16 weight vector across all eight rows.
+// The lane's K sequence and final wave tree match gemv exactly.
+__device__ inline void quad_dot8(const B* x,Matrix w,B* y,int base) {
+    int lane=threadIdx.x%32;
+    float sum[8][4]{};
+#pragma unroll 1
+    for(int i=8*lane;i<w.k;i+=256) {
+        Vec weights[4];
+#pragma unroll
+        for(int j=0;j<4;j++) weights[j]=*reinterpret_cast<const Vec*>(w.data+size_t(base+j)*w.k+i);
+#pragma unroll
+        for(int r=0;r<8;r++) {
+            auto a=*reinterpret_cast<const Vec*>(x+r*w.k+i);
+#pragma unroll
+            for(int k=0;k<8;k++) {
+                float v=f(a[k]);
+#pragma unroll
+                for(int j=0;j<4;j++) sum[r][j]=fmaf(v,f(weights[j][k]),sum[r][j]);
+            }
+        }
+    }
+#pragma unroll
+    for(int r=0;r<8;r++) {
+        using Four=B __attribute__((ext_vector_type(4)));
+        Four out{};
+#pragma unroll
+        for(int j=0;j<4;j++) out[j]=b(wave_sum(sum[r][j]));
+        if(!lane) *reinterpret_cast<Four*>(y+r*w.n+base)=out;
+    }
+}
+__global__ void quad_mv8(const B* x,Matrix w,B* y) {
+    quad_dot8(x,w,y,blockIdx.x*16+(threadIdx.x/32)*4);
+}
+__global__ void quad_gdn8(const B* x,Matrix inz,Matrix ab,B* z,B* gates) {
+    int j=blockIdx.x*16+(threadIdx.x/32)*4;
+    if(j<ab.n) quad_dot8(x,ab,gates,j);
+    else quad_dot8(x,inz,z,j-ab.n);
+}
+
 // The short verifier uses the same widths across GDN, QSA and HC.
 // Keep the unrolled inner loop specialized without padding a short tail.
 template<class F> inline void short_rows(int rows,F launch) {
@@ -165,6 +205,7 @@ struct Math {
     bool strict=false;
     bool local_norm=enabled("RCPTC_LOCAL_NORM");
     bool shared_fuse=enabled("RCPTC_SHARED_FUSE");
+    bool quad8=enabled("RCPTC_DENSE_QUAD8");
     bool dense_pair=enabled("RCPTC_DENSE_PAIR");
     bool qsa_project=enabled("RCPTC_QSA_PROJECT");
     bool hc_wave=enabled("RCPTC_HC_WAVE");
@@ -184,7 +225,9 @@ struct Math {
     ~Math() {(void)rocblas_destroy_handle(handle);}
     void linear(const B* x,Matrix w,B* y,int rows) {
         if(strict && rows==8 && !w.packed) {
-            verify_mv<8><<<(w.n+7)/8,256,0,s>>>(x,w,y);
+            if(quad8 && !(w.n%16) && !(w.k%256))
+                quad_mv8<<<w.n/16,128,0,s>>>(x,w,y);
+            else verify_mv<8><<<(w.n+7)/8,256,0,s>>>(x,w,y);
         } else if(strict && rows>4) {
             linear(x,w,y,4);
             linear(x+4*w.k,w,y+4*w.n,rows-4);
@@ -638,7 +681,9 @@ inline void recurrent(Math& op,const Layer& l,const Step* step,float* history,fl
         int blocks=(inz.n+gate.n)/8;
         short_rows(m,[&](auto size) {
             constexpr int rows=decltype(size)::value;
-            if(op.dense_pair) paired_gdn<rows><<<blocks,128,0,op.s>>>(x,inz,gate,z,ab);
+            if(rows==8 && op.quad8 && !(inz.n%16) && !(gate.n%16))
+                quad_gdn8<<<blocks/2,128,0,op.s>>>(x,inz,gate,z,ab);
+            else if(op.dense_pair) paired_gdn<rows><<<blocks,128,0,op.s>>>(x,inz,gate,z,ab);
             else gdn_project<rows><<<blocks,256,0,op.s>>>(x,inz,gate,z,ab);
         });
     } else {

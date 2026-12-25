@@ -293,6 +293,15 @@ void check_gdn_projection() {
     check(hipGetLastError());
     int offset=0;
     auto actual=host(got,Rows*9856);
+    if constexpr(Rows==8) {
+        check(hipMemset(got,0,Rows*12352*sizeof(B)));
+        quad_gdn8<<<12352/16,128>>>(x,inz,ab,got,got+Rows*12288);
+        check(hipGetLastError());
+        require(host(got,Rows*12352)==truth,"quad GDN projection drift");
+        quad_qsa8<<<9856/16,128>>>(x,qg,k,v,index,got,got+Rows*8192,got+Rows*8704,got+Rows*9216);
+        check(hipGetLastError());
+        require(host(got,Rows*9856)==actual,"quad QSA projection drift");
+    }
     for(int n:{8192,512,512,640}) {
         for(int r=0;r<Rows;r++) {
             auto start=truth.begin()+r*12288+offset;
@@ -306,6 +315,12 @@ void check_gdn_projection() {
     paired_output<Rows><<<256,128>>>(h,out,got);
     check(hipGetLastError());
     require(host(got,Rows*2048)==host(ref,Rows*2048),"paired output drift");
+    if constexpr(Rows==8) {
+        check(hipMemset(got,0,Rows*2048*sizeof(B)));
+        quad_mv8<<<2048/16,128>>>(h,out,got);
+        check(hipGetLastError());
+        require(host(got,Rows*2048)==host(ref,Rows*2048),"quad output drift");
+    }
 }
 
 // Unfused reference from the original Direct sequence.

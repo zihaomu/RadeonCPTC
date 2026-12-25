@@ -376,6 +376,16 @@ __global__ void qsa_inputs(const B* x,Matrix wg,Matrix wk,Matrix wv,Matrix wi,
     if(j<wv.n) return dot_rows<Rows>(x,wv,v,0,j);
     dot_rows<Rows>(x,wi,index,0,j-wv.n);
 }
+__global__ void quad_qsa8(const B* x,Matrix wg,Matrix wk,Matrix wv,Matrix wi,
+                           B* qg,B* k,B* v,B* index) {
+    int j=blockIdx.x*16+(threadIdx.x/32)*4;
+    if(j<wg.n) return quad_dot8(x,wg,qg,j);
+    j-=wg.n;
+    if(j<wk.n) return quad_dot8(x,wk,k,j);
+    j-=wk.n;
+    if(j<wv.n) return quad_dot8(x,wv,v,j);
+    quad_dot8(x,wi,index,j-wv.n);
+}
 inline void attention(Math& op,const Layer& l,KV cache,const B* x,B* y,int m,int max_pos,bool bf_index,
                       bool seed_only=false,Heads* heads=nullptr,int index=0) {
     Mark mark(op.scratch);
@@ -389,7 +399,9 @@ inline void attention(Math& op,const Layer& l,KV cache,const B* x,B* y,int m,int
                !(wg.packed || wk.packed || wv.packed || wi.packed);
     if(group) {
         int blocks=(wg.n+wk.n+wv.n+wi.n)/8;
-        short_rows(m,[&](auto size) {
+        if(op.quad8 && m==8 && !((wg.n|wk.n|wv.n|wi.n)%16))
+            quad_qsa8<<<blocks/2,128,0,s>>>(x,wg,wk,wv,wi,qg,k,v,qk);
+        else short_rows(m,[&](auto size) {
             qsa_inputs<decltype(size)::value><<<blocks,256,0,s>>>(x,wg,wk,wv,wi,qg,k,v,qk);
         });
     } else {
