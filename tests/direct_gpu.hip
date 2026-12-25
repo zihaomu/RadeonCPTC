@@ -1023,6 +1023,24 @@ void check_selector() {
             require(std::abs(values[i+count]-65535/mass)<2,"shortlist mass");
         }
     }
+    df::Policy policy{};
+    policy.active=true;
+    policy.bands[0]={1,1,2,0,-0.5f,2};
+    policy.bands[1]={1,0,0,0,0,1};
+    policy.bands[2]={1,1,0,0,0,1};
+    auto labels=space.take<df::Example>(112);
+    df::walk<<<1,512>>>(token,candidates,weights,before,after,drafts,7,true,nullptr,policy,labels);
+    check(hipGetLastError());
+    auto calibrated=host(drafts,14);
+    auto trace=host(labels,112);
+    require(std::equal(calibrated.begin(),calibrated.begin()+7,std::vector<int>{0,0,0,1,0,1,0}.begin()),
+            "policy band or predecessor drift");
+    require(trace[1].id==1 && trace[1].bias==2 && trace[1].lm==-1 && trace[4*16+1].bias==-2,
+            "teacher logits or predecessor drift");
+    double tail=std::exp(-1.);
+    for(int i=2;i<16;i++) tail+=std::exp(-i-2.);
+    require(std::abs(calibrated[7]-65535/(1+std::exp(0.5)*tail*tail))<2,"calibrated log odds");
+
 }
 void check_rerank() {
     Arena space(2<<20);

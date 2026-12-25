@@ -13,8 +13,11 @@ def read(path):
     meta = data[:, :4]
     if (not np.equal(meta, meta.astype(int)).all() or (meta[:, 0] < 1).any()
             or (meta[:, 1:3] < 0).any() or (meta[:, 2] > 6).any()
-            or not np.array_equal(np.unique(meta[:, 0]), np.arange(1, meta[-1, 0] + 1))):
+            or meta[-1, 0] > len(data)):
         raise ValueError("invalid sequence, round or position")
+    ids = np.column_stack((meta[:, 3], words[:, :, 0]))
+    if (ids < 0).any() or (ids >= 248320).any() or not np.equal(ids, np.floor(ids)).all():
+        raise ValueError("invalid Qwen4 token ID")
     if np.any(np.diff(np.sort(words[:, :, 0], axis=1), axis=1) == 0):
         raise ValueError("duplicate candidate")
     labels = words[:, :, 0] == meta[:, 3, None]
