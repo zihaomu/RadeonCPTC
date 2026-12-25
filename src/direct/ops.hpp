@@ -163,6 +163,7 @@ inline void linear_i8(hipStream_t stream,const B* x,Matrix w,B* y,int m) {
 
 struct Math {
     bool strict=false;
+    bool local_norm=enabled("RCPTC_LOCAL_NORM");
     bool shared_fuse=enabled("RCPTC_SHARED_FUSE");
     bool dense_pair=enabled("RCPTC_DENSE_PAIR");
     bool qsa_project=enabled("RCPTC_QSA_PROJECT");
@@ -224,11 +225,14 @@ __global__ void embed_rows(const int* ids,const B* embedding,B* h) {
 }
 // Each CTA handles one 2048-channel residual lane. Round the new
 // residual to BF16 before the RMS reduction, as in the standalone kernels.
+template<bool Cache=false>
 __global__ void norm_hc(const B* h,const B* w,B* flat,float* z,
                         B* updated=nullptr,const B* gates=nullptr,const B* value=nullptr) {
     int base=blockIdx.x*2048;
-    float sum=0;
-    for(int i=threadIdx.x;i<2048;i+=256) {
+    float sum=0,values[8];
+#pragma unroll
+    for(int j=0;j<8;j++) {
+        int i=j*256+threadIdx.x;
         float v=f(h[base+i]);
         if(updated) {
             float weight=2*sigmoid(roundb(f(gates[blockIdx.x])/4));
@@ -236,11 +240,15 @@ __global__ void norm_hc(const B* h,const B* w,B* flat,float* z,
             updated[base+i]=r;
             v=f(r);
         }
+        if constexpr(Cache) values[j]=v;
         sum+=v*v;
     }
     float inv=rsqrtf(reduce(sum)/2048+1.e-6f);
-    for(int i=threadIdx.x;i<2048;i+=256) {
-        float v=f(h[base+i])*inv*(1+f(w[(base+i)%8192]));
+#pragma unroll
+    for(int j=0;j<8;j++) {
+        int i=j*256+threadIdx.x;
+        float input=Cache?values[j]:f(h[base+i]);
+        float v=input*inv*(1+f(w[(base+i)%8192]));
         z[base+i]=v;
         flat[base+i]=b(v);
     }
@@ -344,7 +352,9 @@ inline void hc(Math& op,const Layer& l,const std::string& p,const B* h,B* x,B* g
     Mark mark(op.scratch);
     auto flat=op.scratch.take<B>(m*8192);
     auto z=op.scratch.take<float>(m*8192);
-    norm_hc<<<m*4,256,0,op.s>>>(h,l.get(p+"hc_norm").data,flat,z,updated,g,value);
+    auto norm=l.get(p+"hc_norm").data;
+    if(op.local_norm) norm_hc<true><<<m*4,256,0,op.s>>>(h,norm,flat,z,updated,g,value);
+    else norm_hc<<<m*4,256,0,op.s>>>(h,norm,flat,z,updated,g,value);
     auto down=l.get(p+"hc_down");
     auto hidden=op.scratch.take<B>(m*256);
     bool fused=g && !down.packed && (m==1 || (op.strict && (m<=4 || m==8)));

@@ -562,9 +562,15 @@ void check_join() {
     auto z=a.take<float>(m*8192),u=a.take<float>(m*8192);
     inject<<<m*32,256>>>(h,g,v);
     norm_hc<<<m*4,256>>>(h,w,x,z);
+    auto cached=data(m*8192);
+    check(hipMemcpy(cached,fused,m*8192*sizeof(B),hipMemcpyDeviceToDevice));
     norm_hc<<<m*4,256>>>(fused,w,y,u,fused,g,v);
     require(host(h,m*8192)==host(fused,m*8192) && host(x,m*8192)==host(y,m*8192)
             && host(z,m*8192)==host(u,m*8192),"HC inject/norm drift");
+    norm_hc<true><<<m*4,256>>>(cached,w,y,u,cached,g,v);
+    require(host(h,m*8192)==host(cached,m*8192),"HC cached residual");
+    require(host(h,m*8192)==host(fused,m*8192) && host(x,m*8192)==host(y,m*8192)
+            && host(z,m*8192)==host(u,m*8192),"HC cached norm drift");
     std::vector<int> ids(m*8),inverse(m*8);
     std::vector<float> gates(m*8);
     for(int i=0;i<m*8;i++) {
@@ -741,6 +747,10 @@ void check_shared_keys() {
     auto a=host(reference,size),b=host(shared,size);
     require(!std::memcmp(a.data(),b.data(),size*sizeof(float)),"grouped query score mismatch");
     softmax<<<16*m,256>>>(cache,reference);
+    local_softmax<<<16*m,256>>>(cache,shared);
+    check(hipGetLastError());
+    a=host(reference,size);b=host(shared,size);
+    require(!std::memcmp(a.data(),b.data(),size*sizeof(float)),"local QSA softmax drift");
     int n=m*16*slices*256;
     auto ref=space.take<float>(n);
     auto val=space.take<float>(n);

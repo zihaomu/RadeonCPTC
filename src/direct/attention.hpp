@@ -221,6 +221,34 @@ __global__ void softmax(KV cache,float* logits,int first=0,int count=16) {
     sum=reduce(sum);
     for(int j=threadIdx.x;j<n;j+=256) logits[j]=roundb(logits[j]/sum);
 }
+// At most nine scores per lane, including the final incomplete QSA
+// group. Keep both passes local, without rounding or storing the numerator.
+__global__ void local_softmax(KV cache,float* logits,int first=0,int count=16) {
+    int r=blockIdx.x/count,t=threadIdx.x;
+    logits+=(r*16+first+blockIdx.x%count)*window;
+    int n=length(cache.step->pos+cache.offset+r+1);
+    constexpr int items=(window+255)/256;
+    float value[items],peak=-INFINITY;
+#pragma unroll
+    for(int i=0;i<items;i++) {
+        int j=i*256+t;
+        value[i]=j<n?logits[j]:-INFINITY;
+        peak=fmaxf(peak,value[i]);
+    }
+    peak=reduce<true>(peak);
+    float sum=0;
+#pragma unroll
+    for(int i=0;i<items;i++) {
+        if(i*256+t<n) {
+            value[i]=expf(value[i]-peak);
+            sum+=value[i];
+        }
+    }
+    sum=reduce(sum);
+#pragma unroll
+    for(int i=0;i<items;i++) if(i*256+t<n) logits[i*256+t]=roundb(value[i]/sum);
+}
+
 constexpr int slices=(window+63)/64;
 template<int Heads>
 __global__ void attend_values(KV cache,const int* ids,const float* logits,float* partial,int first=0) {
@@ -297,9 +325,10 @@ __global__ void gather_attention(B* dst,const B* upper) {
     dst[i/2048*4096+2048+i%2048]=upper[i];
 }
 inline void reduce_attention(hipStream_t s,KV cache,const int* ids,const B* q,const B* qg,
-                             float* logits,float* partial,B* out,int bound,int rows,int first,int count) {
+                             float* logits,float* partial,B* out,int bound,int rows,int first,int count,bool local_norm) {
     attention_scores<8><<<dim3((bound+7)/8,rows,count/8),256,0,s>>>(cache,ids,q,logits,first);
-    softmax<<<rows*count,256,0,s>>>(cache,logits,first,count);
+    if(local_norm) local_softmax<<<rows*count,256,0,s>>>(cache,logits,first,count);
+    else softmax<<<rows*count,256,0,s>>>(cache,logits,first,count);
     if(rows<4) attend_values<4><<<dim3((bound+63)/64,rows,count/4),128,0,s>>>(cache,ids,logits,partial,first);
     else attend_values<8><<<dim3((bound+63)/64,rows,count/8),128,0,s>>>(cache,ids,logits,partial,first);
     finish_attention<<<dim3(count,rows),256,0,s>>>(cache,qg,partial,out,first);
@@ -325,9 +354,9 @@ inline void split_attention(Math& op,Heads& heads,int index,KV cache,const int* 
         auto score=a.take<float>(rows*16*window);
         auto values=a.take<float>(rows*16*slices*256);
         unpack_attention<<<rows,256,0,s>>>(in,view,selected,query,gates);
-        reduce_attention(s,view,selected,query,gates,score,values,worker.output,bound,rows,8,8);
+        reduce_attention(s,view,selected,query,gates,score,values,worker.output,bound,rows,8,8,op.local_norm);
     });
-    reduce_attention(op.s,cache,ids,q,qg,logits,partial,out,bound,rows,0,8);
+    reduce_attention(op.s,cache,ids,q,qg,logits,partial,out,bound,rows,0,8,op.local_norm);
     peer.join(op.s);
     gather_attention<<<rows*8,256,0,op.s>>>(out,reply);
 }
@@ -395,7 +424,7 @@ inline void attention(Math& op,const Layer& l,KV cache,const B* x,B* y,int m,int
         if(heads) split_attention(op,*heads,index,cache,ids,q+base*4096,qg+base*8192,
                                   logits,partial,result+base*4096,bound,rows);
         else reduce_attention(s,cache,ids,q+base*4096,qg+base*8192,
-                              logits,partial,result+base*4096,bound,rows,0,16);
+                              logits,partial,result+base*4096,bound,rows,0,16,op.local_norm);
     }
     op.output_projection(result,l.get("attn_output"),y,m);
 }
