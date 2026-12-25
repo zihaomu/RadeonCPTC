@@ -207,6 +207,8 @@ struct Math {
     bool shared_fuse=enabled("RCPTC_SHARED_FUSE");
     bool quad8=enabled("RCPTC_DENSE_QUAD8");
     bool dense_pair=enabled("RCPTC_DENSE_PAIR");
+    bool page_scores=enabled("RCPTC_QSA_TILE");
+    bool wave_select=enabled("RCPTC_QSA_WAVES");
     bool qsa_project=enabled("RCPTC_QSA_PROJECT");
     bool hc_wave=enabled("RCPTC_HC_WAVE");
     bool short_projection(int rows) const {

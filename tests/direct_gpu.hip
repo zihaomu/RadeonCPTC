@@ -2,6 +2,7 @@
 #include "../src/direct/dflash.hpp"
 #include "../src/direct/weights.hpp"
 #include "../benchmarks/direct_verify8.hpp"
+#include "../benchmarks/direct_sparse.hpp"
 #include <numeric>
 #include <random>
 
@@ -819,6 +820,10 @@ void check_index_scores() {
         }
     }
     require(host(single,m*stride)==reference,"single-row index mismatch");
+    auto page=space.upload<float>(std::vector<float>(m*stride,-1.f).data(),m*stride);
+    paged_scores<<<dim3(stride/64,(m+15)/16),256>>>(cache,query,page,stride,m);
+    check(hipGetLastError());
+    require(host(page,m*stride)==reference,"page-tiled score mismatch");
     require(host(tile,m*stride)==reference,"tiled index mismatch");
 }
 
@@ -1050,6 +1055,10 @@ void check_selection() {
             select_blocks<<<1,256>>>(cache,scores,n,ids);
             check(hipGetLastError());
             require(host(ids,expected.size())==expected,"causal top-512 or tail mismatch");
+            check(hipMemset(ids,0xff,window*sizeof(int)));
+            select_waves<<<1,1024>>>(cache,scores,n,ids);
+            check(hipGetLastError());
+            require(host(ids,expected.size())==expected,"striped top-512 or tail mismatch");
         }
     }
 }
@@ -1085,6 +1094,7 @@ int main() try {
     check_shared_keys();
     check_index_scores();
     if(direct::enabled("RCPTC_BENCH_VERIFY8")) direct::bench::verify8();
+    if(direct::enabled("RCPTC_BENCH_SPARSE")) direct::bench::sparse();
     return 0;
 } catch(const std::exception& ex) {
     std::cerr<<ex.what()<<'\n';

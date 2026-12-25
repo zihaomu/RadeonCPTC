@@ -3,6 +3,7 @@
 #include "heads.hpp"
 namespace direct {
 constexpr int window=2051;
+#include "sparse_index.hpp"
 __device__ inline float sign256(int t) {
     constexpr unsigned mask[]={0xa80e5d37,0xa09eeca0,0x74da0220,0x1e739660,
         0x63a4ec35,0x42061f18,0x392919a2,0xb850ed2e};
@@ -432,10 +433,13 @@ inline void attention(Math& op,const Layer& l,KV cache,const B* x,B* y,int m,int
         if(stride>512) {
             int blocks=(stride+127)/128;
             auto in=query+base*512;
-            if(rows<8) index_scores<1><<<dim3(blocks,rows),128,0,s>>>(cache,in,scores,stride,rows);
+            if(op.page_scores && rows>=16)
+                paged_scores<<<dim3((stride+63)/64,(rows+15)/16),256,0,s>>>(cache,in,scores,stride,rows);
+            else if(rows<8) index_scores<1><<<dim3(blocks,rows),128,0,s>>>(cache,in,scores,stride,rows);
             else index_scores<8><<<dim3(blocks,(rows+7)/8),128,0,s>>>(cache,in,scores,stride,rows);
         }
-        select_blocks<<<rows,256,0,s>>>(cache,scores,stride,ids);
+        if(op.wave_select && stride>=8192) select_waves<<<rows,1024,0,s>>>(cache,scores,stride,ids);
+        else select_blocks<<<rows,256,0,s>>>(cache,scores,stride,ids);
         if(heads) split_attention(op,*heads,index,cache,ids,q+base*4096,qg+base*8192,
                                   logits,partial,result+base*4096,bound,rows);
         else reduce_attention(s,cache,ids,q+base*4096,qg+base*8192,
