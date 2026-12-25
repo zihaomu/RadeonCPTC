@@ -239,7 +239,7 @@ struct Runner {
             }
             if(i%4!=3) ++scan;
             auto study=ownership.ptr?static_cast<unsigned long long*>(ownership.ptr)+6*i:nullptr;
-            moe(op,l,x,out,rows,peer,join?h:nullptr,join?g:nullptr,pipeline && !i?&upcoming:nullptr,study);
+            moe(op,l,x,out,rows,peer,join?h:nullptr,join?g:nullptr,pipeline && !i?&upcoming:nullptr,study,span);
             if(!join) inject<<<rows*32,256,0,s>>>(h,g,out);
         }
         // Never write more than one revolution of the draft ring at once.

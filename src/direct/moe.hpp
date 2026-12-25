@@ -705,7 +705,7 @@ inline B* dispatch_owned(Math& op,Peer& peer,const Layer& l,int rows,int* ids,in
 
 inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nullptr,
                 B* h=nullptr,const B* injection=nullptr,const PleProjection* next_ple=nullptr,
-                unsigned long long* alternatives=nullptr) {
+                unsigned long long* alternatives=nullptr,int trunk=0) {
     if(l.local_experts) peer=nullptr;
     auto& buf=op.scratch;
     Mark mark(buf);
@@ -735,7 +735,17 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
     auto a=buf.take<I>(inputs*width);
     if(compact) ends=buf.take<int>(256);
     auto gates=buf.take<float>(rows);
-    auto logits=op.proj(x,l.get("ffn_gate_inp"),m);
+    // Only routed WMMA tiles use the outer width. Changing the M dimension
+    // of a rocBLAS router or shared projection can change its reduction
+    // tree and the selected experts, even for identical input tokens.
+    auto project=[&](const B* input,Matrix w) {
+        if(!trunk || trunk>=m) return op.proj(input,w,m);
+        auto output=buf.take<B>(size_t(m)*w.n);
+        for(int base=0;base<m;base+=trunk)
+            op.linear(input+base*w.k,w,output+base*w.n,std::min(m-base,trunk));
+        return output;
+    };
+    auto logits=project(x,l.get("ffn_gate_inp"));
     route<<<m,256,0,s>>>(logits,ids,gates,direct?inverse:nullptr,owned && l.striped_experts);
     if(alternatives && m==8 && op.strict) {
         Protected mask;
@@ -799,10 +809,10 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
             shared_expand<decltype(size)::value><<<129,128,0,s>>>(x,gu_shared,scalar,shared,gate);
         });
     } else {
-        auto pair=op.proj(x,gu_shared,m);
+        auto pair=project(x,gu_shared);
         gated<<<dim3(2,m),256,0,s>>>(pair,tmp,nullptr,0);
-        shared=op.proj(tmp,down_shared,m);
-        gate=op.proj(x,scalar,m);
+        shared=project(tmp,down_shared);
+        gate=project(x,scalar);
     }
     // Layer 1 PLE projections read only the immutable token features.
     // Issue on rank 0 while the layer 0 expert packet is still in flight.
