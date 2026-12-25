@@ -20,6 +20,15 @@ struct KernelRegistry {
         {Kind::hc,"RCPTC_HC_PACK",Mode::automatic},
         {Kind::qsa,"RCPTC_QSA_PAIR",Mode::automatic}
     }};
+    // A token ID and the selected BF16 PLE features stay live while the
+    // entire outer chunk traverses the model. Keep the old reserve for
+    // smaller requests, which also covers arena alignment.
+    static constexpr size_t input_bytes(int rows) {
+        return size_t(rows)*(sizeof(int)+2048*sizeof(uint16_t));
+    }
+    static constexpr size_t input_reserve(int rows) {
+        return std::max(size_t(8)<<20,input_bytes(rows));
+    }
     int trunk=0;
     int fixed_width=0;
     static int parse_trunk(const std::string& value) {

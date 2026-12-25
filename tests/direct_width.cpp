@@ -18,6 +18,8 @@ int main() {
     }
     require(learned.stats[6].calls>100 && learned.stats[4].calls && learned.stats[8].calls,
             "six-row throughput selection");
+    static_assert(KernelRegistry::input_reserve(512)==(8u<<20));
+    static_assert(KernelRegistry::input_reserve(4096)>=4096u*4100);
     KernelRegistry reg;
     require(!reg.gu(true,8) && !reg.registers(true,8,true) && !reg.pair(512,8192),"default opt-in");
     reg.automatic=true;
