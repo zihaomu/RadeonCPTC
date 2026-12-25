@@ -3,6 +3,7 @@
 #include "../src/direct/weights.hpp"
 #include "../benchmarks/direct_verify8.hpp"
 #include "../benchmarks/direct_sparse.hpp"
+#include "../benchmarks/direct_panels.hpp"
 #include <numeric>
 #include <random>
 
@@ -1180,6 +1181,7 @@ int main() try {
     check_index_scores();
     if(direct::enabled("RCPTC_BENCH_VERIFY8")) direct::bench::verify8();
     if(direct::enabled("RCPTC_BENCH_SPARSE")) direct::bench::sparse();
+    if(direct::enabled("RCPTC_BENCH_PANELS")) direct::bench::panels();
     return 0;
 } catch(const std::exception& ex) {
     std::cerr<<ex.what()<<'\n';
