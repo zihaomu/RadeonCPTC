@@ -35,7 +35,7 @@ struct Runner {
     bool graph,bf_index;
     Stream queue;
     Arena scratch,cache;
-    Allocation audit;
+    Allocation audit,ownership;
     Math op;
     Pool slots;
     Step* step;
@@ -69,6 +69,11 @@ struct Runner {
         confidence=depth==7 && enabled("RCPTC_PREFIX_WIDTH");
         full_budget=depth==7 && full_budget;
         if(confidence || full_budget) adaptive=true;
+        if(enabled("RCPTC_STUDY_OWNERS")) {
+            require(!peer,"expert placement study requires unpermuted TP1");
+            ownership.allocate(40*6*sizeof(unsigned long long));
+            check(hipMemset(ownership.ptr,0,40*6*sizeof(unsigned long long)));
+        }
         step=cache.take<Step>(4);
         table=cache.take<int>(page_count*requests);
         input=cache.take<int>(block);
@@ -99,7 +104,18 @@ struct Runner {
         for(auto& group:kv)
             group={cache.take<KVPage>(page_count),table,step,cache.take<B>(requests*tail*128),page_count,0,tail};
     }
-    ~Runner() {(void)hipStreamSynchronize(queue.s);}
+    ~Runner() {
+        (void)hipStreamSynchronize(queue.s);
+        if(ownership.ptr) {
+            unsigned long long table[40][6];
+            if(hipMemcpy(table,ownership.ptr,sizeof(table),hipMemcpyDeviceToHost)==hipSuccess)
+                for(int i=0;i<40;i++) {
+                    std::cerr<<"owner_layer="<<i;
+                    for(auto n:table[i]) std::cerr<<' '<<n;
+                    std::cerr<<'\n';
+                }
+        }
+    }
 
     // The large PLE n-gram table stays in the checkpoint mapping. Prepare only
     // the 16 selected records per token, before submitting the GPU work.
@@ -181,13 +197,14 @@ struct Runner {
                 }
             }
             if(i%4!=3) ++scan;
+            auto study=ownership.ptr?static_cast<unsigned long long*>(ownership.ptr)+6*i:nullptr;
             if(op.fuse_hc && (rows==1 || op.strict)) {
                 hc(op,l,"ffn_",h,x,g,rows,h,y);
-                moe(op,l,x,out,rows,peer,h,g,pipeline && !i?&upcoming:nullptr);
+                moe(op,l,x,out,rows,peer,h,g,pipeline && !i?&upcoming:nullptr,study);
             } else {
                 inject<<<rows*32,256,0,s>>>(h,g,y);
                 hc(op,l,"ffn_",h,x,g,rows);
-                moe(op,l,x,out,rows,peer,nullptr,nullptr,pipeline && !i?&upcoming:nullptr);
+                moe(op,l,x,out,rows,peer,nullptr,nullptr,pipeline && !i?&upcoming:nullptr,study);
                 inject<<<rows*32,256,0,s>>>(h,g,out);
             }
         }

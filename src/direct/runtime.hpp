@@ -99,6 +99,7 @@ struct Expert {
 };
 struct Layer {
     bool local_experts=false;
+    bool striped_experts=false;
     int gate_offset=0;
     std::unordered_map<std::string,Matrix> w;
     B *draft_gu=nullptr,*draft_down=nullptr;

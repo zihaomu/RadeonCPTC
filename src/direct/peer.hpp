@@ -60,9 +60,18 @@ inline void swap_strips(B* data,int half) {
 
 __host__ __device__ inline int stripe_expert(int e) {return (e&1)*128+(e>>1);}
 
+// One character per transformer block in execution order. Both layouts
+// own the same number of slots. Pick at model load, never mid-session.
+inline std::string ownership_map(std::string layout,bool all) {
+    if(layout.empty()) return std::string(40,all?'1':'0');
+    require(!all && layout.size()==40 && layout.find_first_not_of("01")==std::string::npos,
+            "RCPTC_EXPERT_MAP expects 40 bits and no global striping");
+    return layout;
+}
+
 struct Peer {
     bool push_inputs=enabled("RCPTC_ROUTE_PUSH");
-    bool stripe_experts=enabled("RCPTC_EXPERT_STRIPE");
+    std::string layout=ownership_map(option("RCPTC_EXPERT_MAP"),enabled("RCPTC_EXPERT_STRIPE"));
     Allocation balance;
     bool striped=enabled("RCPTC_VOCAB_STRIPE");
     bool graph_copies=enabled("RCPTC_GRAPH_COPY");
@@ -170,7 +179,7 @@ struct Peer {
         }
         require(!panel_down || !enabled("RCPTC_EXPERT_PANEL8"),"select one eight-row panel layout");
         require(!panel || owned,"eight-row panels require TP2 ownership");
-        require(owned || !(push_inputs || stripe_experts),"expert striping and publication require TP2 ownership");
+        require(owned || (!push_inputs && layout.find('1')==std::string::npos),"expert striping and publication require TP2 ownership");
         if(push_inputs) {
             auto status=hipDeviceEnablePeerAccess(1,0);
             if(status==hipErrorPeerAccessAlreadyEnabled) (void)hipGetLastError();

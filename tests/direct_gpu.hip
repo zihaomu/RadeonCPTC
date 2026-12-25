@@ -640,6 +640,30 @@ void check_shared_branch() {
     }
 }
 
+void check_ownership() {
+    require(ownership_map("",false)==std::string(40,'0'),"ownership default");
+    require(ownership_map("",true)==std::string(40,'1'),"global parity");
+    auto layout=std::string(39,'1')+"0";
+    require(ownership_map(layout,false)==layout,"mixed ownership");
+    for(auto bad:{" ", "1101", "111111111111111111111111111111111111111x"}) {
+        bool failed=false;
+        try {ownership_map(bad,false);} catch(const std::exception&) {failed=true;}
+        require(failed,"bad expert map");
+    }
+    Arena pool(1<<20);
+    std::vector<int> ids(64);
+    for(int i=0;i<64;i++) ids[i]=i<48?128+i:i;
+    auto data=pool.upload<int>(ids.data(),64);
+    auto counters=pool.take<unsigned long long>(6);
+    check(hipMemset(counters,0,6*sizeof(unsigned long long)));
+    Protected mask;
+    mask.mask[4]=2; // ID 129 is always a local override.
+    route_load<<<1,64>>>(data,mask,counters);
+    route_load<<<1,64>>>(data,mask,counters+3,true);
+    require(host(counters,6)==std::vector<unsigned long long>{1,47,30,1,31,2},
+            "ownership count includes protected expert");
+}
+
 void check_publication() {
     Arena pool(1<<20);
     for(int m:{1,2,4,8}) for(bool sorted:{true,false}) {
@@ -1166,6 +1190,7 @@ int main() try {
     check_commit<16>();check_commit<32>();
     check_shared_branch<1>();check_shared_branch<2>();check_shared_branch<3>();
     check_shared_branch<4>();check_shared_branch<8>();
+    check_ownership();
     check_publication();
     check_replies();
     check_join();

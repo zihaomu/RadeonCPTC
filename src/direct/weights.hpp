@@ -193,7 +193,7 @@ struct Loader {
         std::vector<float> scales(256*(n+k/128));
         const U* table=nullptr;
         for(int e=0;e<256;e++) {
-            int index=peer && peer->stripe_experts && !layer.local_experts?stripe_expert(e):e;
+            int index=layer.striped_experts?stripe_expert(e):e;
             auto id=std::to_string(index);
             auto name=prefix+(down?"ffn_down_exps.":"ffn_gate_up_exps.")+std::to_string(e)+".weight";
             auto& r=file.get(name);
@@ -382,6 +382,7 @@ struct Loader {
             // Keep the last one or two layers of each group of eight on
             // rank 0 as packed banks. No duplicate weights on rank 1.
             l.local_experts=peer && (i%8>=8-peer->local_span);
+            l.striped_experts=peer && !l.local_experts && peer->layout[i]=='1';
             experts(l,prefix,false);
             experts(l,prefix,true);
         }

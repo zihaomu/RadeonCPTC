@@ -649,9 +649,9 @@ __global__ void publish_inputs(const B* src,I* local,float* scales,const int* id
 
 // Diagnostic run only. Count actual active routes on each device per
 // eight-row dispatch. Plain overrides are always computed on rank 0.
-__global__ void route_load(const int* ids,Protected fallback,unsigned long long* totals) {
+__global__ void route_load(const int* ids,Protected fallback,unsigned long long* totals,bool parity=false) {
     int t=threadIdx.x,e=ids[t];
-    bool remote=e>=128 && !fallback.contains(e);
+    bool remote=(parity?(e&1):e>=128) && !fallback.contains(e);
     unsigned n=unsigned(reduce(remote?1.f:0.f));
     if(!t) {
         atomicAdd(totals,1ull);
@@ -704,7 +704,8 @@ inline B* dispatch_owned(Math& op,Peer& peer,const Layer& l,int rows,int* ids,in
 }
 
 inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nullptr,
-                B* h=nullptr,const B* injection=nullptr,const PleProjection* next_ple=nullptr) {
+                B* h=nullptr,const B* injection=nullptr,const PleProjection* next_ple=nullptr,
+                unsigned long long* alternatives=nullptr) {
     if(l.local_experts) peer=nullptr;
     auto& buf=op.scratch;
     Mark mark(buf);
@@ -732,7 +733,15 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
     if(compact) ends=buf.take<int>(256);
     auto gates=buf.take<float>(rows);
     auto logits=op.proj(x,l.get("ffn_gate_inp"),m);
-    route<<<m,256,0,s>>>(logits,ids,gates,direct?inverse:nullptr,owned && peer->stripe_experts);
+    route<<<m,256,0,s>>>(logits,ids,gates,direct?inverse:nullptr,owned && l.striped_experts);
+    if(alternatives && m==8 && op.strict) {
+        Protected mask;
+        for(int e:l.protected_ids) mask.mask[e/32]|=1u<<(e%32);
+        // The diagnostic runner only admits TP1. Both distributions
+        // therefore see the same original IDs and the same overrides.
+        route_load<<<1,64,0,s>>>(ids,mask,alternatives);
+        route_load<<<1,64,0,s>>>(ids,mask,alternatives+3,true);
+    }
     if(group) window_tiles<<<1,256,0,s>>>(ids,ends,inverse,tiles,tokens);
     else {
         if(!direct) bin_routes<<<1,256,0,s>>>(ids,ends,inverse,rows);
