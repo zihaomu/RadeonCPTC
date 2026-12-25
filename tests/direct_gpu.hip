@@ -31,7 +31,7 @@ struct Loopback {
         ready.record(primary);
         if(early) early->launch(primary);
         ready.wait(stream.s);
-        check(hipMemcpyAsync(packet,data.request,data.send_bytes,hipMemcpyDeviceToDevice,stream.s));
+        if(!data.published) check(hipMemcpyAsync(packet,data.request,data.send_bytes,hipMemcpyDeviceToDevice,stream.s));
         project(stream.s);
         check(hipMemcpyAsync(data.destination,data.reply,data.receive_bytes,hipMemcpyDeviceToDevice,stream.s));
         done.record(stream.s);
@@ -664,6 +664,48 @@ void check_ownership() {
             "ownership count includes protected expert");
 }
 
+// Exercise the captured producer, event ordering, worker consumption and
+// packet reuse on two streams. Physical peer access needs separate TP2 runs.
+void check_published_graph() {
+    Arena pool(1<<20);
+    Stream main;
+    Loopback peer;
+    auto x=pool.take<B>(8*2048);
+    auto ids=pool.take<int>(64),order=pool.take<int>(64);
+    auto scales=pool.take<float>(128);
+    auto buf=pool.take<I>(8*2048);
+    auto poison=pool.take<I>(32768);
+    peer.packet=pool.take<int>(8192);
+    auto mirror=reinterpret_cast<U*>(peer.packet);
+    auto src=mirror+(reinterpret_cast<U*>(buf)-reinterpret_cast<U*>(ids));
+    auto snapshot=pool.take<I>(8*2048),received=pool.take<I>(8*2048);
+    check(hipMemset(poison,0,32768));
+    check(hipMemset(ids,0,64*sizeof(int)));
+    check(hipMemset(order,0,64*sizeof(int)));
+    Graph plan;
+    Graph::Builder build(plan,main.s);
+    publish_inputs<<<128,128,0,main.s>>>(x,buf,scales,ids,order,nullptr,64,mirror);
+    build.issue({poison,snapshot,received,32768,16384,false,true},[&](DeviceGraph& remote) {
+        Capture capture;
+        capture.begin(peer.stream.s);
+        check(hipMemcpyAsync(snapshot,src,16384,hipMemcpyDeviceToDevice,peer.stream.s));
+        capture.finish(remote);
+    });
+    graph_add<<<1,1,0,main.s>>>(ids,order,1);
+    build.join();
+    graph_add<<<1,1,0,main.s>>>(order,ids,1);
+    build.finish();
+    std::vector<B> input(8*2048);
+    for(int step=0;step<8;step++) {
+        for(int i=0;i<8*2048;i++) input[i]=pack_bf(float((i*17+step*19)%89-44));
+        check(hipMemcpy(x,input.data(),16384*sizeof(B),hipMemcpyHostToDevice));
+        plan.replay(main.s,&peer,nullptr);
+        main.wait();
+        require(host(buf,16384)==host(received,16384) && host(peer.packet,1)[0]==2*step,
+                "publication ordering or stale worker input");
+    }
+}
+
 void check_publication() {
     Arena pool(1<<20);
     for(int m:{1,2,4,8}) for(bool sorted:{true,false}) {
@@ -1192,6 +1234,7 @@ int main() try {
     check_shared_branch<4>();check_shared_branch<8>();
     check_ownership();
     check_publication();
+    check_published_graph();
     check_replies();
     check_join();
     check_heads();
