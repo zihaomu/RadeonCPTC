@@ -28,6 +28,53 @@ void paired(const char* name,A reference,B candidate) {
     }
 }
 
+// Keep exactly the scalar GEMV summation tree for each row. Tiling rows
+// within one iteration changes load scheduling and register pressure only.
+template<int K,int Lanes>
+__global__ void packet(const B* __restrict__ x,Matrix w,B* __restrict__ y) {
+    int j=blockIdx.x*(blockDim.x/32)+threadIdx.x/32;
+    int lane=threadIdx.x%32;
+    float sum[8]{};
+#pragma unroll 1
+    for(int i=lane*8;i<K;i+=256) {
+        Vec weight=*reinterpret_cast<const Vec*>(w.data+size_t(j)*K+i);
+#pragma unroll
+        for(int r=0;r<8;r+=Lanes) {
+            Vec a[Lanes];
+#pragma unroll
+            for(int t=0;t<Lanes;t++) a[t]=*reinterpret_cast<const Vec*>(x+(r+t)*K+i);
+#pragma unroll
+            for(int d=0;d<8;d++) {
+                float v=f(weight[d]);
+#pragma unroll
+                for(int t=0;t<Lanes;t++) sum[r+t]=fmaf(v,f(a[t][d]),sum[r+t]);
+            }
+        }
+    }
+#pragma unroll
+    for(int r=0;r<8;r++) {
+        float val=wave_sum(sum[r]);
+        if(!lane) y[r*w.n+j]=b(val);
+    }
+}
+template<int K>
+void test_packet(B* x,Matrix w,B* y,Arena& pool) {
+    auto z=pool.take<B>(w.n*8);
+    auto control=[&]{verify_mv<8><<<w.n/8,256>>>(x,w,y);};
+    auto test=[&](const char* label,auto variant) {
+        control();
+        variant();
+        std::vector<B> a(w.n*8),b(w.n*8);
+        check(hipMemcpy(a.data(),y,a.size()*2,hipMemcpyDeviceToHost));
+        check(hipMemcpy(b.data(),z,b.size()*2,hipMemcpyDeviceToHost));
+        require(a==b,"candidate reordered sum");
+        paired((std::to_string(K)+label).c_str(),control,variant);
+    };
+    test("_x2",[&]{packet<K,2><<<w.n/4,128>>>(x,w,z);});
+    test("_x4",[&]{packet<K,4><<<w.n/4,128>>>(x,w,z);});
+    test("_x8",[&]{packet<K,8><<<w.n/4,128>>>(x,w,z);});
+    test("_x8wide",[&]{packet<K,8><<<w.n/8,256>>>(x,w,z);});
+}
 inline void verify8() {
     Arena pool(176<<20);
     std::mt19937 rng(531);
@@ -48,6 +95,8 @@ inline void verify8() {
     paired("out",[&]{verify_mv<8><<<256,256>>>(x,out,y);},
                  [&]{quad_mv8<<<128,128>>>(x,out,y);});
 
+    test_packet<2048>(x,inz,y,pool);
+    test_packet<4096>(x,out,y,pool);
     auto bytes=[&](int n) {
         std::vector<I> a(n);
         for(auto& v:a) v=int(rng()%255)-127;
