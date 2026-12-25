@@ -219,7 +219,7 @@ struct Loader {
         }
         require(down || table,"empty MAD bank");
         auto& bank=down?layer.down:layer.gu;
-        if(peer) {
+        if(peer && !layer.local_experts) {
             // Both split boundaries are multiples of the 128-row trellis
             // period. Build the same signed weight bytes on the two devices.
             int half=n/2;
@@ -378,6 +378,9 @@ struct Loader {
                 add("ple_key",8192,2048);add("ple_value",2048,2048);add("ple_conv",8192,4);
                 for(auto z:{"ple_norm_key","ple_norm_query","ple_norm_conv"}) add(z,1,8192);
             }
+            // Keep the last one or two layers of each group of eight on
+            // rank 0 as packed banks. No duplicate weights on rank 1.
+            l.local_experts=peer && (i%8>=8-peer->local_span);
             experts(l,prefix,false);
             experts(l,prefix,true);
         }

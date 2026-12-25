@@ -146,13 +146,17 @@ struct Runner {
         auto out=scratch.take<float>(rows*2048);
         embed_rows<<<rows*32,256,0,s>>>(input,model.embed.data,h);
         int scan=0;
+        PleProjection upcoming;
+        bool pipeline=peer && peer->owned && peer->ple_pipeline && !batch && rows<=8;
+        if(pipeline)
+            upcoming={&model.layers[1],features,scratch.take<B>(rows*8192),scratch.take<B>(rows*2048)};
         for(int i=0;i<40;i++) {
             const auto& l=model.layers[i];
             // Independent decode rows share dense projections and the expert
             // dispatch, but never each other's recurrent history or KV cursor.
             const int sequences=batch?rows:1, length=batch?1:rows;
             if(i==1) for(int j=0;j<sequences;j++)
-                ple(op,l,step+j,ple_history,features+j*2048,h+j*8192,length,trial);
+                ple(op,l,step+j,ple_history,features+j*2048,h+j*8192,length,trial,pipeline?&upcoming:nullptr);
             hc(op,l,"attn_",h,x,g,rows);
             if(flash && (seed || verify) && i>=20 && i%4==0)
                 df::tap<<<rows*8,256,0,s>>>(x,flash->taps,(i-20)/4);
@@ -172,11 +176,11 @@ struct Runner {
             if(i%4!=3) ++scan;
             if(op.fuse_hc && (rows==1 || op.strict)) {
                 hc(op,l,"ffn_",h,x,g,rows,h,y);
-                moe(op,l,x,out,rows,peer,h,g);
+                moe(op,l,x,out,rows,peer,h,g,pipeline && !i?&upcoming:nullptr);
             } else {
                 inject<<<rows*32,256,0,s>>>(h,g,y);
                 hc(op,l,"ffn_",h,x,g,rows);
-                moe(op,l,x,out,rows,peer);
+                moe(op,l,x,out,rows,peer,nullptr,nullptr,pipeline && !i?&upcoming:nullptr);
                 inject<<<rows*32,256,0,s>>>(h,g,out);
             }
         }

@@ -650,7 +650,9 @@ inline B* dispatch_owned(Math& op,Peer& peer,const Layer& l,int rows,int* ids,in
     return remote;
 }
 
-inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nullptr,B* h=nullptr,const B* injection=nullptr) {
+inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nullptr,
+                B* h=nullptr,const B* injection=nullptr,const PleProjection* next_ple=nullptr) {
+    if(l.local_experts) peer=nullptr;
     auto& buf=op.scratch;
     Mark mark(buf);
     auto s=op.s;
@@ -733,6 +735,10 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
         shared=op.proj(tmp,down_shared,m);
         gate=op.proj(x,scalar,m);
     }
+    // Layer 1 PLE projections read only the immutable token features.
+    // Issue on rank 0 while the layer 0 expert packet is still in flight.
+    // The PLE gate, state and HC residual consume the joined value later.
+    if(next_ple) next_ple->project(op,m);
     if(overlap) distribute<<<rows,256,0,s>>>(x,inverse,src);
     else if(peer && (owned || h)) peer->join(s);
     else if(peer) collect_experts<1024>(op,*peer,rows,result,second);

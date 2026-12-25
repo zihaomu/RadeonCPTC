@@ -599,10 +599,21 @@ inline void commit_updates(hipStream_t stream,float* state,const Trial& log,int 
     apply_updates<<<dim3(heads*32,30),128,0,stream>>>(state,log.gdn,keep);
     check(hipGetLastError());
 }
-inline void ple(Math& op,const Layer& l,const Step* step,float* state,const B* features,B* h,int m,const Trial* trial=nullptr) {
+struct PleProjection {
+    const Layer* layer=nullptr;
+    const B* features=nullptr;
+    B* key=nullptr;
+    B* value=nullptr;
+    void project(Math& op,int rows) const {
+        op.linear(features,layer->get("ple_key"),key,rows);
+        op.linear(features,layer->get("ple_value"),value,rows);
+    }
+};
+inline void ple(Math& op,const Layer& l,const Step* step,float* state,const B* features,B* h,int m,
+                const Trial* trial=nullptr,const PleProjection* prepared=nullptr) {
     Mark mark(op.scratch);
-    auto key=op.proj(features,l.get("ple_key"),m);
-    auto val=op.proj(features,l.get("ple_value"),m);
+    auto key=prepared?prepared->key:op.proj(features,l.get("ple_key"),m);
+    auto val=prepared?prepared->value:op.proj(features,l.get("ple_value"),m);
     auto value=op.scratch.take<float>(m*8192);
     auto input=op.scratch.take<float>((m+9)*8192);
     auto out=op.scratch.take<float>(m*8192);

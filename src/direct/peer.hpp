@@ -67,6 +67,8 @@ struct Peer {
     bool vector8=enabled("RCPTC_MOE_VECTOR8");
     bool pair8=enabled("RCPTC_GATE_PAIR8");
     bool reuse8=enabled("RCPTC_EXPERT_WMMA8");
+    bool ple_pipeline=enabled("RCPTC_PLE_PIPELINE");
+    int local_span=0;
     bool late_join=enabled("RCPTC_LATE_JOIN");
     bool local_first=enabled("RCPTC_LOCAL_FIRST");
     bool route_fuse=enabled("RCPTC_ROUTE_FUSE");
@@ -143,6 +145,10 @@ struct Peer {
         return bytes+rows*2048*sizeof(B);
     }
     explicit Peer(size_t rows):capacity(rows*2304+8192) {
+        auto span=option("RCPTC_LOCAL_SPAN");
+        require(span.empty() || span=="0" || span=="1" || span=="2","RCPTC_LOCAL_SPAN expects 0, 1 or 2");
+        if(!span.empty()) local_span=span[0]-'0';
+        require(!local_span || owned,"local spans require expert ownership");
         int count=0;
         check(hipGetDeviceCount(&count));
         require(count>=2,"TP2 needs two visible gfx1201 devices");
