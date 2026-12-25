@@ -1,6 +1,6 @@
 # Direct 双卡回传、稠密投影和状态提交
 
-2026-12-25 · [上一轮验证窗口](verification-windows.md) · [分项实测和计数复核](../../benchmarks/results/20261225-fusion/README.md)
+2026-12-25 · [后续双卡同步与推测验证](verification-prefix.md) · [上一轮验证窗口](verification-windows.md) · [分项实测和计数复核](../../benchmarks/results/20261225-fusion/README.md)
 
 本轮以 `56d27e9` 为基线，继续用 Rust/Tokio 调度、原有 C ABI、C++ Direct 和 RDNA4 HIP。模型保持 MAD Gate/Up、CPTC4 Down 和 i4r KV。专家执行缓存仍在加载时按原码本展开。无需重转模型、修改 tokenizer 或迁移会话文件。所有新开关默认关闭，在创建执行器前设置为 1。调试时先确认没有遗留的稠密 INT8 或分头选项。
 
