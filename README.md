@@ -24,6 +24,8 @@ The independent Rust and Tokio service runs Qwen4 through a C ABI, C++ Direct an
 
 [Eight native optimizations and measurements](docs/native-engine/direct-optimization.md) covers two-card head sharding, graph transfers, HC fusion, tiled QSA, MoE verification, INT8 drift, PLE residency and optional seven-token DFlash2.
 
+[Direct kernel experiments](docs/native-engine/kernel-registry.md) documents the opt-in GU, trunk, WMMA, HC, QSA, DFlash2 and draft-head paths, their controls and the adaptive registry. GPU throughput validation is pending.
+
 ### Direct on two R9700s before the GDN update
 
 Qwen4-35B-A3B, TP2, one slot, MTP3, CPTC4 Down, MAD Gate/Up and i4r KV. These are single observations from the Rust ID interface. The 8K row uses the repeated coding request.
