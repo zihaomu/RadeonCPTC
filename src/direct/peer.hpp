@@ -65,6 +65,7 @@ struct Peer {
     bool fuse=enabled("RCPTC_MOE_FUSE");
     bool owned=enabled("RCPTC_TP_EXPERTS");
     bool vector8=enabled("RCPTC_MOE_VECTOR8");
+    bool down8=vector8 || enabled("RCPTC_MOE_DOWN8");
     bool pair8=enabled("RCPTC_GATE_PAIR8");
     bool reuse8=enabled("RCPTC_EXPERT_WMMA8");
     bool ple_pipeline=enabled("RCPTC_PLE_PIPELINE");

@@ -486,7 +486,7 @@ __global__ void vector_down8(Expert bank,const int* ids,const int* inverse,
 inline void owner_pipeline(hipStream_t s,Arena& scratch,int rank,Expert gu,Expert down,
                            int rows,const int* ids,const int* inverse,const int* ends,
                            const Tile* tiles,const int* tokens,const I* input,
-                           const float* scales,B* output,bool fuse,bool tiled,bool paired,bool vector8,
+                           const float* scales,B* output,bool fuse,bool tiled,bool paired,bool vector8,bool down8,
                            unsigned long long* send=nullptr,Protected fallback={}) {
     Mark reset(scratch);
     auto pair=scratch.take<B>(rows*1024);
@@ -515,7 +515,7 @@ inline void owner_pipeline(hipStream_t s,Arena& scratch,int rank,Expert gu,Exper
             cached_mv<1024,2048,true,true><<<dim3(128,rows),128,0,s>>>(gu,ids,inverse,input,scales,pair,1024,rank);
         check(rcptc_transform(pair,activated,gain,rows,512,true,s));
     }
-    if(vectorized)
+    if(down8 && !tiles && rows==64)
         vector_down8<<<dim3(64,rows),256,0,s>>>(down,ids,inverse,activated,gain,output,rank,fallback,send);
     else if(tiles)
         tile_mm<2048,512,true,true>(s,ends,tiles,rows,down,activated,gain,output,2048,0,rank);
@@ -637,7 +637,7 @@ inline B* dispatch_owned(Math& op,Peer& peer,const Layer& l,int rows,int* ids,in
         bool direct=peer.down_send && !tiles;
         owner_pipeline(s,worker.staging,1,l.gu_peer,l.down_peer,rows,mirror(ids),mirror(inverse),
                        mirror(ends),mirror(tiles),mirror(tokens),mirror(a),mirror(scales),
-                       direct?remote:worker.output,peer.fuse,peer.expert_tile,peer.pair8 && op.strict,peer.vector8 && op.strict,
+                       direct?remote:worker.output,peer.fuse,peer.expert_tile,peer.pair8 && op.strict,peer.vector8 && op.strict,peer.down8 && op.strict,
                        direct?worker.returned_rows:nullptr,fallback);
         if(peer.sparse && !direct) {
             return_experts<<<rows,256,0,s>>>(mirror(ids),mirror(inverse),fallback,
@@ -646,7 +646,7 @@ inline B* dispatch_owned(Math& op,Peer& peer,const Layer& l,int rows,int* ids,in
         }
     });
     owner_pipeline(op.s,op.scratch,0,l.gu,l.down,rows,ids,inverse,ends,tiles,tokens,a,scales,result,peer.fuse,
-                   peer.expert_tile,peer.pair8 && op.strict,peer.vector8 && op.strict);
+                   peer.expert_tile,peer.pair8 && op.strict,peer.vector8 && op.strict,peer.down8 && op.strict);
     return remote;
 }
 
