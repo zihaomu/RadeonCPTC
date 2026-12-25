@@ -10,6 +10,8 @@
 
 The independent Rust and Tokio service runs Qwen4 through a C ABI, C++ Direct and HIP. It provides streaming chat, continuous batching, cancellation, immutable session snapshots and shared agent branches. The service uses a text-only OpenAI-compatible subset and greedy decoding. Set `MODEL` to a local CPTC4 Down RAD file and `TOKENIZER` to its matching tokenizer.json.
 
+[Direct long-context and verification results](benchmarks/results/20261225-horizon/README.md) · On two R9700s, a near-1M input with 128 generated tokens reached 1.71K prefill and 90.48 decode tok/s in the native CLI. The 128 output IDs matched TP1. This is a single retrieval and code prompt with truncated output. [Reproduce the test](docs/native-engine/verification-horizon.md).
+
 [TP2 verification and DFlash2 prefix selection](benchmarks/results/20261225-verify/README.md) · On two R9700s the [opt-in Direct CLI settings](docs/native-engine/verification-prefix.md) reached **142.82 tok/s** versus **126.78 tok/s** with the prior adaptive policy in the same build. At batch 1, committed tokens per target call rose from 2.79 to 3.29. Each configuration used two starts, three repeated prompts (128 to 8K input tokens) and 96 output tokens per request. These are offline results. Defaults are unchanged.
 
 [TP2 expert returns and kernel fusion](benchmarks/results/20261225-fusion/README.md) · On two R9700s, the [opt-in Direct configuration](docs/native-engine/native-fusion.md) cut mean cross-GPU payload **46.76%**, from 31.26 to 16.64 GB per run including prefill and warmup. Batch 1 DFlash2 decode measured **130.64 tok/s** versus **128.76 tok/s** for the control across two starts per configuration with 128 to 8K inputs. The 1.46% difference is too small to establish a sustained decode gain.
