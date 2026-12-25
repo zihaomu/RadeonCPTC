@@ -39,6 +39,8 @@ struct Peer {
     bool packed_down=enabled("RCPTC_TP_PACKED");
     bool fuse=enabled("RCPTC_MOE_FUSE");
     bool owned=enabled("RCPTC_TP_EXPERTS");
+    bool late_join=enabled("RCPTC_LATE_JOIN");
+    bool local_first=enabled("RCPTC_LOCAL_FIRST");
     bool route_fuse=enabled("RCPTC_ROUTE_FUSE");
     bool expert_tile=enabled("RCPTC_EXPERT_TILE");
     bool down_send=enabled("RCPTC_DOWN_SEND");
@@ -69,7 +71,7 @@ struct Peer {
     Graph::Builder* recording=nullptr;
     // A single packet is live at a time. Issue the worker first so the
     // primary can run its local shard and shared branch before the join.
-    template<class F> void issue(hipStream_t s,Dispatch packet,F project) {
+    template<class F> void issue(hipStream_t s,Dispatch packet,F project,const DeviceGraph* local=nullptr) {
         if(recording) {
             packet.captured=graph_copies;
             recording->issue(packet,[&](DeviceGraph& remote) {
@@ -84,7 +86,10 @@ struct Peer {
             });
             return;
         }
+        // The ready event covers the packet producer only. Queue independent
+        // primary work before changing devices when replaying a captured pair.
         ready.record(s);
+        if(local) local->launch(s);
         OnPeer guard;
         auto remote=worker->stream.s;
         ready.wait(remote);

@@ -530,7 +530,11 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
     auto gu=buf.take<B>(rows*1024);
     auto result=buf.take<B>(rows*2048);
     auto tmp=buf.take<B>(rows*512);
-    if((!compact && !owned) || !l.protected_ids.empty()) distribute<<<rows,256,0,s>>>(x,inverse,src);
+    // Only the owner path has disjoint local/remote Down buffers. Its
+    // protected rows use the original x and never read the peer reply.
+    bool overlap=owned && peer->late_join && !l.protected_ids.empty();
+    if(!overlap && ((!compact && !owned) || !l.protected_ids.empty()))
+        distribute<<<rows,256,0,s>>>(x,inverse,src);
     check(rcptc_transform((compact || owned)?x:src,a,scales,(compact || owned)?m:rows,2048,false,s));
     B* second=nullptr;
     if(owned) {
@@ -571,7 +575,8 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
         shared=op.proj(tmp,down_shared,m);
         gate=op.proj(x,scalar,m);
     }
-    if(peer && (owned || h)) peer->join(s);
+    if(overlap) distribute<<<rows,256,0,s>>>(x,inverse,src);
+    else if(peer && (owned || h)) peer->join(s);
     else if(peer) collect_experts<1024>(op,*peer,rows,result,second);
     // One route per expert per token at most. Empty protected runs exit on
     // the device. The unquantized branch must use the original BF16 input.
@@ -581,6 +586,7 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
         gated<<<dim3(2,m),256,0,s>>>(gu,tmp,ends,e);
         protected_mv<<<dim3(256,m),256,0,s>>>(tmp,l.get("d"+name),result,ends,e);
     }
+    if(overlap) peer->join(s);
     if(owned || h || fused) {
         Protected fallback;
         for(int e:l.protected_ids) fallback.mask[e/32]|=1u<<(e%32);

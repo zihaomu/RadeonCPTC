@@ -23,8 +23,10 @@ struct Loopback {
     Fence ready,done;
     int* packet;
     int calls=0;
-    template<class F> void issue(hipStream_t primary,Dispatch data,F project) {
+    bool local_first=false;
+    template<class F> void issue(hipStream_t primary,Dispatch data,F project,const DeviceGraph* early) {
         ready.record(primary);
+        if(early) early->launch(primary);
         ready.wait(stream.s);
         check(hipMemcpyAsync(packet,data.request,data.send_bytes,hipMemcpyDeviceToDevice,stream.s));
         project(stream.s);
@@ -59,15 +61,19 @@ void check_graph_sequence() {
         recording.finish();
     }
     require(!peer.calls && plan.steps.size()==3,"capture dispatched a packet");
-    for(int x:{7,-12,91}) {
+    JoinTrace trace;
+    for(int x:{7,-12,91,0,12,-10,-18,45}) {
+        peer.local_first=!peer.local_first;
         check(hipMemcpy(ptr,&x,sizeof(x),hipMemcpyHostToDevice));
-        plan.replay(main.s,&peer);
+        plan.replay(main.s,&peer,&trace);
         main.wait();
         int expected=x;
         for(int i=0;i<3;i++) expected=2*(expected+i)+12;
         require(host(ptr,1)[0]==expected,"segmented graph replay mismatch");
     }
-    require(peer.calls==9,"incorrect replay accounting");
+    require(trace.active==3 && trace.calls==8,"sample graph joins");
+    trace.report(8);
+    require(!trace.active && peer.calls==24,"incorrect replay accounting");
     bool failed=false;
     try {
         Graph broken;

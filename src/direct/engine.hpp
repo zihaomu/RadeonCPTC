@@ -45,6 +45,7 @@ struct Runner {
     std::unique_ptr<Predictor> predictor;
     std::unique_ptr<Heads> heads;
     std::unique_ptr<df::Draft> flash;
+    std::unique_ptr<JoinTrace> join_trace;
     bool adaptive=enabled("RCPTC_ADAPTIVE");
     bool trace_width=enabled("RCPTC_TRACE_WIDTHS");
     // Width is part of a captured graph's launch shapes and copy lengths.
@@ -57,6 +58,7 @@ struct Runner {
         scratch(size_t(block)*(256<<10)+size_t(std::min(block,128))*((704<<10)+cap)+(4<<20)),
         cache(10*size_t(page_count)*sizeof(KVPage)+size_t(requests)*(68<<20)+(8<<20)),
         op(queue.s,scratch),slots(requests,cap),pinned(size_t(block)*4100+4*sizeof(Step)),graphs(requests) {
+        if(peer && graph && enabled("RCPTC_TRACE_JOINS")) join_trace=std::make_unique<JoinTrace>();
         step=cache.take<Step>(4);
         table=cache.take<int>(page_count*requests);
         input=cache.take<int>(block);
@@ -212,7 +214,7 @@ struct Runner {
             if(peer) peer->recording=nullptr;
             req.capture_us+=elapsed(start,Clock::now());
         }
-        g.replay(queue.s,peer);
+        g.replay(queue.s,peer,join_trace.get());
         ++req.replays;
     }
 
@@ -237,6 +239,7 @@ struct Runner {
         execute(verifier[n],req,[&]{forward(req.id,n,context,true,false,true);});
         check(hipMemcpyAsync(result,next,n*sizeof(int),hipMemcpyDeviceToHost,s));
         queue.wait();
+        if(join_trace) join_trace->report(n);
         int keep=0;
         bool end=false;
         for(int i=0;i<n;i++) {
@@ -315,6 +318,7 @@ struct Runner {
         auto result=static_cast<int*>(pinned.host);
         if(sample) check(hipMemcpyAsync(result,next,sizeof(int),hipMemcpyDeviceToHost,queue.s));
         queue.wait();
+        if(join_trace) join_trace->report(1);
         req.pos+=rows;
         if(!sample) return;
         require(*result>=0 && *result<vocab_size,"non-finite logits");

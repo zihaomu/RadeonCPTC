@@ -65,6 +65,52 @@ public:
     }
 };
 
+// Diagnostic only. All markers use the same primary stream and clock.
+// Measure the interval around the dependency and an adjacent empty pair.
+// Query after the existing D2H completion, never synchronize a layer.
+struct JoinTrace {
+    struct Stamp {
+        hipEvent_t e{};
+        Stamp() { check(hipEventCreate(&e)); }
+        Stamp(const Stamp&)=delete;
+        ~Stamp() { (void)hipEventDestroy(e); }
+        void record(hipStream_t s) { check(hipEventRecord(e,s)); }
+        float since(const Stamp& other) const {
+            float ms=0;
+            check(hipEventElapsedTime(&ms,other.e,e));
+            return ms*1000.f;
+        }
+    };
+    struct Span { Stamp begin,end,control; };
+    std::unique_ptr<Span[]> markers;
+    size_t capacity=0,active=0;
+    unsigned calls=0;
+    Span* sample(size_t n) {
+        if(!n || (++calls%8)) return nullptr;
+        if(n>capacity) {
+            markers=std::make_unique<Span[]>(n);
+            capacity=n;
+        }
+        active=n;
+        return markers.get();
+    }
+    void report(int width) {
+        if(!active) return;
+        std::cerr<<"join_width="<<width<<" sample="<<calls<<" count="<<active<<" join_us=";
+        for(size_t i=0;i<active;i++) {
+            auto& m=markers[i];
+            std::cerr<<(i?",":"")<<m.end.since(m.begin);
+        }
+        std::cerr<<" marker_us=";
+        for(size_t i=0;i<active;i++) {
+            auto& m=markers[i];
+            std::cerr<<(i?",":"")<<m.control.since(m.end);
+        }
+        std::cerr<<'\n';
+        active=0;
+    }
+};
+
 struct Graph {
     struct Exchange {
         Dispatch packet;
@@ -104,12 +150,20 @@ struct Graph {
             primary.finish(plan.tail);
         }
     };
-    template<class Transport> void replay(hipStream_t s,Transport* peer) const {
+    template<class Transport> void replay(hipStream_t s,Transport* peer,JoinTrace* trace=nullptr) const {
+        auto mark=trace?trace->sample(steps.size()):nullptr;
         for(const auto& step:steps) {
             step->before.launch(s);
-            peer->issue(s,step->packet,[&](hipStream_t remote){step->remote.launch(remote);});
-            step->local.launch(s);
+            auto local=peer->local_first?&step->local:nullptr;
+            peer->issue(s,step->packet,[&](hipStream_t remote){step->remote.launch(remote);},local);
+            if(!local) step->local.launch(s);
+            if(mark) mark->begin.record(s);
             peer->join(s);
+            if(mark) {
+                mark->end.record(s);
+                mark->control.record(s);
+                ++mark;
+            }
         }
         tail.launch(s);
     }
