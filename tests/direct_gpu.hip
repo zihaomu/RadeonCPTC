@@ -183,6 +183,10 @@ void check_mv() {
     tile_mm<N,K,true,true>(nullptr,ranges,tiles,8,bank,quant,gain,candidate,N,0,1);
     require(host(ref,8*N)==host(candidate,8*N),"owned WMMA global ID");
     if constexpr(K==512) {
+        check(hipMemset(candidate,0,8*N*sizeof(B)));
+        vector_down8<<<dim3(64,8),256>>>(bank,remote,routes,quant,gain,candidate,1,Protected{},nullptr);
+        check(hipGetLastError());
+        require(host(candidate,8*N)==host(ref,8*N),"vector Down drift");
         auto sent=space.take<unsigned long long>(1);
         check(hipMemset(sent,0,sizeof(*sent)));
         check(hipMemset(candidate,0xff,8*N*sizeof(B)));
@@ -194,9 +198,13 @@ void check_mv() {
         std::fill_n(expected.data()+5*N,N,B(0xffff));
         require(host(candidate,8*N)==expected && host(sent,1)[0]==7,"fused Down transmission");
         check(hipMemset(candidate,0xff,8*N*sizeof(B)));
+        vector_down8<<<dim3(64,8),256>>>(bank,remote,routes,quant,gain,candidate,1,mask,sent);
+        check(hipGetLastError());
+        require(host(candidate,8*N)==expected && host(sent,1)[0]==14,"vector Down transmission");
+        check(hipMemset(candidate,0xff,8*N*sizeof(B)));
         tiled_down<<<dim3(8,8),256>>>(bank,remote,routes,quant,gain,candidate,1,mask,sent);
         check(hipGetLastError());
-        require(host(candidate,8*N)==expected && host(sent,1)[0]==14,"tiled Down transmission");
+        require(host(candidate,8*N)==expected && host(sent,1)[0]==21,"tiled Down transmission");
     }
     if constexpr(K==2048) {
         // Eight tokens, each with eight unsorted routes. Distinct gains make
@@ -244,6 +252,10 @@ void check_mv() {
         verify();
         check(hipMemset(alt_x,0,rows*512));
         owned_gate<<<dim3(4,rows),256>>>(bank,chosen,order,quant,gain,alt_x,alt_s,0);
+        verify();
+        check(hipMemset(alt_x,0,rows*512));
+        vector_gate8<<<dim3(4,rows),512>>>(bank,chosen,order,quant,gain,alt_x,alt_s,0);
+        check(hipGetLastError());
         verify();
         check(hipMemset(alt_x,0,rows*512));
         tiled_gate<<<dim3(4,rows),256>>>(bank,chosen,order,quant,gain,alt_x,alt_s,0);

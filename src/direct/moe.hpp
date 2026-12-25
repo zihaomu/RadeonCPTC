@@ -419,16 +419,83 @@ __global__ void window_pair(Expert bank,const int* ids,const int* inverse,const 
         pair[inverse[r]*1024+col+j*512]=b(sums[j]*scales[col+j*512]);
 }
 
+// Eight verifier positions issue 64 routes. Four lanes cover one channel
+// pair, sharing two aligned 16-byte activation loads per quantization group.
+// Only integer dots are reassociated. Scaled groups accumulate in K order.
+using Bytes16=int __attribute__((ext_vector_type(4)));
+__device__ inline int packed_dot(Bytes16 w,Bytes16 x,int sum=0) {
+#pragma unroll
+    for(int i=0;i<4;i++) sum=__builtin_amdgcn_sudot4(true,w[i],true,x[i],sum,false);
+    return sum;
+}
+__global__ void vector_gate8(Expert bank,const int* ids,const int* inverse,
+                             const I* input,const float* gains,I* x,float* scales,int rank) {
+    int r=blockIdx.y,e=ids[r],t=threadIdx.x;
+    if(e/128!=rank) return;
+    e%=128;
+    int lane=t%4,c=blockIdx.x*128+t/4;
+    auto a=reinterpret_cast<const Bytes16*>(input+(r/8)*2048);
+    auto w=reinterpret_cast<const Bytes16*>(bank.cache+(e*1024+c)*2048);
+    auto s=bank.scales+e*1040;
+    float sum[2]{};
+#pragma unroll 2
+    for(int g=0;g<16;g++) {
+        int i=g*8+lane;
+        auto u=a[i],v=a[i+4];
+        float gain=gains[(r/8)*16+g]*s[1024+g];
+#pragma unroll
+        for(int j=0;j<2;j++) {
+            auto row=w+j*512*128;
+            int p=packed_dot(row[i+4],v,packed_dot(row[i],u));
+            p+=__shfl_xor(p,2,4);
+            p+=__shfl_xor(p,1,4);
+            sum[j]+=p*gain;
+        }
+    }
+    __shared__ B pair[256];
+    if(!lane) {
+        pair[t/4]=b(sum[0]*s[c]);
+        pair[t/4+128]=b(sum[1]*s[c+512]);
+    }
+    __syncthreads();
+    gated_group(f(pair[t%128]),f(pair[t%128+128]),x,scales,inverse[r]*4+blockIdx.x);
+}
+
+__global__ void vector_down8(Expert bank,const int* ids,const int* inverse,
+                             const I* x,const float* gains,B* out,int rank,
+                             Protected fallback,unsigned long long* sent) {
+    int route=blockIdx.y,e=ids[route],t=threadIdx.x;
+    if(e/128!=rank || (sent && fallback.contains(e))) return;
+    int r=inverse[route],col=blockIdx.x*32+t/8;
+    auto w=reinterpret_cast<const Bytes16*>(bank.cache+(e%128*2048+col)*512);
+    auto a=reinterpret_cast<const Bytes16*>(x+r*512);
+    auto s=bank.scales+e%128*2052;
+    float sum=0;
+#pragma unroll
+    for(int g=0;g<4;g++) {
+        int i=g*8+t%8;
+        int p=packed_dot(w[i],a[i]);
+#pragma unroll
+        for(int d=4;d;d/=2) p+=__shfl_xor(p,d,8);
+        sum+=p*(gains[r*4+g]*s[2048+g]);
+    }
+    if(t%8==0) out[r*2048+col]=b(sum*s[col]);
+    if(sent && !blockIdx.x && !t) atomicAdd(sent,1ull);
+}
+
 inline void owner_pipeline(hipStream_t s,Arena& scratch,int rank,Expert gu,Expert down,
                            int rows,const int* ids,const int* inverse,const int* ends,
                            const Tile* tiles,const int* tokens,const I* input,
-                           const float* scales,B* output,bool fuse,bool tiled,bool paired,
+                           const float* scales,B* output,bool fuse,bool tiled,bool paired,bool vector8,
                            unsigned long long* send=nullptr,Protected fallback={}) {
     Mark reset(scratch);
     auto pair=scratch.take<B>(rows*1024);
     auto activated=scratch.take<I>(rows*512);
     auto gain=scratch.take<float>(rows*4);
-    if(tiles && rows==64) {
+    bool vectorized=vector8 && !tiles && rows==64;
+    if(vectorized) {
+        vector_gate8<<<dim3(4,rows),512,0,s>>>(gu,ids,inverse,input,scales,activated,gain,rank);
+    } else if(tiles && rows==64) {
         tile_mm<1024,2048,true,true>(s,ends,tiles,rows,gu,input,scales,pair,1024,0,rank,tokens);
         window_gate<<<dim3(4,rows),128,0,s>>>(pair,ids,inverse,activated,gain,rank);
     } else if(paired && rows==64 && !tiles) {
@@ -448,7 +515,9 @@ inline void owner_pipeline(hipStream_t s,Arena& scratch,int rank,Expert gu,Exper
             cached_mv<1024,2048,true,true><<<dim3(128,rows),128,0,s>>>(gu,ids,inverse,input,scales,pair,1024,rank);
         check(rcptc_transform(pair,activated,gain,rows,512,true,s));
     }
-    if(tiles)
+    if(vectorized)
+        vector_down8<<<dim3(64,rows),256,0,s>>>(down,ids,inverse,activated,gain,output,rank,fallback,send);
+    else if(tiles)
         tile_mm<2048,512,true,true>(s,ends,tiles,rows,down,activated,gain,output,2048,0,rank);
     else if(tiled)
         tiled_down<<<dim3(8,rows),256,0,s>>>(down,ids,inverse,activated,gain,output,rank,fallback,send);
@@ -568,7 +637,7 @@ inline B* dispatch_owned(Math& op,Peer& peer,const Layer& l,int rows,int* ids,in
         bool direct=peer.down_send && !tiles;
         owner_pipeline(s,worker.staging,1,l.gu_peer,l.down_peer,rows,mirror(ids),mirror(inverse),
                        mirror(ends),mirror(tiles),mirror(tokens),mirror(a),mirror(scales),
-                       direct?remote:worker.output,peer.fuse,peer.expert_tile,peer.pair8 && op.strict,
+                       direct?remote:worker.output,peer.fuse,peer.expert_tile,peer.pair8 && op.strict,peer.vector8 && op.strict,
                        direct?worker.returned_rows:nullptr,fallback);
         if(peer.sparse && !direct) {
             return_experts<<<rows,256,0,s>>>(mirror(ids),mirror(inverse),fallback,
@@ -577,7 +646,7 @@ inline B* dispatch_owned(Math& op,Peer& peer,const Layer& l,int rows,int* ids,in
         }
     });
     owner_pipeline(op.s,op.scratch,0,l.gu,l.down,rows,ids,inverse,ends,tiles,tokens,a,scales,result,peer.fuse,
-                   peer.expert_tile,peer.pair8 && op.strict);
+                   peer.expert_tile,peer.pair8 && op.strict,peer.vector8 && op.strict);
     return remote;
 }
 
