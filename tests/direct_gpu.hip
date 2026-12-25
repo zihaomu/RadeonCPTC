@@ -925,6 +925,39 @@ void check_long_tail() {
     for(int i=0;i<16;i++) require(kept[((5+i)%16)*128]==i+1,"DFlash2 tail overwritten");
 }
 
+void check_draft_mask() {
+    Arena memory(3<<20);
+    for(int pos:{0,2046,2048,2057,1048568}) {
+        Mark reset(memory);
+        Step step{0,pos};
+        auto cursor=memory.upload<Step>(&step,1);
+        std::vector<B> data(df::pitch*512);
+        // Only private mask positions have non-zero values. All keys and
+        // queries are zero, so the valid interval gets uniform probability.
+        for(int r=0;r<8;r++)
+            std::fill_n(data.begin()+(df::ring+r)*512+256,256,pack_bf(float(r+1)));
+        auto cache=memory.upload<B>(data.data(),data.size());
+        auto q=memory.take<B>(8*2048);
+        check(hipMemset(q,0,8*2048*sizeof(B)));
+        auto w=memory.take<float>(128*df::pitch);
+        auto y=memory.take<B>(8*2048);
+        for(bool causal:{false,true}) {
+            check(hipMemset(w,0xff,128*df::pitch*sizeof(float)));
+            df::score<<<dim3(df::pitch/8,16,8),256>>>(cursor,cache,q,w,causal);
+            df::normalize<<<128,256>>>(cursor,w,causal);
+            df::values<<<128,1024>>>(cursor,cache,w,y,causal);
+            check(hipGetLastError());
+            auto output=host(y,8*2048);
+            for(int r=0;r<8;r++) {
+                int live=causal?r+1:8;
+                float expected=float(live*(live+1)/2)/(std::min(pos,2047-r)+live);
+                for(int j=0;j<2048;j++)
+                    require(std::abs(int(output[r*2048+j])-int(pack_bf(expected)))<=1,"draft attention mask");
+            }
+        }
+    }
+}
+
 void check_selection() {
     Arena space(2<<20);
     for(int visible:{1,2048,2051,2052,2055,131071,262144,262148,1048448,1048575,1048576}) {
@@ -962,6 +995,7 @@ int main() try {
     check_mv<1024,2048>();
     check_mv<2048,512>();
     check_selection();
+    check_draft_mask();
     for(int m:{1,2,3,4,5,17,128}) {
         check_gdn_inputs(m,false);
         if(m>1 && m<=4) check_gdn_inputs(m,true);

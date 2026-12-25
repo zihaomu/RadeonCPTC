@@ -53,21 +53,26 @@ __global__ void rotary(const Step* step,B* cache,const B* k,const B* v,const B* 
     dst[t]=b(tmp[t]*cosf(angle)+(t<64?-1.f:1.f)*tmp[t^64]*sinf(angle));
     if(!query) row[256+h*128+t]=v[r*256+h*128+t];
 }
-__device__ inline int start(int pos,int r) {return max(0,pos+r+1-ring);}
+__host__ __device__ inline int start(int pos,int r) {return max(0,pos+r+1-ring);}
+// The local DFlash2 checkpoint declares a causal 2048-token window.
+// Masked rows can only see the anchor and the current or earlier masks.
+__host__ __device__ inline int finish(int pos,int r,bool causal) {
+    return pos+(causal?r+1:block);
+}
 __device__ inline int index(int pos,int p) {return p<pos?p%ring:ring+p-pos;}
-__global__ void score(const Step* step,const B* cache,const B* q,float* weights) {
+__global__ void score(const Step* step,const B* cache,const B* q,float* weights,bool causal) {
     int pos=step->pos,h=blockIdx.y,r=blockIdx.z,lane=threadIdx.x%32;
     int col=blockIdx.x*8+threadIdx.x/32,p=start(pos,r)+col;
-    if(p>=pos+block) return;
+    if(p>=finish(pos,r,causal)) return;
     auto k=cache+index(pos,p)*512+(h/8)*128;
     float a=0;
     for(int i=lane;i<128;i+=32) a+=f(q[(r*16+h)*128+i])*f(k[i]);
     a=wave_sum(a);
     if(!lane) weights[(r*16+h)*pitch+col]=a*0.08838834765f;
 }
-__global__ void normalize(const Step* step,float* weights) {
+__global__ void normalize(const Step* step,float* weights,bool causal) {
     int r=blockIdx.x/16,t=threadIdx.x;
-    int n=step->pos+block-start(step->pos,r);
+    int n=finish(step->pos,r,causal)-start(step->pos,r);
     auto p=weights+blockIdx.x*pitch;
     float peak=-INFINITY;
     for(int j=t;j<n;j+=256) peak=fmaxf(peak,p[j]);
@@ -77,11 +82,11 @@ __global__ void normalize(const Step* step,float* weights) {
     sum=reduce(sum);
     for(int j=t;j<n;j+=256) p[j]/=sum;
 }
-__global__ void values(const Step* step,const B* cache,const float* weights,B* out) {
+__global__ void values(const Step* step,const B* cache,const float* weights,B* out,bool causal) {
     int h=blockIdx.x%16,r=blockIdx.x/16,t=threadIdx.x,pos=step->pos;
     int begin=start(pos,r);
     float sum=0;
-    for(int p=begin+t/128;p<pos+block;p+=8)
+    for(int p=begin+t/128;p<finish(pos,r,causal);p+=8)
         sum+=f(cache[index(pos,p)*512+256+(h/8)*128+t%128])*weights[blockIdx.x*pitch+p-begin];
     __shared__ float partial[1024];
     partial[t]=sum;
@@ -168,6 +173,7 @@ struct Block {
 };
 struct Draft {
     static constexpr size_t bytes=790317568;
+    bool causal=enabled("RCPTC_DRAFT_CAUSAL");
     bool rerank,striped;
     size_t extra_weights;
     Arena storage;
@@ -247,9 +253,9 @@ struct Draft {
             auto v=op.proj(a,l.v,block);
             rotary<<<dim3(18,block),128,0,s>>>(step,l.cache,k,v,l.kn.data,q,l.qn.data);
             auto p=op.scratch.take<float>(block*16*pitch);
-            score<<<dim3(pitch/8,16,block),256,0,s>>>(step,l.cache,q,p);
-            normalize<<<block*16,256,0,s>>>(step,p);
-            values<<<block*16,1024,0,s>>>(step,l.cache,p,a);
+            score<<<dim3(pitch/8,16,block),256,0,s>>>(step,l.cache,q,p,causal);
+            normalize<<<block*16,256,0,s>>>(step,p,causal);
+            values<<<block*16,1024,0,s>>>(step,l.cache,p,a,causal);
             op.linear(a,l.o,z,block);
             conv<<<block*8,256,0,s>>>(z,delta+256,l.ab.data+4096,x,true);
             norm<<<block,256,0,s>>>(x,l.fn.data,z);
