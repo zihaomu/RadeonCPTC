@@ -72,7 +72,8 @@ struct Peer {
     bool vector8=enabled("RCPTC_MOE_VECTOR8");
     bool down8=vector8 || enabled("RCPTC_MOE_DOWN8");
     bool pair8=enabled("RCPTC_GATE_PAIR8");
-    bool panel=enabled("RCPTC_EXPERT_PANEL8");
+    bool panel_down=enabled("RCPTC_EXPERT_PANEL_DOWN8");
+    bool panel=panel_down || enabled("RCPTC_EXPERT_PANEL8");
     bool reuse8=enabled("RCPTC_EXPERT_WMMA8");
     bool ple_pipeline=enabled("RCPTC_PLE_PIPELINE");
     int local_span=0;
@@ -167,6 +168,7 @@ struct Peer {
             check(hipDeviceCanAccessPeer(&supported,rank,1-rank));
             require(supported,"TP2 requires bidirectional HIP peer access");
         }
+        require(!panel_down || !enabled("RCPTC_EXPERT_PANEL8"),"select one eight-row panel layout");
         require(!panel || owned,"eight-row panels require TP2 ownership");
         require(owned || !(push_inputs || stripe_experts),"expert striping and publication require TP2 ownership");
         if(push_inputs) {
