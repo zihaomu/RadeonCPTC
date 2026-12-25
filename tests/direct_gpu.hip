@@ -900,6 +900,13 @@ void check_selector() {
     check(hipGetLastError());
     auto expected=host(drafts,7);
     require(expected==std::vector<int>{1,0,1,0,1,0,1},"selector predecessor lost");
+    // The first hint wins. The second is outside the shortlist.
+    // After that miss, the fourth hint must not affect the walk.
+    int phrase[]={0,31,0,0};
+    auto hints=space.upload<int>(phrase,4);
+    df::walk<<<1,512>>>(token,candidates,weights,before,after,drafts,4,false,hints);
+    check(hipGetLastError());
+    require(host(drafts,4)==std::vector<int>{0,1,0,1},"hint predecessor or divergence");
     for(int count:{1,3,7}) {
         df::walk<<<1,512>>>(token,candidates,weights,before,after,drafts,count,true);
         check(hipGetLastError());

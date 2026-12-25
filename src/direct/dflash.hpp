@@ -138,11 +138,16 @@ __global__ void rescore(const B* x,Matrix lm,const B* upper,Candidate* choices,b
     if(threadIdx.x%32==0) choices[i].value=value;
 }
 __global__ void walk(const int* anchor,const Candidate* choices,const B* projection,
-                      const B* pred,const B* succ,int* drafts,int count=block-1,bool confidence=false) {
+                      const B* pred,const B* succ,int* drafts,int count=block-1,bool confidence=false,
+                      const int* hints=nullptr) {
     int lane=threadIdx.x%32,j=threadIdx.x/32;
     __shared__ Candidate options[top];
     __shared__ int last;
-    if(!threadIdx.x) last=*anchor;
+    __shared__ bool following;
+    if(!threadIdx.x) {
+        last=*anchor;
+        following=hints!=nullptr;
+    }
     for(int r=0;r<count;r++) {
         __syncthreads();
         Candidate c=choices[r*top+j];
@@ -151,12 +156,16 @@ __global__ void walk(const int* anchor,const Candidate* choices,const B* project
             for(int t=lane;t<256;t+=32)
                 bias+=f(pred[last*256+t])*f(projection[r*256+t])*f(succ[c.id*256+t]);
         bias=wave_sum(bias);
-        if(!lane) options[j]={c.value+bias,c.id};
+        if(!lane) {
+            float bonus=following && hints[r]==c.id?1.5f:0.f;
+            options[j]={c.value+bias+bonus,c.id};
+        }
         __syncthreads();
         if(!threadIdx.x) {
             auto best=options[0];
             for(int i=1;i<top;i++) if(better(options[i],best)) best=options[i];
             drafts[r]=last=isfinite(best.value)?best.id:-1;
+            if(following && last!=hints[r]) following=false;
             if(confidence) {
                 // The probability is conditional on the draft shortlist,
                 // never a target acceptance decision. Copy it with the IDs.
@@ -173,6 +182,7 @@ struct Block {
 };
 struct Draft {
     static constexpr size_t bytes=790317568;
+    bool lookup=enabled("RCPTC_DRAFT_LOOKUP");
     bool causal=enabled("RCPTC_DRAFT_CAUSAL");
     bool rerank,striped;
     size_t extra_weights;
@@ -275,7 +285,7 @@ struct Draft {
         shortlist<false><<<dim3(groups,count),256,0,s>>>(logits,parts,best);
         shortlist<true><<<dim3(1,count),256,0,s>>>(nullptr,parts,best);
         if(rerank) rescore<<<dim3(top/8,count),256,0,s>>>(x+2048,lm,upper,best,striped);
-        walk<<<1,512,0,s>>>(input,best,hp+256,pred.data,succ.data,drafts,count,confidence);
+        walk<<<1,512,0,s>>>(input,best,hp+256,pred.data,succ.data,drafts,count,confidence,lookup?input+1:nullptr);
         check(hipGetLastError());
     }
 };

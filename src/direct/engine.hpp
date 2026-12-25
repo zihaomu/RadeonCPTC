@@ -52,6 +52,7 @@ struct Runner {
     std::unique_ptr<JoinTrace> join_trace;
     bool adaptive=enabled("RCPTC_ADAPTIVE");
     bool confidence=false;
+    bool full_budget=enabled("RCPTC_DRAFT_BUDGET");
     bool phases=enabled("RCPTC_TRACE_PHASES");
     bool trace_width=enabled("RCPTC_TRACE_WIDTHS");
     // Width is part of a captured graph's launch shapes and copy lengths.
@@ -66,7 +67,8 @@ struct Runner {
         op(queue.s,scratch),slots(requests,cap),pinned(size_t(block)*4100+4*sizeof(Step)),graphs(requests) {
         if(peer && graph && enabled("RCPTC_TRACE_JOINS")) join_trace=std::make_unique<JoinTrace>();
         confidence=depth==7 && enabled("RCPTC_PREFIX_WIDTH");
-        if(confidence) adaptive=true;
+        full_budget=depth==7 && full_budget;
+        if(confidence || full_budget) adaptive=true;
         step=cache.take<Step>(4);
         table=cache.take<int>(page_count*requests);
         input=cache.take<int>(block);
@@ -101,7 +103,7 @@ struct Runner {
 
     // The large PLE n-gram table stays in the checkpoint mapping. Prepare only
     // the 16 selected records per token, before submitting the GPU work.
-    void stage(const Prompt& first,int rows,Prompt* const* batch=nullptr) {
+    void stage(const Prompt& first,int rows,Prompt* const* batch=nullptr,int hints=0) {
         auto meta=static_cast<Step*>(pinned.host);
         auto tokens=reinterpret_cast<int*>(meta+4);
         auto z=reinterpret_cast<B*>(tokens+chunk);
@@ -131,7 +133,12 @@ struct Runner {
             check(hipMemcpyAsync(dst,src,bytes,hipMemcpyHostToDevice,queue.s));
         };
         send(step,meta,sizeof(Step)*(batch?rows:1));
-        send(input,tokens,rows*sizeof(int));
+        if(hints) {
+            require(rows==1 && !batch && hints<chunk && first.pos+1==int(first.tokens.size()),
+                    "invalid draft hint staging");
+            continuation(first.tokens,tokens+1,hints);
+        }
+        send(input,tokens,(rows+hints)*sizeof(int));
         send(features,z,rows*2048*sizeof(B));
     }
     void forward(int id,int rows,int bound,bool sample,bool seed=false,bool verify=false,Prompt* const* batch=nullptr) {
@@ -240,7 +247,7 @@ struct Runner {
         auto& d=*predictor;
         require(n>1 && n<=d.depth+1,"bad speculative width");
         auto s=queue.s;
-        stage(req,1);
+        stage(req,1,nullptr,flash && flash->lookup?n-1:0);
         execute(proposer[n],req,[&]{
             if(flash) flash->propose(op,step,input,model,d.drafts,proposal.get(),n-1,confidence);
             else d.propose(op,input,peer,proposal.get(),n-1);
@@ -255,7 +262,7 @@ struct Runner {
         req.prefix.head_rows+=proposed;
         if(confidence) {
             std::copy_n(result+proposed,proposed,scores.begin());
-            if(n==8) {
+            if(n==8 && !full_budget) {
                 n=req.prefix.select(req.policy,scores.data());
                 if(n==4) ++req.prefix.shortened;
             }
@@ -393,7 +400,7 @@ struct Runner {
         if(decode && predictor) {
             int remaining=limit-(int(before)-req.input);
             int cap=predictor->depth+1;
-            int width=confidence?PrefixPolicy::budget(remaining):
+            int width=(confidence || full_budget)?PrefixPolicy::budget(remaining):
                 adaptive?req.policy.choose(cap,remaining):(remaining>=cap?cap:1);
             if(width>1) {
                 int verified=speculate(req,limit,width);

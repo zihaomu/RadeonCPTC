@@ -4,6 +4,21 @@ using direct::WidthPolicy;
 using direct::require;
 
 int main() {
+    int hints[7];
+    using direct::continuation;
+    require(continuation({},hints,7)==0 && hints[0]==-1,"empty history");
+    require(continuation({1,2,3,4,5,1,2,3},hints,2)==2 &&
+            hints[0]==4 && hints[1]==5,"committed continuation");
+    require(continuation({1,2,3,4,5,1,2,3,4,6,1,2,3},hints,7)==1 &&
+            hints[0]==4 && hints[1]==-1,"ambiguous suffix");
+    require(continuation({1,2,3,248046,1,2,3},hints,7)==0,"chat boundary");
+    require(continuation({1,2,3,4,5,1,2,3,4,6,1,2,3,4},hints,7)==0,"conflicting hints");
+    require(continuation({1,2,3,4,5,2,3,4,6,1,2,3,4},hints,1)==1 &&
+            hints[0]==5,"prefer longer suffix");
+    std::vector<int> far{1,2,3,4};
+    far.resize(1048560,5);
+    far.insert(far.end(),{1,2,3});
+    require(continuation(far,hints,7)==0 && hints[6]==-1,"bounded lookup");
     for(int cap:{2,3,4,8}) {
         WidthPolicy policy;
         for(int rem=128;rem>0;--rem) {

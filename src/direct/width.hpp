@@ -5,6 +5,36 @@
 #include <cstdint>
 
 namespace direct {
+// A hint can bias a shortlisted word but can never approve a target token.
+// Read only this request's committed history. Equal-length matches vote
+// solely for their common continuation, never across chat boundaries.
+inline int continuation(const std::vector<int>& ids,int* hints,int count) {
+    require(count>0 && count<=7,"invalid continuation length");
+    std::fill_n(hints,count,-1);
+    const int end=int(ids.size()),first=std::max(0,end-8192);
+    auto boundary=[](int id) { return id>=248044 && id<=248046; };
+    int longest=2,keep=0;
+    for(int prev=end-1;prev>=first+3;--prev) {
+        if(ids[prev-1]!=ids[end-1]) continue;
+        int n=0;
+        while(n<32 && prev-n>first && ids[prev-1-n]==ids[end-1-n] &&
+              !boundary(ids[end-1-n])) ++n;
+        if(n<3 || n<longest) continue;
+        int limit=std::min(count,end-prev);
+        if(n==longest) limit=std::min(limit,keep);
+        int j=0;
+        while(j<limit && !boundary(ids[prev+j])) {
+            if(n==longest && hints[j]!=ids[prev+j]) break;
+            hints[j]=ids[prev+j];
+            ++j;
+        }
+        longest=n;
+        keep=j;
+    }
+    std::fill(hints+keep,hints+count,-1);
+    return keep;
+}
+
 // One controller per request, so short replies and unrelated agents never
 // donate acceptance histories to each other. Width includes the anchor.
 // All samples are real decoder calls. Calibration consumes no extra tokens.

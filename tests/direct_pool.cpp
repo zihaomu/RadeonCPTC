@@ -44,6 +44,12 @@ int main() try {
     require(shared.available()==2 && shared.pages(right)[0]==page,"live child");
     shared.release(right);
     require(shared.available()==4,"last reference");
+    direct::Pool million(1,1048576);
+    int slot=million.acquire();
+    require(million.extend(slot,1048576).size()==4096 && !million.has_space(1),"last KV page");
+    rejects([&]{million.extend(slot,1048577);});
+    million.release(slot);
+    require(million.available()==4096,"reclaim full context");
     return 0;
 } catch(const std::exception& ex) {
     std::cerr<<ex.what()<<'\n';
