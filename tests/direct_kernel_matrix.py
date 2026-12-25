@@ -15,6 +15,9 @@ arms = plan(1, ["base", "gu", "eight", "six", "register", "i8", "pack", "w2"], F
 for control, arm, difference in [("i8", "pack", "HC_PACK"), ("eight", "register", "REGISTER_DOWN8"),
                                  ("base", "gu", "GU_REUSE")]:
     assert {**arms[control]["env"], "RCPTC_"+difference: "1"} == arms[arm]["env"]
+large = plan(1, ["base", "trunk2k", "trunk4k", "pair2k"], False)
+assert large["trunk4k"]["chunk"] == 4096 and large["trunk4k"]["env"] == large["trunk2k"]["env"]
+assert {**large["trunk2k"]["env"], "RCPTC_QSA_PAIR": "1"} == large["pair2k"]["env"]
 assert arms["six"]["env"]["RCPTC_DFLASH_WIDTH"] == "6"
 assert arms["w2"]["env"]["RCPTC_DRAFT_Q2"] == "1"
 assert list(schedule(["base", "gu", "pair"], 2)) == [

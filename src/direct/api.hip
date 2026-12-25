@@ -35,10 +35,15 @@ struct rcptc_engine {
     bool failed=false;
     rcptc_engine(const char* path,rc_config c,const char* draft):cfg(c),file(path) {
         if(c.tp==2) peer=std::make_unique<Peer>(c.chunk*8);
-        Loader loader(file,weights,peer.get());
-        loader.load(model);
+        {
+            // Release the 600 MiB conversion workspace before reserving KV,
+            // prefill scratch and draft weights. No runtime tensor owns it.
+            Loader loader(file,weights,peer.get());
+            loader.load(model);
+            if(c.mtp && !draft) loader.load_predictor(model);
+            check(hipStreamSynchronize(nullptr));
+        }
         ple.prepare(model.table);
-        if(c.mtp && !draft) loader.load_predictor(model);
         quant=prepare_dense(model,peer.get());
         run=std::make_unique<Runner>(model,c.context,c.chunk,c.slots,c.graph,c.bf16_index,peer.get(),c.mtp);
         if(draft) run->flash=std::make_unique<df::Draft>(draft,c.chunk,model,peer.get(),bool(run->proposal));

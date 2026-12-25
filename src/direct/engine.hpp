@@ -72,7 +72,11 @@ struct Runner {
     Runner(const Model& m,int cap,int block,int requests,bool replay,bool bf16,Peer* other=nullptr,int depth=0):
         model(m),peer(other),context(cap),chunk(block),page_count((cap+page_size-1)/page_size),
         graph(replay),bf_index(bf16),
-        scratch(size_t(block)*(256<<10)+size_t(std::min(block,128))*((704<<10)+cap)+(4<<20)),
+        // Large TP1 DFlash groups slice the trunk to <=1024 rows. Their
+        // peak per-row storage is the local routed branch (under 160 KiB
+        // with BF16 fallback). Keep separate budget for the QSA tile.
+        scratch(size_t(block)*((!other && depth==7 && block>1024?192:256)<<10)+
+                size_t(std::min(block,128))*((704<<10)+cap)+(4<<20)),
         cache(10*size_t(page_count)*sizeof(KVPage)+size_t(requests)*(68<<20)+KernelRegistry::input_reserve(block)),
         op(queue.s,scratch),slots(requests,cap),pinned(KernelRegistry::input_bytes(block)+4*sizeof(Step)),graphs(requests) {
         if(peer && graph && enabled("RCPTC_TRACE_JOINS")) join_trace=std::make_unique<JoinTrace>();

@@ -18,6 +18,8 @@ ARMS = {
     "gu": dict(GU_REUSE=1),
     "trunk1k": dict(TRUNK_ROWS=512),
     "trunk2k": dict(TRUNK_ROWS=512),
+    "trunk4k": dict(TRUNK_ROWS=512),
+    "pair2k": dict(TRUNK_ROWS=512, QSA_PAIR=1),
     "eight": dict(DFLASH_WIDTH=8),
     "register": dict(DFLASH_WIDTH=8, REGISTER_DOWN8=1),
     "hc": dict(HC_PACK=1),
@@ -29,8 +31,8 @@ ARMS = {
     "w2": dict(DRAFT_Q4=0, DRAFT_Q2=1),
     "auto": dict(REGISTRY="auto"),
 }
-CONTROLS = {"register": "eight", "six": "eight", "four": "eight", "pack": "i8"}
-CHUNK = {"trunk1k": 1024, "trunk2k": 2048}
+CONTROLS = {"pair2k": "trunk2k", "register": "eight", "six": "eight", "four": "eight", "pack": "i8"}
+CHUNK = {"trunk1k": 1024, "trunk2k": 2048, "pair2k": 2048, "trunk4k": 4096}
 
 
 def plan(tp, names, audit):
@@ -108,7 +110,9 @@ def main():
     arg.add_argument("--audit", action="store_true", help="separate correctness/trace run")
     arg.add_argument("--run", action="store_true", help="requires idle, reserved R9700s")
     a = arg.parse_args()
-    names = a.arms or [k for k in ARMS if a.tp == 1 or k not in ("gu", "register")]
+    # Large windows can require more VRAM. Keep the extended controls explicit.
+    names = a.arms or [k for k in ARMS if k not in ("trunk4k", "pair2k") and
+                       (a.tp == 1 or k not in ("gu", "register"))]
     if a.repeat < 1 or len(names) != len(set(names)):
         arg.error("use distinct arms and positive repeat count")
     arms = plan(a.tp, names, a.audit)
