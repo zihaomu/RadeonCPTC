@@ -331,16 +331,43 @@ inline void split_attention(Math& op,Heads& heads,int index,KV cache,const int* 
     peer.join(op.s);
     gather_attention<<<rows*8,256,0,op.s>>>(out,reply);
 }
+// Separate output buffers preserve the KV and index layouts. One grid
+// covers both large and small projections rather than launching four grids.
+template<int Rows>
+__global__ void qsa_inputs(const B* x,Matrix wg,Matrix wk,Matrix wv,Matrix wi,
+                            B* qg,B* k,B* v,B* index) {
+    int j=blockIdx.x*8+threadIdx.x/32;
+    if(j<wg.n) return dot_rows<Rows>(x,wg,qg,0,j);
+    j-=wg.n;
+    if(j<wk.n) return dot_rows<Rows>(x,wk,k,0,j);
+    j-=wk.n;
+    if(j<wv.n) return dot_rows<Rows>(x,wv,v,0,j);
+    dot_rows<Rows>(x,wi,index,0,j-wv.n);
+}
 inline void attention(Math& op,const Layer& l,KV cache,const B* x,B* y,int m,int max_pos,bool bf_index,
                       bool seed_only=false,Heads* heads=nullptr,int index=0) {
     Mark mark(op.scratch);
     auto s=op.s;
-    auto qg=op.proj(x,l.get("attn_qg"),m);
-    auto k=op.proj(x,l.get("attn_k"),m);
-    auto v=op.proj(x,l.get("attn_v"),m);
+    auto wg=l.get("attn_qg"),wk=l.get("attn_k"),wv=l.get("attn_v"),wi=l.get("qsa_qk");
+    auto qg=op.scratch.take<B>(m*wg.n);
+    auto k=op.scratch.take<B>(m*wk.n);
+    auto v=op.scratch.take<B>(m*wv.n);
+    auto qk=op.scratch.take<B>(m*wi.n);
+    bool group=op.qsa_project && op.short_projection(m) &&
+               !(wg.packed || wk.packed || wv.packed || wi.packed);
+    if(group) {
+        int blocks=(wg.n+wk.n+wv.n+wi.n)/8;
+        short_rows(m,[&](auto size) {
+            qsa_inputs<decltype(size)::value><<<blocks,256,0,s>>>(x,wg,wk,wv,wi,qg,k,v,qk);
+        });
+    } else {
+        op.linear(x,wg,qg,m);
+        op.linear(x,wk,k,m);
+        op.linear(x,wv,v,m);
+    }
     auto q=op.scratch.take<B>(m*4096);
     kv_append<<<dim3(20,m),256,0,s>>>(cache,qg,k,v,l.get("attn_q_norm").data,l.get("attn_k_norm").data,q);
-    auto qk=op.proj(x,l.get("qsa_qk"),m);
+    if(!group) op.linear(x,wi,qk,m);
     auto query=op.scratch.take<float>(m*512);
     index_rows<<<dim3(5,m),128,0,s>>>(cache,qk,l.get("qsa_q_norm").data,l.get("qsa_k_norm").data,query,bf_index);
     preserve_tail<<<cache.tail_size,128,0,s>>>(cache,qk,m);
@@ -370,6 +397,6 @@ inline void attention(Math& op,const Layer& l,KV cache,const B* x,B* y,int m,int
         else reduce_attention(s,cache,ids,q+base*4096,qg+base*8192,
                               logits,partial,result+base*4096,bound,rows,0,16);
     }
-    op.linear(result,l.get("attn_output"),y,m);
+    op.output_projection(result,l.get("attn_output"),y,m);
 }
 }

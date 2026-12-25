@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "runtime.hpp"
+#include <type_traits>
 namespace direct {
 using Vec = B __attribute__((ext_vector_type(8)));
 
@@ -46,6 +47,61 @@ template<int Rows>
 __global__ void verify_mv(const B* x,Matrix w,B* y,int pitch=0) {
     int j=blockIdx.x*8+threadIdx.x/32;
     if(j<w.n) dot_rows<Rows>(x,w,y,pitch,j);
+}
+
+// The short verifier uses the same widths across GDN, QSA and HC.
+// Keep the unrolled inner loop specialized without padding a short tail.
+template<class F> inline void short_rows(int rows,F launch) {
+    switch(rows) {
+        case 1: launch(std::integral_constant<int,1>{});break;
+        case 2: launch(std::integral_constant<int,2>{});break;
+        case 3: launch(std::integral_constant<int,3>{});break;
+        case 4: launch(std::integral_constant<int,4>{});break;
+        case 8: launch(std::integral_constant<int,8>{});break;
+        default: throw std::runtime_error("invalid short projection width");
+    }
+}
+
+// Two adjacent output channels share the same activation load and BF16
+// conversion. Preserve the reference lane assignment and sequence of FMAs.
+template<int Rows,int K>
+__device__ inline void dot_pair(const B* x,Matrix w,B* y,int j) {
+    float first[Rows]{},second[Rows]{};
+    int lane=threadIdx.x%32;
+    auto weights=w.data+size_t(j)*K;
+#pragma unroll 2
+    for(int i=8*lane;i<K;i+=256) {
+        Vec a=*reinterpret_cast<const Vec*>(weights+i);
+        Vec b2=*reinterpret_cast<const Vec*>(weights+K+i);
+#pragma unroll
+        for(int r=0;r<Rows;r++) {
+            Vec v=*reinterpret_cast<const Vec*>(x+r*K+i);
+#pragma unroll
+            for(int k=0;k<8;k++) {
+                float value=f(v[k]);
+                first[r]=fmaf(value,f(a[k]),first[r]);
+                second[r]=fmaf(value,f(b2[k]),second[r]);
+            }
+        }
+    }
+#pragma unroll
+    for(int r=0;r<Rows;r++) {
+        auto a=b(wave_sum(first[r])),c=b(wave_sum(second[r]));
+        if(!lane) {
+            y[r*w.n+j]=a;
+            y[r*w.n+j+1]=c;
+        }
+    }
+}
+template<int Rows>
+__global__ void paired_output(const B* x,Matrix out,B* y) {
+    dot_pair<Rows,4096>(x,out,y,blockIdx.x*8+(threadIdx.x/32)*2);
+}
+template<int Rows>
+__global__ void paired_gdn(const B* x,Matrix inz,Matrix ab,B* z,B* gates) {
+    int j=blockIdx.x*8+(threadIdx.x/32)*2;
+    if(j<ab.n) dot_pair<Rows,2048>(x,ab,gates,j);
+    else dot_pair<Rows,2048>(x,inz,z,j-ab.n);
 }
 
 // The 64 gate rows have the same reduction width as the 12288 input
@@ -104,6 +160,12 @@ inline void linear_i8(hipStream_t stream,const B* x,Matrix w,B* y,int m) {
 
 struct Math {
     bool strict=false;
+    bool dense_pair=enabled("RCPTC_DENSE_PAIR");
+    bool qsa_project=enabled("RCPTC_QSA_PROJECT");
+    bool hc_wave=enabled("RCPTC_HC_WAVE");
+    bool short_projection(int rows) const {
+        return rows==1 || (strict && (rows<=4 || rows==8));
+    }
     bool fuse_hc=enabled("RCPTC_HC_JOIN");
     bool wide=enabled("RCPTC_WIDE_VERIFY");
     I* temp_weights=nullptr;
@@ -137,6 +199,14 @@ struct Math {
                 w.n,rows,w.k,&one,w.data,type,w.k,x,type,w.k,&zero,y,type,w.n,
                 y,type,w.n,rocblas_datatype_f32_r,rocblas_gemm_algo_standard,0,0));
         }
+    }
+    void output_projection(const B* x,Matrix w,B* y,int rows) {
+        if(!dense_pair || !short_projection(rows) || w.packed || w.k!=4096 || w.n%8)
+            return linear(x,w,y,rows);
+        short_rows(rows,[&](auto size) {
+            paired_output<decltype(size)::value><<<w.n/8,128,0,s>>>(x,w,y);
+        });
+        check(hipGetLastError());
     }
     B* proj(const B* x,Matrix w,int rows) {
         auto y=scratch.take<B>(size_t(rows)*w.n);
@@ -177,8 +247,9 @@ __global__ void norm_hc(const B* h,const B* w,B* flat,float* z,
 template<int Rows>
 __global__ void hc_project(const B* x,const B* down,const B* inject,B* hidden,B* gates) {
     int lane=threadIdx.x%32;
-    bool gate=blockIdx.x==0;
-    int j=(gate?0:int(blockIdx.x)-1)*4+threadIdx.x/32;
+    int output=blockIdx.x*(blockDim.x/32)+threadIdx.x/32;
+    bool gate=output<4;
+    int j=gate?output:output-4;
     auto w=(gate?inject:down)+j*8192;
     float acc[Rows]{};
 #pragma unroll 8
@@ -237,6 +308,33 @@ __global__ void hc_finish(const B* hidden,const B* up,const float* z,B* x) {
     }
     if(!lane) for(int r=0;r<Rows;r++) x[r*2048+j]=b(sum[r]/4);
 }
+// Compute the four independent HC up rows on separate waves. Only
+// rounded gates enter LDS. The sum still follows residual lane order.
+template<int Rows>
+__global__ void hc_parallel(const B* hidden,const B* up,const float* z,B* x) {
+    int wave=threadIdx.x/32,lane=threadIdx.x%32;
+    int j=blockIdx.x*2+wave/4,part=wave%4;
+    int k=part*2048+j;
+    Vec weight=*reinterpret_cast<const Vec*>(up+k*256+lane*8);
+    __shared__ float gates[8][Rows];
+#pragma unroll
+    for(int r=0;r<Rows;r++) {
+        Vec v=*reinterpret_cast<const Vec*>(hidden+r*256+lane*8);
+        float a=0;
+#pragma unroll
+        for(int i=0;i<8;i++) a=fmaf(f(v[i]),f(weight[i]),a);
+        a=sigmoid(roundb(wave_sum(a)));
+        if(!lane) gates[wave][r]=a;
+    }
+    __syncthreads();
+    if(threadIdx.x<2*Rows) {
+        int r=threadIdx.x/2,ch=threadIdx.x%2,col=blockIdx.x*2+ch;
+        float sum=0;
+#pragma unroll
+        for(int i=0;i<4;i++) sum+=gates[4*ch+i][r]*z[r*8192+i*2048+col];
+        x[r*2048+col]=b(sum/4);
+    }
+}
 inline void hc(Math& op,const Layer& l,const std::string& p,const B* h,B* x,B* g,int m,
                B* updated=nullptr,const B* value=nullptr) {
     Mark mark(op.scratch);
@@ -248,26 +346,23 @@ inline void hc(Math& op,const Layer& l,const std::string& p,const B* h,B* x,B* g
     bool fused=g && !down.packed && (m==1 || (op.strict && (m<=4 || m==8)));
     if(fused) {
         auto inject=l.get(p+"hc_inject");
-        switch(m) {
-            case 1: hc_project<1><<<65,128,0,op.s>>>(flat,down.data,inject.data,hidden,g);break;
-            case 2: hc_project<2><<<65,128,0,op.s>>>(flat,down.data,inject.data,hidden,g);break;
-            case 3: hc_project<3><<<65,128,0,op.s>>>(flat,down.data,inject.data,hidden,g);break;
-            case 4: hc_project<4><<<65,128,0,op.s>>>(flat,down.data,inject.data,hidden,g);break;
-            case 8: hc_project<8><<<65,128,0,op.s>>>(flat,down.data,inject.data,hidden,g);break;
-        }
+        short_rows(m,[&](auto size) {
+            // More independent blocks for the long, narrow HC down matrix.
+            int threads=op.hc_wave?32:128;
+            hc_project<decltype(size)::value><<<260*32/threads,threads,0,op.s>>>(
+                flat,down.data,inject.data,hidden,g);
+        });
     } else {
         op.linear(flat,down,hidden,m);
         silu_quarter<<<m,256,0,op.s>>>(hidden);
     }
     auto up=l.get(p+"hc_up");
     if(fused) {
-        switch(m) {
-            case 1: hc_finish<1><<<256,256,0,op.s>>>(hidden,up.data,z,x);break;
-            case 2: hc_finish<2><<<256,256,0,op.s>>>(hidden,up.data,z,x);break;
-            case 3: hc_finish<3><<<256,256,0,op.s>>>(hidden,up.data,z,x);break;
-            case 4: hc_finish<4><<<256,256,0,op.s>>>(hidden,up.data,z,x);break;
-            case 8: hc_finish<8><<<256,256,0,op.s>>>(hidden,up.data,z,x);break;
-        }
+        short_rows(m,[&](auto size) {
+            constexpr int rows=decltype(size)::value;
+            if(op.hc_wave) hc_parallel<rows><<<1024,256,0,op.s>>>(hidden,up.data,z,x);
+            else hc_finish<rows><<<256,256,0,op.s>>>(hidden,up.data,z,x);
+        });
     } else {
         auto mix=op.proj(hidden,up,m);
         collapse<<<m*8,256,0,op.s>>>(z,mix,x);
@@ -480,15 +575,13 @@ inline void recurrent(Math& op,const Layer& l,const Step* step,float* history,fl
     auto inz=l.get("ssm_inz"),gate=l.get("ssm_ab");
     auto z=op.scratch.take<B>(m*inz.n);
     auto ab=op.scratch.take<B>(m*gate.n);
-    if(!inz.packed && (m==1 || ((m<=4 || m==8) && op.strict))) {
+    if(!inz.packed && op.short_projection(m)) {
         int blocks=(inz.n+gate.n)/8;
-        switch(m) {
-            case 1: gdn_project<1><<<blocks,256,0,op.s>>>(x,inz,gate,z,ab);break;
-            case 2: gdn_project<2><<<blocks,256,0,op.s>>>(x,inz,gate,z,ab);break;
-            case 3: gdn_project<3><<<blocks,256,0,op.s>>>(x,inz,gate,z,ab);break;
-            case 4: gdn_project<4><<<blocks,256,0,op.s>>>(x,inz,gate,z,ab);break;
-            case 8: gdn_project<8><<<blocks,256,0,op.s>>>(x,inz,gate,z,ab);break;
-        }
+        short_rows(m,[&](auto size) {
+            constexpr int rows=decltype(size)::value;
+            if(op.dense_pair) paired_gdn<rows><<<blocks,128,0,op.s>>>(x,inz,gate,z,ab);
+            else gdn_project<rows><<<blocks,256,0,op.s>>>(x,inz,gate,z,ab);
+        });
     } else {
         op.linear(x,inz,z,m);
         op.linear(x,gate,ab,m);
@@ -513,6 +606,6 @@ inline void recurrent(Math& op,const Layer& l,const Step* step,float* history,fl
     else if constexpr(H==16) check(rcptc_gdn_half(q,v,d,beta,state,out,m,op.s));
     else check(rcptc_gdn(q,v,d,beta,state,out,m,op.s));
     finish_scan<H><<<m*H,128,0,op.s>>>(out,z,l.get("ssm_norm").data,result);
-    if constexpr(H==32) op.linear(result,l.get("ssm_out"),y,m);
+    if constexpr(H==32) op.output_projection(result,l.get("ssm_out"),y,m);
 }
 }

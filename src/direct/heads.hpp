@@ -119,7 +119,7 @@ struct Heads {
         recurrent<16>(op,local.layers[index],nullptr,history+slot*conv_size,current,x,lo,m,trial,index);
         peer.join(op.s);
         stitch_heads<<<m*16,256,0,op.s>>>(joined,lo,hi);
-        op.linear(joined,layer.get("ssm_out"),y,m);
+        op.output_projection(joined,layer.get("ssm_out"),y,m);
     }
 };
 }

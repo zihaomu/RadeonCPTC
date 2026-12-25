@@ -197,7 +197,31 @@ void check_gdn_projection() {
     }
     gdn_project<Rows><<<12352/8,256>>>(x,inz,ab,got,got+Rows*12288);
     check(hipGetLastError());
-    require(host(got,Rows*12352)==host(ref,Rows*12352),"fused GDN projections differ");
+    auto truth=host(ref,Rows*12352);
+    require(host(got,Rows*12352)==truth,"fused GDN projections differ");
+    paired_gdn<Rows><<<12352/8,128>>>(x,inz,ab,got,got+Rows*12288);
+    check(hipGetLastError());
+    require(host(got,Rows*12352)==truth,"paired GDN projection drift");
+
+    Matrix qg{inz.data,8192,2048},k{inz.data+8192*2048,512,2048};
+    Matrix v{k.data+512*2048,512,2048},index{v.data+512*2048,640,2048};
+    qsa_inputs<Rows><<<9856/8,256>>>(x,qg,k,v,index,got,got+Rows*8192,got+Rows*8704,got+Rows*9216);
+    check(hipGetLastError());
+    int offset=0;
+    auto actual=host(got,Rows*9856);
+    for(int n:{8192,512,512,640}) {
+        for(int r=0;r<Rows;r++) {
+            auto start=truth.begin()+r*12288+offset;
+            require(std::equal(start,start+n,actual.begin()+Rows*offset+r*n),"grouped QSA projection drift");
+        }
+        offset+=n;
+    }
+    Matrix out{inz.data,2048,4096};
+    auto h=data(Rows*4096);
+    verify_mv<Rows><<<256,256>>>(h,out,ref);
+    paired_output<Rows><<<256,128>>>(h,out,got);
+    check(hipGetLastError());
+    require(host(got,Rows*2048)==host(ref,Rows*2048),"paired output drift");
 }
 
 // Unfused reference from the original Direct sequence.
@@ -511,6 +535,12 @@ void check_hc() {
     hc_finish<Rows><<<256,256>>>(y,up.data,channels,got);
     check(hipGetLastError());
     require(host(got,Rows*2048)==host(baseline,Rows*2048),"HC up/collapse drift");
+    hc_project<Rows><<<260,32>>>(x,down.data,inject.data,y,gate);
+    hc_parallel<Rows><<<1024,256>>>(y,up.data,channels,got);
+    check(hipGetLastError());
+    require(host(y,Rows*256)==host(ref,Rows*256),"wave HC projection drift");
+    require(host(gate,Rows*4)==host(ref_gate,Rows*4),"wave HC injection drift");
+    require(host(got,Rows*2048)==host(baseline,Rows*2048),"parallel HC collapse drift");
 }
 
 void check_i8() {
