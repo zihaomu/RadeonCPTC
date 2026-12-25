@@ -147,6 +147,10 @@ void check_mv() {
         auto expected=host(ref,8*N);
         std::fill_n(expected.data()+5*N,N,B(0xffff));
         require(host(candidate,8*N)==expected && host(sent,1)[0]==7,"fused Down transmission");
+        check(hipMemset(candidate,0xff,8*N*sizeof(B)));
+        tiled_down<<<dim3(8,8),256>>>(bank,remote,routes,quant,gain,candidate,1,mask,sent);
+        check(hipGetLastError());
+        require(host(candidate,8*N)==expected && host(sent,1)[0]==14,"tiled Down transmission");
     }
     if constexpr(K==2048) {
         // Four tokens, each with eight unsorted routes. Distinct gains make
@@ -187,6 +191,9 @@ void check_mv() {
         verify();
         check(hipMemset(alt_x,0,rows*512));
         owned_gate<<<dim3(4,rows),256>>>(bank,chosen,order,quant,gain,alt_x,alt_s,0);
+        verify();
+        check(hipMemset(alt_x,0,rows*512));
+        tiled_gate<<<dim3(4,rows),256>>>(bank,chosen,order,quant,gain,alt_x,alt_s,0);
         verify();
     }
 }

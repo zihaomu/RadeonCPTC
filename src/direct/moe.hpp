@@ -156,6 +156,61 @@ __global__ void join_gate(const B* gu,const B* other,I* x,float* scales) {
     gated_group(f(gu[(c/512)*1024+c%512]),f(other[c]),x,scales,blockIdx.x);
 }
 
+// A 16-lane group evaluates 16 outputs. Each lane loads its eight input
+// bytes once per 128-channel group. A butterfly reduces all 16 partial
+// integer dots to one distinct output per lane. Only the integer tree
+// changes: scaled group sums still accumulate in increasing K order.
+template<int Bit>
+__device__ inline int row_add(int x) {
+    return x+__builtin_amdgcn_update_dpp(0,x,0x160+Bit,0xf,0xf,false);
+}
+__device__ inline int fold_columns(int (&p)[16],int lane) {
+#pragma unroll
+    for(int j=0;j<16;j++) p[j]=row_add<1>(p[j]);
+#pragma unroll
+    for(int j=0;j<8;j++) p[j]=row_add<2>((lane&1)?p[j+8]:p[j]);
+#pragma unroll
+    for(int j=0;j<4;j++) p[j]=row_add<4>((lane&2)?p[j+4]:p[j]);
+#pragma unroll
+    for(int j=0;j<2;j++) p[j]=row_add<8>((lane&4)?p[j+2]:p[j]);
+    return (lane&8)?p[1]:p[0];
+}
+template<int N,int K>
+__device__ inline B expert_columns(Expert bank,const I* x,const float* xs,int e,int r,int base) {
+    int lane=threadIdx.x%16;
+    auto w=reinterpret_cast<const rcptc_device::i2v*>(bank.cache+(e*N+base)*K);
+    auto a=reinterpret_cast<const rcptc_device::i2v*>(x+r*K);
+    auto scale=bank.scales+e*(N+K/128);
+    float sum=0;
+#pragma unroll 1
+    for(int g=0;g<K/128;g++) {
+        int i=g*16+lane;
+        auto v=a[i];
+        int p[16];
+#pragma unroll
+        for(int j=0;j<16;j++) {
+            auto bq=w[j*(K/8)+i];
+            int acc=__builtin_amdgcn_sudot4(true,bq[0],true,v[0],0,false);
+            p[j]=__builtin_amdgcn_sudot4(true,bq[1],true,v[1],acc,false);
+        }
+        int total=fold_columns(p,lane);
+        sum+=total*(xs[r*(K/128)+g]*scale[N+g]);
+    }
+    return b(sum*scale[base+rcptc_device::red16_row(lane)]);
+}
+
+__global__ void tiled_gate(Expert bank,const int* ids,const int* inverse,const I* input,
+                           const float* gains,I* x,float* scales,int rank) {
+    int route=blockIdx.y,e=ids[route],t=threadIdx.x;
+    if(e/128!=rank) return;
+    int base=(t/128)*512+blockIdx.x*128+(t%128&~15);
+    B v=expert_columns<1024,2048>(bank,input,gains,e%128,route/8,base);
+    __shared__ B pair[256];
+    pair[(t&~15)+rcptc_device::red16_row(t)]=v;
+    __syncthreads();
+    gated_group(f(pair[t%128]),f(pair[128+t%128]),x,scales,inverse[route]*4+blockIdx.x);
+}
+
 // With expert ownership, no remote values are needed. The BF16 Gate/Up
 // results never leave LDS. A second dispatch computes all local Down rows.
 __global__ void owned_gate(Expert bank,const int* ids,const int* inverse,const I* input,
@@ -276,16 +331,29 @@ __global__ void send_down(Expert bank,const int* ids,const int* inverse,
     if(!base && !t) atomicAdd(sent,1ull);
 }
 
+__global__ void tiled_down(Expert bank,const int* ids,const int* inverse,
+                           const I* activated,const float* gains,B* dst,int rank,
+                           Protected fallback,unsigned long long* sent) {
+    int route=blockIdx.y,e=ids[route],t=threadIdx.x;
+    if(e/128!=rank || (sent && fallback.contains(e))) return;
+    int row=inverse[route],base=blockIdx.x*256+(t&~15);
+    B result=expert_columns<2048,512>(bank,activated,gains,e%128,row,base);
+    dst[row*2048+base+rcptc_device::red16_row(t)]=result;
+    if(sent && !blockIdx.x && !t) atomicAdd(sent,1ull);
+}
+
 inline void owner_pipeline(hipStream_t s,Arena& scratch,int rank,Expert gu,Expert down,
                            int rows,const int* ids,const int* inverse,const int* ends,
                            const Tile* tiles,const int* tokens,const I* input,
-                           const float* scales,B* output,bool fuse,
+                           const float* scales,B* output,bool fuse,bool tiled,
                            unsigned long long* send=nullptr,Protected fallback={}) {
     Mark reset(scratch);
     auto pair=scratch.take<B>(rows*1024);
     auto activated=scratch.take<I>(rows*512);
     auto gain=scratch.take<float>(rows*4);
-    if(fuse && !tiles) {
+    if(tiled && !tiles) {
+        tiled_gate<<<dim3(4,rows),256,0,s>>>(gu,ids,inverse,input,scales,activated,gain,rank);
+    } else if(fuse && !tiles) {
         owned_gate<<<dim3(4,rows),256,0,s>>>(gu,ids,inverse,input,scales,activated,gain,rank);
     } else {
         // Inactive rows have no producer on this rank. Their Down projections
@@ -299,6 +367,8 @@ inline void owner_pipeline(hipStream_t s,Arena& scratch,int rank,Expert gu,Exper
     }
     if(tiles)
         tile_mm<2048,512,true,true>(s,ends,tiles,rows,down,activated,gain,output,2048,0,rank);
+    else if(tiled)
+        tiled_down<<<dim3(8,rows),256,0,s>>>(down,ids,inverse,activated,gain,output,rank,fallback,send);
     else if(send)
         send_down<<<dim3(32,rows),256,0,s>>>(down,ids,inverse,activated,gain,output,fallback,send);
     else
@@ -415,14 +485,14 @@ inline B* dispatch_owned(Math& op,Peer& peer,const Layer& l,int rows,int* ids,in
         bool direct=peer.down_send && !tiles;
         owner_pipeline(s,worker.staging,1,l.gu_peer,l.down_peer,rows,mirror(ids),mirror(inverse),
                        mirror(ends),mirror(tiles),mirror(tokens),mirror(a),mirror(scales),
-                       direct?remote:worker.output,peer.fuse,direct?worker.returned_rows:nullptr,fallback);
+                       direct?remote:worker.output,peer.fuse,peer.expert_tile,direct?worker.returned_rows:nullptr,fallback);
         if(peer.sparse && !direct) {
             return_experts<<<rows,256,0,s>>>(mirror(ids),mirror(inverse),fallback,
                                              worker.output,remote,worker.returned_rows);
             check(hipGetLastError());
         }
     });
-    owner_pipeline(op.s,op.scratch,0,l.gu,l.down,rows,ids,inverse,ends,tiles,tokens,a,scales,result,peer.fuse);
+    owner_pipeline(op.s,op.scratch,0,l.gu,l.down,rows,ids,inverse,ends,tiles,tokens,a,scales,result,peer.fuse,peer.expert_tile);
     return remote;
 }
 

@@ -40,6 +40,7 @@ struct Peer {
     bool fuse=enabled("RCPTC_MOE_FUSE");
     bool owned=enabled("RCPTC_TP_EXPERTS");
     bool route_fuse=enabled("RCPTC_ROUTE_FUSE");
+    bool expert_tile=enabled("RCPTC_EXPERT_TILE");
     bool down_send=enabled("RCPTC_DOWN_SEND");
     bool sparse=enabled("RCPTC_TP_SPARSE_REPLY");
     bool wide=enabled("RCPTC_WIDE_VERIFY");
@@ -121,6 +122,7 @@ struct Peer {
             require(supported,"TP2 requires bidirectional HIP peer access");
         }
         OnPeer device;
+        require(!expert_tile || (owned && fuse),"expert tiles require fused expert ownership");
         require(!down_send || sparse,"direct Down send requires RCPTC_TP_SPARSE_REPLY");
         require(!sparse || owned,"sparse reply requires RCPTC_TP_EXPERTS");
         if(graph_copies || sparse) {
