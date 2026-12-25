@@ -64,7 +64,7 @@ template<class F> inline void short_rows(int rows,F launch) {
 
 // Two adjacent output channels share the same activation load and BF16
 // conversion. Preserve the reference lane assignment and sequence of FMAs.
-template<int Rows,int K>
+template<int Rows,int K,bool Gated=false>
 __device__ inline void dot_pair(const B* x,Matrix w,B* y,int j) {
     float first[Rows]{},second[Rows]{};
     int lane=threadIdx.x%32;
@@ -72,7 +72,7 @@ __device__ inline void dot_pair(const B* x,Matrix w,B* y,int j) {
 #pragma unroll 2
     for(int i=8*lane;i<K;i+=256) {
         Vec a=*reinterpret_cast<const Vec*>(weights+i);
-        Vec b2=*reinterpret_cast<const Vec*>(weights+K+i);
+        Vec b2=*reinterpret_cast<const Vec*>(weights+(Gated?512:1)*K+i);
 #pragma unroll
         for(int r=0;r<Rows;r++) {
             Vec v=*reinterpret_cast<const Vec*>(x+r*K+i);
@@ -88,8 +88,11 @@ __device__ inline void dot_pair(const B* x,Matrix w,B* y,int j) {
     for(int r=0;r<Rows;r++) {
         auto a=b(wave_sum(first[r])),c=b(wave_sum(second[r]));
         if(!lane) {
-            y[r*w.n+j]=a;
-            y[r*w.n+j+1]=c;
+            if constexpr(Gated) y[r*512+j]=b(roundb(silu(f(a)))*f(c));
+            else {
+                y[r*w.n+j]=a;
+                y[r*w.n+j+1]=c;
+            }
         }
     }
 }
@@ -160,6 +163,7 @@ inline void linear_i8(hipStream_t stream,const B* x,Matrix w,B* y,int m) {
 
 struct Math {
     bool strict=false;
+    bool shared_fuse=enabled("RCPTC_SHARED_FUSE");
     bool dense_pair=enabled("RCPTC_DENSE_PAIR");
     bool qsa_project=enabled("RCPTC_QSA_PROJECT");
     bool hc_wave=enabled("RCPTC_HC_WAVE");

@@ -5,7 +5,7 @@
 namespace direct {
 // Stable top-8. Unlike a host-side expert list, all routing decisions are data
 // and can change at each graph replay without altering the launch sequence.
-__global__ void route(const B* logits,int* ids,float* gates) {
+__global__ void route(const B* logits,int* ids,float* gates,int* identity=nullptr) {
     int t=threadIdx.x,r=blockIdx.x;
     float x=f(logits[r*256+t]);
     float peak=0,sum=0,weight[8];
@@ -18,7 +18,10 @@ __global__ void route(const B* logits,int* ids,float* gates) {
         if(t==0) ids[r*8+j]=id;
         if(t==id) x=-INFINITY;
     }
-    if(t<8) gates[r*8+t]=weight[t]/sum;
+    if(t<8) {
+        gates[r*8+t]=weight[t]/sum;
+        if(identity) identity[r*8+t]=r*8+t;
+    }
 }
 __global__ void bin_routes(const int* ids,int* ends,int* inverse,int rows) {
     __shared__ int cursor[256],scan[256];
@@ -283,10 +286,10 @@ inline void owner_pipeline(hipStream_t s,Arena& scratch,int rank,Expert gu,Exper
 // Split Down returns only the upper 1024 columns. Protected rows always
 // contain a complete local BF16 result after the fallback projections.
 template<bool Split>
-__global__ void combine_owned(const B* local,const B* remote,const int* ids,const int* inverse,
-                              const float* gates,const B* shared,const B* gate,float* output,
-                              Protected fallback,B* h,const B* injection) {
-    int i=blockIdx.x*256+threadIdx.x,row=i/2048;
+__device__ inline void merge_channel(const B* local,const B* remote,const int* ids,const int* inverse,
+                              const float* gates,B shared,const B* gate,float* output,
+                              Protected fallback,B* h,const B* injection,int i) {
+    int row=i/2048;
     float sum=0;
     for(int j=row*8;j<row*8+8;j++) {
         int e=ids[j];
@@ -296,13 +299,63 @@ __global__ void combine_owned(const B* local,const B* remote,const int* ids,cons
                      :local[sorted*2048+col];
         sum+=gates[j]*f(value);
     }
-    float v=sum+f(shared[i])*sigmoid(f(gate[row]));
+    float v=sum+f(shared)*sigmoid(f(gate[row]));
     if(h) {
         for(int j=0;j<4;j++) {
             int idx=row*8192+j*2048+i%2048;
             h[idx]=b(f(h[idx])+2*sigmoid(roundb(f(injection[row*4+j])/4))*v);
         }
     } else output[i]=v;
+}
+
+template<bool Split>
+__global__ void combine_owned(const B* local,const B* remote,const int* ids,const int* inverse,
+                              const float* gates,const B* shared,const B* gate,float* output,
+                              Protected fallback,B* h,const B* injection) {
+    int i=blockIdx.x*256+threadIdx.x;
+    merge_channel<Split>(local,remote,ids,inverse,gates,shared[i],gate,output,fallback,h,injection,i);
+}
+
+// The shared Gate and Up rows use the same activation. Preserve both
+// BF16 rounding boundaries of gated() without publishing the pair.
+template<int Rows>
+__global__ void shared_expand(const B* x,Matrix gu,Matrix scalar,B* activated,B* gate) {
+    int wave=threadIdx.x/32;
+    if(blockIdx.x==128) {
+        if(!wave) dot_rows<Rows>(x,scalar,gate,0,0);
+    } else dot_pair<Rows,2048,true>(x,gu,activated,blockIdx.x*4+wave);
+}
+
+// Each wave computes one shared Down channel. Its rounded output feeds
+// the original ordered top-8 reduction directly, with optional HC injection.
+template<int Rows>
+__global__ void shared_merge(const B* x,Matrix down,const B* local,const B* remote,
+                             const int* ids,const int* inverse,const float* gates,const B* gate,
+                             float* output,Protected fallback,B* h,const B* injection) {
+    int col=blockIdx.x*8+threadIdx.x/32,lane=threadIdx.x%32;
+    float sums[Rows]{};
+#pragma unroll
+    for(int i=8*lane;i<512;i+=256) {
+        Vec w=*reinterpret_cast<const Vec*>(down.data+col*512+i);
+#pragma unroll
+        for(int r=0;r<Rows;r++) {
+            Vec v=*reinterpret_cast<const Vec*>(x+r*512+i);
+#pragma unroll
+            for(int j=0;j<8;j++) sums[r]=fmaf(f(v[j]),f(w[j]),sums[r]);
+        }
+    }
+    __shared__ B values[Rows*8];
+#pragma unroll
+    for(int r=0;r<Rows;r++) {
+        B value=b(wave_sum(sums[r]));
+        if(!lane) values[r*8+threadIdx.x/32]=value;
+    }
+    __syncthreads();
+    if(threadIdx.x<Rows*8) {
+        int index=threadIdx.x/8*2048+blockIdx.x*8+threadIdx.x%8;
+        merge_channel<false>(local,remote,ids,inverse,gates,values[threadIdx.x],gate,
+                             output,fallback,h,injection,index);
+    }
 }
 
 // The destination retains its sorted row numbers, but only live remote
@@ -360,7 +413,10 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
     bool owned=peer && peer->owned;
     bool compact=peer && !owned && !peer->packed_down && (rows<=32 || (m==8 && peer->wide && op.strict)) &&
                  (m==1 || !peer->verify_tiles);
-    int* ends=compact?nullptr:buf.take<int>(256);
+    // Small owner GEMVs use the original route order and need no bins.
+    // Protected layers still need sorted ranges for the BF16 overrides.
+    bool direct=owned && peer->route_fuse && m<=8 && l.protected_ids.empty();
+    int* ends=(compact || direct)?nullptr:buf.take<int>(256);
     Tile* tiles=(compact || (owned && m<=8))?nullptr:buf.take<Tile>(1+tile_capacity(rows));
     auto tokens=owned && tiles?buf.take<int>(rows):nullptr;
     int width=compact?512:2048;
@@ -370,8 +426,8 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
     if(compact) ends=buf.take<int>(256);
     auto gates=buf.take<float>(rows);
     auto logits=op.proj(x,l.get("ffn_gate_inp"),m);
-    route<<<m,256,0,s>>>(logits,ids,gates);
-    bin_routes<<<1,256,0,s>>>(ids,ends,inverse,rows);
+    route<<<m,256,0,s>>>(logits,ids,gates,direct?inverse:nullptr);
+    if(!direct) bin_routes<<<1,256,0,s>>>(ids,ends,inverse,rows);
     if((m>1 || peer) && tiles) pack_tiles<<<1,256,0,s>>>(ends,tiles);
     if(tokens) route_tokens<<<m,8,0,s>>>(inverse,tokens);
     auto src=buf.take<B>(rows*2048);
@@ -401,10 +457,24 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
     // The shared branch reads x only. Run it while the peer finishes Down,
     // then join before any protected rows are overwritten. The packet stays
     // live in the scratch arena through the wait.
-    auto pair=op.proj(x,l.get("ffn_gate_up_shexp"),m);
-    gated<<<dim3(2,m),256,0,s>>>(pair,tmp,nullptr,0);
-    auto shared=op.proj(tmp,l.get("ffn_down_shexp"),m);
-    auto gate=op.proj(x,l.get("ffn_gate_shexp"),m);
+    auto gu_shared=l.get("ffn_gate_up_shexp"),down_shared=l.get("ffn_down_shexp");
+    auto scalar=l.get("ffn_gate_shexp");
+    bool fused=op.shared_fuse && (!peer || owned) && op.short_projection(m) &&
+               !gu_shared.packed && !down_shared.packed && !scalar.packed;
+    B *shared,*gate;
+    if(fused) {
+        // tmp is reused by protected experts before the final merge.
+        shared=buf.take<B>(m*512);
+        gate=buf.take<B>(m);
+        short_rows(m,[&](auto size) {
+            shared_expand<decltype(size)::value><<<129,128,0,s>>>(x,gu_shared,scalar,shared,gate);
+        });
+    } else {
+        auto pair=op.proj(x,gu_shared,m);
+        gated<<<dim3(2,m),256,0,s>>>(pair,tmp,nullptr,0);
+        shared=op.proj(tmp,down_shared,m);
+        gate=op.proj(x,scalar,m);
+    }
     if(peer && (owned || h)) peer->join(s);
     else if(peer) collect_experts<1024>(op,*peer,rows,result,second);
     // One route per expert per token at most. Empty protected runs exit on
@@ -415,10 +485,15 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
         gated<<<dim3(2,m),256,0,s>>>(gu,tmp,ends,e);
         protected_mv<<<dim3(256,m),256,0,s>>>(tmp,l.get("d"+name),result,ends,e);
     }
-    if(owned || h) {
+    if(owned || h || fused) {
         Protected fallback;
         for(int e:l.protected_ids) fallback.mask[e/32]|=1u<<(e%32);
-        if(owned) combine_owned<false><<<m*8,256,0,s>>>(result,second,ids,inverse,gates,shared,gate,y,fallback,h,injection);
+        if(fused) {
+            short_rows(m,[&](auto size) {
+                shared_merge<decltype(size)::value><<<256,256,0,s>>>(shared,down_shared,result,second,
+                    ids,inverse,gates,gate,y,fallback,h,injection);
+            });
+        } else if(owned) combine_owned<false><<<m*8,256,0,s>>>(result,second,ids,inverse,gates,shared,gate,y,fallback,h,injection);
         else combine_owned<true><<<m*8,256,0,s>>>(result,second,ids,inverse,gates,shared,gate,y,fallback,h,injection);
     } else combine_experts<<<m*8,256,0,s>>>(result,inverse,gates,shared,gate,y);
 }

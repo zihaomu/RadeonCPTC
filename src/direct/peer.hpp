@@ -39,6 +39,7 @@ struct Peer {
     bool packed_down=enabled("RCPTC_TP_PACKED");
     bool fuse=enabled("RCPTC_MOE_FUSE");
     bool owned=enabled("RCPTC_TP_EXPERTS");
+    bool route_fuse=enabled("RCPTC_ROUTE_FUSE");
     bool sparse=enabled("RCPTC_TP_SPARSE_REPLY");
     bool wide=enabled("RCPTC_WIDE_VERIFY");
     bool verify_tiles=enabled("RCPTC_TP_WMMA");

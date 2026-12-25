@@ -444,6 +444,46 @@ void check_heads() {
     }
 }
 
+template<int Rows>
+void check_shared_branch() {
+    Arena a(16<<20);
+    std::mt19937 rng(6+Rows);
+    auto data=[&](int n) {
+        std::vector<B> x(n);
+        for(auto& v:x) v=pack_bf((int(rng()%200)-100)*0.001f);
+        return a.upload<B>(x.data(),n);
+    };
+    Matrix gu{data(1024*2048),1024,2048},scalar{data(2048),1,2048},down{data(2048*512),2048,512};
+    B *input=data(Rows*2048),*pair=a.take<B>(Rows*1024),*ref=a.take<B>(Rows*512),*bias=a.take<B>(Rows);
+    B *act=a.take<B>(Rows*512),*gate=a.take<B>(Rows);
+    verify_mv<Rows><<<128,256>>>(input,gu,pair);
+    gated<<<dim3(2,Rows),256>>>(pair,ref,nullptr,0);
+    verify_mv<Rows><<<1,256>>>(input,scalar,bias);
+    shared_expand<Rows><<<129,128>>>(input,gu,scalar,act,gate);
+    check(hipGetLastError());
+    require(host(ref,Rows*512)==host(act,Rows*512),"shared Gate/Up");
+    require(host(gate,Rows)==host(bias,Rows),"shared scalar gate");
+    auto logits=data(Rows*256);
+    auto ids=a.take<int>(Rows*8),order=a.take<int>(Rows*8);
+    auto weights=a.take<float>(Rows*8);
+    route<<<Rows,256>>>(logits,ids,weights,order);
+    auto identity=host(order,Rows*8);
+    for(int j=0;j<Rows*8;j++) require(identity[j]==j,"direct router order");
+    auto shared=a.take<B>(Rows*2048);
+    auto local=data(Rows*8*2048),other=data(Rows*8*2048);
+    auto base=a.take<float>(Rows*2048),out=a.take<float>(Rows*2048);
+    Protected fallback;
+    fallback.mask[5]=0xffffffffu;
+    verify_mv<Rows><<<256,256>>>(ref,down,shared);
+    for(B* remote:{other,static_cast<B*>(nullptr)}) {
+        combine_owned<false><<<Rows*8,256>>>(local,remote,ids,order,weights,shared,bias,base,fallback,nullptr,nullptr);
+        shared_merge<Rows><<<256,256>>>(act,down,local,remote,ids,order,weights,gate,
+                                        out,fallback,nullptr,nullptr);
+        check(hipGetLastError());
+        require(host(base,Rows*2048)==host(out,Rows*2048),"shared Down route reduction");
+    }
+}
+
 void check_replies() {
     Arena space(4<<20);
     constexpr int count=64;
@@ -783,6 +823,8 @@ int main() try {
     }
     check_trials();
     check_commit<16>();check_commit<32>();
+    check_shared_branch<1>();check_shared_branch<2>();check_shared_branch<3>();
+    check_shared_branch<4>();check_shared_branch<8>();
     check_replies();
     check_join();
     check_heads();
