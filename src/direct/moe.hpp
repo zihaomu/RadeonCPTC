@@ -305,6 +305,50 @@ __global__ void route_tokens(const int* inverse,int* tokens) {
     int i=blockIdx.x*8+threadIdx.x;
     tokens[inverse[i]]=blockIdx.x;
 }
+// Eight target rows contain 64 choices and at most eight uses of a
+// given expert. Build the exact permutation, expert bounds, token map and
+// compact list of occupied WMMA tiles together on the ready-event path.
+__global__ void window_tiles(const int* ids,int* ends,int* inverse,Tile* tiles,int* tokens) {
+    __shared__ unsigned mask[2][256];
+    __shared__ int base[256],totals[8];
+    int e=threadIdx.x,lane=e%32,wave=e/32;
+    mask[0][e]=mask[1][e]=0;
+    __syncthreads();
+    if(e<64) atomicOr(&mask[wave][ids[e]],1u<<lane);
+    __syncthreads();
+    int count=__popc(mask[0][e])+__popc(mask[1][e]);
+    // Pack two independent inclusive scans. Both sums fit in eight bits.
+    int prefix=count+((count!=0)<<8);
+#pragma unroll
+    for(int d=1;d<32;d*=2) {
+        int prev=__shfl_up(prefix,d,32);
+        if(lane>=d) prefix+=prev;
+    }
+    if(lane==31) totals[wave]=prefix;
+    __syncthreads();
+    for(int w=0;w<wave;w++) prefix+=totals[w];
+    ends[e]=prefix&255;
+    base[e]=(prefix&255)-count;
+    if(count) tiles[prefix>>8]={e,base[e]};
+    if(e==255) tiles[0]={prefix>>8,0};
+    __syncthreads();
+    if(e<64) {
+        int id=ids[e];
+        int row=base[id]+__popc(mask[wave][id]&((1u<<lane)-1));
+        if(wave) row+=__popc(mask[0][id]);
+        inverse[e]=row;
+        tokens[row]=e/8;
+    }
+}
+
+// Inactive expert rows never need clearing, activation or quantization.
+// Their owner alone consumes the sorted pair written by the WMMA grid.
+__global__ void window_gate(const B* pair,const int* ids,const int* inverse,I* x,float* scales,int rank) {
+    int route=blockIdx.y;
+    if(ids[route]/128!=rank) return;
+    int row=inverse[route],c=row*1024+blockIdx.x*128+threadIdx.x;
+    gated_group(f(pair[c]),f(pair[c+512]),x,scales,row*4+blockIdx.x);
+}
 struct Protected {
     unsigned mask[8]{};
     __device__ bool contains(int id) const {return mask[id/32]&(1u<<(id%32));}
@@ -351,7 +395,10 @@ inline void owner_pipeline(hipStream_t s,Arena& scratch,int rank,Expert gu,Exper
     auto pair=scratch.take<B>(rows*1024);
     auto activated=scratch.take<I>(rows*512);
     auto gain=scratch.take<float>(rows*4);
-    if(tiled && !tiles) {
+    if(tiles && rows==64) {
+        tile_mm<1024,2048,true,true>(s,ends,tiles,rows,gu,input,scales,pair,1024,0,rank,tokens);
+        window_gate<<<dim3(4,rows),128,0,s>>>(pair,ids,inverse,activated,gain,rank);
+    } else if(tiled && !tiles) {
         tiled_gate<<<dim3(4,rows),256,0,s>>>(gu,ids,inverse,input,scales,activated,gain,rank);
     } else if(fuse && !tiles) {
         owned_gate<<<dim3(4,rows),256,0,s>>>(gu,ids,inverse,input,scales,activated,gain,rank);
@@ -511,9 +558,10 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
                  (m==1 || !peer->verify_tiles);
     // Small owner GEMVs use the original route order and need no bins.
     // Protected layers still need sorted ranges for the BF16 overrides.
-    bool direct=owned && peer->route_fuse && m<=8 && l.protected_ids.empty();
+    bool group=owned && peer->reuse8 && m==8 && op.strict;
+    bool direct=owned && !group && peer->route_fuse && m<=8 && l.protected_ids.empty();
     int* ends=(compact || direct)?nullptr:buf.take<int>(256);
-    Tile* tiles=(compact || (owned && m<=8))?nullptr:buf.take<Tile>(1+tile_capacity(rows));
+    Tile* tiles=(compact || (owned && !group && m<=8))?nullptr:buf.take<Tile>(1+tile_capacity(rows));
     auto tokens=owned && tiles?buf.take<int>(rows):nullptr;
     int width=compact?512:2048;
     int inputs=owned?m:rows;
@@ -523,9 +571,12 @@ inline void moe(Math& op,const Layer& l,const B* x,float* y,int m,Peer* peer=nul
     auto gates=buf.take<float>(rows);
     auto logits=op.proj(x,l.get("ffn_gate_inp"),m);
     route<<<m,256,0,s>>>(logits,ids,gates,direct?inverse:nullptr);
-    if(!direct) bin_routes<<<1,256,0,s>>>(ids,ends,inverse,rows);
-    if((m>1 || peer) && tiles) pack_tiles<<<1,256,0,s>>>(ends,tiles);
-    if(tokens) route_tokens<<<m,8,0,s>>>(inverse,tokens);
+    if(group) window_tiles<<<1,256,0,s>>>(ids,ends,inverse,tiles,tokens);
+    else {
+        if(!direct) bin_routes<<<1,256,0,s>>>(ids,ends,inverse,rows);
+        if((m>1 || peer) && tiles) pack_tiles<<<1,256,0,s>>>(ends,tiles);
+        if(tokens) route_tokens<<<m,8,0,s>>>(inverse,tokens);
+    }
     auto src=buf.take<B>(rows*2048);
     auto gu=buf.take<B>(rows*1024);
     auto result=buf.take<B>(rows*2048);

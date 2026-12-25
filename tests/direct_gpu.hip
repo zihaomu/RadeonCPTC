@@ -37,6 +37,46 @@ struct Loopback {
     void join(hipStream_t primary) {done.wait(primary);}
 };
 
+void check_window_tiles() {
+    Arena arena(2<<20);
+    auto ids=arena.take<int>(64),ends=arena.take<int>(256),inverse=arena.take<int>(64);
+    auto tiles=arena.take<Tile>(65);
+    auto tokens=arena.take<int>(64);
+    std::mt19937 rng(5123);
+    std::vector<int> order(64),source(64),experts(256);
+    std::iota(experts.begin(),experts.end(),0);
+    for(int run=0;run<20;run++) {
+        for(int r=0;r<8;r++) {
+            if(!run) for(int j=0;j<8;j++) source[r*8+j]=255-j*32;
+            else if(run==1) for(int j=0;j<8;j++) source[r*8+j]=4*(r*8+j);
+            else {
+                std::shuffle(experts.begin(),experts.end(),rng);
+                std::copy_n(experts.begin(),8,source.begin()+r*8);
+            }
+        }
+        check(hipMemcpy(ids,source.data(),256,hipMemcpyHostToDevice));
+        window_tiles<<<1,256>>>(ids,ends,inverse,tiles,tokens);
+        check(hipGetLastError());
+        auto t=host(tiles,65);
+        auto bounds=host(ends,256),permutation=host(inverse,64),inputs=host(tokens,64);
+        std::iota(order.begin(),order.end(),0);
+        std::stable_sort(order.begin(),order.end(),[&](int a,int b){return source[a]<source[b];});
+        int row=0,n=0;
+        for(int e=0;e<256;e++) {
+            if(row<64 && source[order[row]]==e) {
+                ++n;
+                require(t[n].expert==e && t[n].start==row,"window tile start");
+            }
+            while(row<64 && source[order[row]]==e) {
+                require(permutation[order[row]]==row && inputs[row]==order[row]/8,"window permutation");
+                ++row;
+            }
+            require(bounds[e]==row,"window tile end");
+        }
+        require(n==t[0].expert,"occupied window tiles");
+    }
+}
+
 void check_graph_sequence() {
     Stream main;
     Arena arena(1<<16);
@@ -194,6 +234,9 @@ void check_mv() {
             require(host(alt_x,rows*512)==host(ref_x,rows*512),"fused Down activations");
         };
         join_gate<<<rows*4,128>>>(full,other_up,alt_x,alt_s);
+        verify();
+        check(hipMemset(alt_x,0,rows*512));
+        window_gate<<<dim3(4,rows),128>>>(full,chosen,order,alt_x,alt_s,0);
         verify();
         check(hipMemset(alt_x,0,rows*512));
         owned_gate<<<dim3(4,rows),256>>>(bank,chosen,order,quant,gain,alt_x,alt_s,0);
@@ -850,6 +893,7 @@ void check_selection() {
 }
 int main() try {
     check_graph_sequence();
+    check_window_tiles();
     check_i8();
     check_gdn_projection<1>();check_gdn_projection<2>();
     check_gdn_projection<3>();check_gdn_projection<4>();check_gdn_projection<8>();
